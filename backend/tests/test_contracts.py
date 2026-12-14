@@ -1,3 +1,5 @@
+"""验证共享 Schema 的序列化行为，并检查排序安全视图不包含敏感字段。"""
+
 from app.schemas.contracts import RankingCandidateView
 
 

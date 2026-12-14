@@ -1,3 +1,5 @@
+"""验证健康检查接口和岗位 mock 接口可用。"""
+
 from fastapi.testclient import TestClient
 
 from app.main import app

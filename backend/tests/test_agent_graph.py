@@ -1,3 +1,5 @@
+"""验证 Agent Graph 能识别筛选意图并选择 start_screening 工具。"""
+
 from app.agent.graph import agent_graph
 
 
