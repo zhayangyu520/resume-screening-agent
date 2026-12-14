@@ -1,0 +1,44 @@
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    app_name: str = "智能简历筛选与招聘助手"
+    environment: Literal["development", "test", "production"] = "development"
+    api_v1_prefix: str = "/api/v1"
+    log_level: str = "INFO"
+
+    database_url: str = "mysql+pymysql://app:app_password@mysql:3306/resume_screening"
+    redis_url: str = "redis://redis:6379/0"
+    minio_endpoint: str = "minio:9000"
+    minio_access_key: str = "minioadmin"
+    minio_secret_key: str = "minioadmin"
+    minio_bucket: str = "resume-files"
+    minio_secure: bool = False
+
+    jwt_secret: str = "change-me-in-env"
+    jwt_access_ttl_minutes: int = 30
+    jwt_refresh_ttl_days: int = 7
+
+    llm_mode: Literal["mock", "real"] = "mock"
+    llm_base_url: str = "https://api.deepseek.com"
+    llm_api_key: str = ""
+    llm_model: str = "deepseek-chat"
+
+    cors_origins: list[str] = Field(
+        default_factory=lambda: ["http://localhost:3000", "http://localhost:5173"]
+    )
+    max_upload_size_bytes: int = 20 * 1024 * 1024
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()

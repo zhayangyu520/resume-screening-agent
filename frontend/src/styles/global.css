@@ -1,0 +1,14 @@
+* { box-sizing: border-box; }
+html, body, #root { min-height: 100%; margin: 0; }
+body { background: #f5f7fa; color: #1f2937; }
+.app-shell { min-height: 100vh; }
+.app-sider { border-right: 1px solid #e8edf2; }
+.brand { height: 72px; display: flex; align-items: center; gap: 12px; padding: 0 18px; border-bottom: 1px solid #eef2f5; }
+.brand-mark { width: 36px; height: 36px; border-radius: 10px; background: #1f4e79; color: white; display: grid; place-items: center; font-weight: 700; }
+.brand-caption { color: #8a98a8; font-size: 11px; margin-top: 2px; }
+.app-header { height: 56px; padding: 0 24px; border-bottom: 1px solid #e8edf2; display: flex; align-items: center; justify-content: space-between; background: white; }
+.app-content { padding: 24px; min-height: calc(100vh - 56px); }
+.agent-messages { flex: 1; min-height: 280px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 8px 0; }
+.agent-message { padding: 12px; border-radius: 10px; background: #f5f7fa; display: flex; flex-direction: column; gap: 6px; }
+.agent-message.user { background: #eaf3ff; margin-left: 28px; }
+.agent-message.agent { margin-right: 28px; }

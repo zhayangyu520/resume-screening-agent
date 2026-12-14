@@ -1,0 +1,278 @@
+# 共享契约 v0.1
+
+> 状态：Frozen Draft  
+> 维护人：杨英杰  
+> 更新时间：2026-12-14  
+> 规则：共享契约变更必须先更新本文件并由技术负责人确认。组员不得在自己的工作包中静默修改。
+
+## 1. 所有权
+
+| 范围 | 所有者 |
+|---|---|
+| `backend/app/schemas/` | 杨英杰 |
+| `backend/app/api/v1/router.py` | 杨英杰 |
+| `docker-compose.yml` | 杨英杰 |
+| MySQL 迁移 | 杨英杰 |
+| Agent 工具协议 | 杨英杰 |
+| 前端通用布局、主题和 API 客户端 | 张淑涵实现，杨英杰审核 |
+| 解析服务内部实现 | 王鑫钰 |
+| 规则排序内部实现 | 杜旭娜 |
+| 复核和 Agent UI | 靳尧玮 |
+
+## 2. 核心 Schema
+
+代码位置：`backend/app/schemas/contracts.py`
+
+已冻结的核心对象：
+
+- `ParsedDocument`
+- `ResumeParsed`
+- `ParsedJD`
+- `EvidenceRef`
+- `RankingCandidateView`
+- `ScreeningResult`
+- `ScoreBreakdown`
+- `TaskSnapshot`
+- `TaskStatusResponse`
+- `ToolDefinition`
+- `ToolResult`
+- `AgentMessageRequest`
+- `AgentMessageResponse`
+
+### 2.1 敏感字段隔离
+
+`RankingCandidateView` 只允许：
+
+- `candidate_code`
+- `resume_version_id`
+- 教育
+- 工作经历
+- 项目
+- 技能
+- 证书
+
+禁止加入：
+
+- 姓名
+- 电话
+- 邮箱
+- 性别
+- 年龄
+- 籍贯
+- 照片
+- 地址
+- 联系方式
+
+单元测试：`backend/tests/test_contracts.py`
+
+## 3. 枚举
+
+### 解析状态
+
+```text
+success
+partial
+failed
+needs_manual_review
+```
+
+### 系统筛选状态
+
+```text
+eligible
+review_required
+rejected
+```
+
+### 人工处置
+
+```text
+unreviewed
+shortlisted
+on_hold
+rejected_by_human
+```
+
+### 任务状态
+
+```text
+queued
+running
+waiting_review
+completed
+completed_with_errors
+failed
+cancelled
+```
+
+### 技能匹配
+
+```text
+direct
+adjacent
+missing
+```
+
+## 4. API
+
+统一前缀：`/api/v1`
+
+### 健康检查
+
+```text
+GET /health/live
+GET /health/ready
+```
+
+### 岗位
+
+```text
+GET  /jobs
+POST /jobs
+GET  /jobs/{job_id}
+```
+
+### 文件
+
+```text
+POST /files/upload
+```
+
+当前实现：
+
+- 校验 MIME；
+- 限制 20 MB；
+- 计算 SHA256；
+- 返回 `accepted_for_processing`；
+- MinIO 持久化在 TL-04 接入。
+
+### 筛选任务
+
+```text
+POST /screening-tasks
+GET  /screening-tasks/{task_id}
+GET  /screening-tasks/{task_id}/results
+```
+
+### 候选人
+
+```text
+GET /candidates/{candidate_code}
+```
+
+### Agent
+
+```text
+POST /agent/threads
+POST /agent/threads/{thread_id}/messages
+```
+
+当前 Agent Graph 为规则分类骨架，不调用真实 LLM 和业务服务。后续保持请求和响应结构不变。
+
+## 5. Agent 工具
+
+只读工具：
+
+```text
+search_jobs
+get_job
+get_task_status
+get_rankings
+get_candidate_detail
+explain_candidate
+compare_candidates
+get_audit_log
+```
+
+需要确认的写操作：
+
+```text
+start_screening
+resolve_unknown
+manual_reorder
+generate_interview_questions
+generate_comment_draft
+```
+
+工具清单代码：`backend/app/agent/tools.py`
+
+规则：
+
+- 工具是业务能力边界，不是数据库 CRUD；
+- 写操作必须返回 `requires_human_confirmation=true`；
+- 确认令牌单次使用、5 分钟过期；
+- Agent 默认 8 个决策步；
+- 单会话最多 12 次工具调用；
+- 状态轮询不计入决策步；
+- 超预算停止并请求澄清。
+
+## 6. 评分契约
+
+```text
+total_score =
+  0.50 × skill_score
++ 0.30 × experience_score
++ 0.20 × project_score
+```
+
+技能：
+
+```text
+direct = 1.0
+adjacent = 0.6
+missing = 0
+```
+
+同分排序：
+
+1. 总分降序；
+2. 证据覆盖率降序；
+3. 相关经验降序；
+4. `candidate_code` 升序。
+
+## 7. 数据版本
+
+任务创建时冻结：
+
+- `job_version_id`
+- `resume_batch_id`
+- `model_version`
+- `prompt_version`
+- `rule_version`
+- `weight_version`
+- `input_hash`
+
+后续字段和规则修改不改变历史任务。
+
+## 8. 页面路由
+
+```text
+/dashboard
+/jobs
+/uploads
+/tasks/:taskId
+/results/:taskId
+/candidates/:candidateCode
+/review
+/interview
+/audit
+```
+
+通用 UI：
+
+- Ant Design 5；
+- 浅色主题；
+- 主色 `#1F4E79`；
+- 左侧导航 220px；
+- 顶部栏 56px；
+- 内容边距 24px；
+- Agent 侧栏 420px；
+- 桌面端优先。
+
+## 9. 变更流程
+
+1. 在 Issue 中说明变更原因和影响模块。
+2. 更新 `contracts.py` 和本文件。
+3. 补充或修改契约测试。
+4. 由技术负责人审核。
+5. 合并后通知 A/B/C/D 四组同步 main。

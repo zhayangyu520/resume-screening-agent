@@ -2,7 +2,7 @@
 
 > 独立课程项目工作空间  
 > 项目负责人/技术负责人：杨英杰  
-> 当前阶段：工作包已认领、PRD v1.0 课程评审版完成、技术契约搭建中  
+> 当前阶段：工作包已认领、PRD v1.0 完成、项目骨架与共享契约已建立  
 > GitHub：https://github.com/zhayangyu520/resume-screening-agent
 
 ## 项目定位
@@ -18,35 +18,90 @@
 ## 技术栈
 
 - Python 3.11 + FastAPI + Pydantic v2
-- LangGraph + OpenAI-compatible API
+- LangGraph + OpenAI-compatible DeepSeek API
 - MySQL 8.0 + SQLAlchemy 2 + Alembic
 - Redis + Celery
 - MinIO
 - React 18 + TypeScript + Vite + Ant Design 5
 - Docker Compose
+- GitHub Actions
 
-## 文档目录
+## 快速启动
 
-- `docs/plan/`：项目方案、架构和 PPT 生成输入。
-- `docs/handoff/`：组员项目总体说明、认领规则和 12 个工作包任务书。
-- `docs/prd/`：PRD v1.0 和技术附录。`r`n- `deliverables/`：可提交的 Word/PDF PRD。
-- `docs/architecture/`：后续架构图、API、数据库和 ADR。
-- docs/project/：技术负责人任务和项目管理。
-- docs/evaluation/：评测方案、标注说明和实测报告。
-- dist/：发给组员或教师的压缩包。
-- docs/handoff/GITHUB协作指南.md：GitHub Desktop、分支、PR 和协作规则。
+1. 复制环境变量模板：
+
+```powershell
+Copy-Item .env.example .env
+```
+
+2. 启动全部服务：
+
+```powershell
+docker compose up -d --build
+```
+
+3. 访问：
+
+```text
+前端：http://localhost:3000
+后端 API：http://localhost:8000
+OpenAPI：http://localhost:8000/docs
+MinIO Console：http://localhost:9101
+```
+
+默认 `LLM_MODE=mock`，不会调用真实模型。需要使用 DeepSeek 时，在本地 `.env` 中设置：
+
+```text
+LLM_MODE=real
+LLM_API_KEY=你的密钥
+LLM_BASE_URL=https://api.deepseek.com
+LLM_MODEL=deepseek-chat
+```
+
+不要把 `.env` 或 API Key 提交到 GitHub。
+
+## 常用命令
+
+```powershell
+docker compose ps
+docker compose logs -f
+docker compose down
+docker compose build backend worker frontend
+```
+
+## 项目结构
+
+```text
+backend/      FastAPI、共享 Schema、Agent、Worker、测试
+frontend/     React 工作台、页面路由、Agent 侧栏
+infra/        Nginx 等基础设施配置
+docs/         PRD、架构契约、组员交接和工作包
+deliverables/ Word/PDF PRD 交付物
+scripts/      构建和验证脚本
+.github/     CI、Issue 模板和 PR 模板
+```
+
+## 已冻结契约
+
+- [共享契约](docs/architecture/CONTRACTS.md)
+- [架构决策 ADR-001](docs/architecture/ADR-001-monorepo-contract-first.md)
+- [PRD v1.0](docs/prd/PRD_v1.0.md)
+- [技术附录](docs/prd/TECHNICAL_APPENDIX_v1.0.md)
+
+## 工作包
+
+| 组合 | 负责人 | 工作包 |
+|---|---|---|
+| A | 杜旭娜 | WP-01、WP-05、WP-11 |
+| B | 王鑫钰 | WP-02、WP-03、WP-04 |
+| C | 张淑涵 | WP-06、WP-07、WP-08 |
+| D | 靳尧玮 | WP-09、WP-10、WP-12 |
+| TL | 杨英杰 | 架构、Agent、平台、集成和最终交付 |
+
+所有工作包均通过 GitHub Issue 跟踪。组员从 `main` 创建 `feat/WP-XX-姓名` 分支，提交 PR 后由技术负责人审核合并。
 
 ## 当前约束
 
 - 不虚构公司、实习、团队规模、真实用户量和上线事实。
 - 项目按生产级设计，但个人项目表述必须真实。
-- 作业小组成员：杨英杰、王鑫钰、张淑涵、杜旭娜、靳尧玮。
-- 当前所有工作包为待认领状态。
-
-## 下一步
-
-1. 组员认领 WP-01 至 WP-12。
-2. 更新工作包负责人和进度状态。
-3. 冻结数据模型、API 和 Agent 工具协议。
-4. 生成正式 Word/PDF PRD 和技术附录。
-5. 初始化代码骨架并进入 12 天开发计划。
+- 所有性能与评测数据在未实测前均标记为设计目标。
