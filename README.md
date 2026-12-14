@@ -2,7 +2,8 @@
 
 > 独立课程项目工作空间  
 > 项目负责人/技术负责人：杨英杰  
-> 当前阶段：需求澄清、工作包认领、PRD 准备
+> 当前阶段：需求澄清、工作包认领、PRD 准备  
+> GitHub：https://github.com/zhayangyu520/resume-screening-agent
 
 ## 项目定位
 
@@ -31,7 +32,8 @@
 - `docs/prd/`：正式 PRD 和技术附录，待工作包认领后生成。
 - `docs/architecture/`：后续架构图、API、数据库和 ADR。
 - `docs/evaluation/`：评测方案、标注说明和实测报告。
-- `dist/`：发给组员或教师的压缩包。
+- dist/：发给组员或教师的压缩包。
+- docs/handoff/GITHUB协作指南.md：GitHub Desktop、分支、PR 和协作规则。
 
 ## 当前约束
 
@@ -43,7 +45,7 @@
 ## 下一步
 
 1. 组员认领 WP-01 至 WP-12。
-2. 更新工作包负责人和截止时间。
+2. 更新工作包负责人和进度状态。
 3. 冻结数据模型、API 和 Agent 工具协议。
 4. 生成正式 Word/PDF PRD 和技术附录。
 5. 初始化代码骨架并进入 12 天开发计划。
