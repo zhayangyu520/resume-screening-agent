@@ -85,6 +85,8 @@ scripts/      构建和验证脚本
 
 - [共享契约](docs/architecture/CONTRACTS.md)
 - [架构决策 ADR-001](docs/architecture/ADR-001-monorepo-contract-first.md)
+- [开发与提交规范](docs/project/开发与提交规范.md)
+- [任务完成记录模板](docs/project/任务完成记录/任务完成记录模板.md)
 - [PRD v1.0](docs/prd/PRD_v1.0.md)
 - [技术附录](docs/prd/TECHNICAL_APPENDIX_v1.0.md)
 

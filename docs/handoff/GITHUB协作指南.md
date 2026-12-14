@@ -255,22 +255,34 @@ docs/handoff/tasks/WP-XX_对应任务书.md
 3. 在左下角填写提交信息。
 4. 点击 `Commit to feat/WP-XX-姓名拼音`。
 
-提交信息格式：
+提交信息必须全部使用中文：
 
 ```text
-feat(WP-XX): 简短说明
-fix(WP-XX): 修复说明
-docs(WP-XX): 文档说明
-test(WP-XX): 测试说明
+新增(WP-XX)：中文功能说明
+修复(WP-XX)：中文修复说明
+文档(WP-XX)：中文文档说明
+测试(WP-XX)：中文测试说明
+重构(WP-XX)：中文重构说明
+构建(WP-XX)：中文构建配置说明
 ```
 
 示例：
 
 ```text
-feat(WP-02): add PDF and DOCX parsing adapters
-test(WP-05): add hard-filter unit tests
-docs(WP-01): add synthetic resume annotation guide
+新增(WP-02)：实现 PDF 和 DOCX 文档解析适配器
+测试(WP-05)：补充硬性条件过滤单元测试
+文档(WP-01)：新增虚构简历标注规范
 ```
+
+禁止只写英文提交信息，例如 `feat(WP-02): add parser`。
+
+任务完成后还必须创建详细完成记录：
+
+```text
+docs/project/任务完成记录/WP-XX_完成记录.md
+```
+
+完成记录模板：`docs/project/任务完成记录/任务完成记录模板.md`。没有完成记录不得标记任务完成。
 
 ---
 
