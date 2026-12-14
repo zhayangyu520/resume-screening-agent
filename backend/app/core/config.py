@@ -1,3 +1,5 @@
+"""应用配置：读取环境变量，管理数据库、Redis、MinIO、JWT 和 DeepSeek 参数。"""
+
 from functools import lru_cache
 from typing import Literal
 

@@ -1,3 +1,5 @@
+"""MinIO 存储封装：创建客户端、保证 bucket 存在并检查存储状态。"""
+
 import time
 
 from minio import Minio
@@ -7,6 +9,7 @@ from app.core.config import settings
 
 
 def get_minio_client() -> Minio:
+    """根据环境配置创建 MinIO 客户端。"""
     return Minio(
         settings.minio_endpoint,
         access_key=settings.minio_access_key,
@@ -16,6 +19,7 @@ def get_minio_client() -> Minio:
 
 
 def ensure_bucket(retries: int = 20, delay_seconds: float = 2.0) -> None:
+    """启动时重试确保对象存储 bucket 存在，避免依赖额外初始化容器。"""
     client = get_minio_client()
     last_error: Exception | None = None
     for _ in range(retries):
@@ -31,6 +35,7 @@ def ensure_bucket(retries: int = 20, delay_seconds: float = 2.0) -> None:
 
 
 def bucket_exists() -> bool:
+    """检查目标 bucket 是否存在，供健康检查或测试使用。"""
     try:
         return get_minio_client().bucket_exists(settings.minio_bucket)
     except S3Error:

@@ -1,3 +1,5 @@
+"""Agent HTTP 接口：创建会话并发送消息，调用 Agent Graph 返回意图和回答。"""
+
 from uuid import uuid4
 
 from fastapi import APIRouter
@@ -10,11 +12,13 @@ router = APIRouter(prefix="/agent", tags=["agent"])
 
 @router.post("/threads", status_code=201)
 def create_thread() -> dict[str, str]:
+    """创建新的 Agent 会话编号。"""
     return {"thread_id": f"THREAD-{uuid4().hex[:12].upper()}"}
 
 
 @router.post("/threads/{thread_id}/messages", response_model=AgentMessageResponse)
 def send_message(thread_id: str, payload: AgentMessageRequest) -> AgentMessageResponse:
+    """把用户消息和页面上下文送入 Agent Graph，并返回结构化意图响应。"""
     result = agent_graph.invoke(
         {
             "message": payload.message,

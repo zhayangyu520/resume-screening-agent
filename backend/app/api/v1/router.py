@@ -1,3 +1,5 @@
+"""API v1 总路由：聚合健康检查、岗位、文件、任务、候选人和 Agent 路由。"""
+
 from fastapi import APIRouter
 
 from app.api.v1.routes import agent, candidates, files, health, jobs, tasks

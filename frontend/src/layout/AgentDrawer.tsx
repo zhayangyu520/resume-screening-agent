@@ -1,3 +1,7 @@
+/**
+ * Agent 侧边抽屉：展示上下文、对话、工具名称、写操作确认提示，并调用 Agent mock 接口。
+ */
+
 import { RobotOutlined, SendOutlined } from '@ant-design/icons';
 import { Alert, Button, Drawer, Input, Space, Tag, Typography } from 'antd';
 import { useState } from 'react';
@@ -11,13 +15,16 @@ interface Message {
   needsConfirmation?: boolean;
 }
 
+/** Agent 侧栏组件：对话和工具轨迹都只是调用后端 API，不在前端执行规则。 */
 export default function AgentDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+  // 输入框、发送状态和消息列表仅属于当前页面会话，不作为跨会话长期记忆。
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<Message[]>([
     { role: 'agent', text: '我可以帮你发起筛选、查询排名、解释候选人或生成面试题。' },
   ]);
 
+  // 发送消息后调用后端 Agent 接口，并把返回的意图、工具名和确认标记展示给用户。
   const send = async () => {
     const text = input.trim();
     if (!text || loading) return;

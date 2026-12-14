@@ -1,3 +1,7 @@
+/**
+ * 后台主布局：提供左侧导航、顶部上下文栏、页面内容区和 Agent 入口。
+ */
+
 import {
   AuditOutlined,
   DashboardOutlined,
@@ -26,10 +30,12 @@ const items: MenuProps['items'] = [
   { key: '/audit', icon: <AuditOutlined />, label: '审计与管理' },
 ];
 
+/** 后台主布局：所有业务页面共用侧边导航、顶部栏和 Agent 入口。 */
 export default function AppLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [agentOpen, setAgentOpen] = useState(false);
+  // 根据当前路径计算高亮菜单；Agent 侧栏不属于业务路由，因此不在这里处理。
   const selected = items?.find((item) => item && 'key' in item && location.pathname.startsWith(String(item.key).split('/').slice(0, 2).join('/')))?.key;
 
   return (

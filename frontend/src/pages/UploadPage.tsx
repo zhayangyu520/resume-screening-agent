@@ -1,3 +1,7 @@
+/**
+ * 上传页面骨架：提供 PDF、DOCX、Markdown 拖拽上传，并对接文件上传 API。
+ */
+
 import { InboxOutlined } from '@ant-design/icons';
 import { Alert, Card, Space, Typography, Upload } from 'antd';
 

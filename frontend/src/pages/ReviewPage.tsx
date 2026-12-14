@@ -1,3 +1,7 @@
+/**
+ * 人工复核页面骨架：展示待确认候选人和异常类型，后续接入真实复核操作。
+ */
+
 import { Card, Space, Table, Tag, Typography } from 'antd';
 
 export default function ReviewPage() {

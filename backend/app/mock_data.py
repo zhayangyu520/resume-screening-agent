@@ -1,3 +1,5 @@
+"""演示用虚构数据：提供岗位、简历、证据、评分结果和任务快照，供前端与 Agent 骨架联调。"""
+
 from datetime import UTC, datetime
 
 from app.schemas.contracts import (

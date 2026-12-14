@@ -1,3 +1,5 @@
+"""Celery Worker 入口：连接 Redis，并注册基础健康检查任务。"""
+
 from celery import Celery
 
 from app.core.config import settings
@@ -15,4 +17,5 @@ celery_app.conf.update(
 
 @celery_app.task(name="health.ping")
 def ping() -> str:
+    """最小健康任务：用于验证 Worker 能连接 Redis 并执行任务。"""
     return "pong"

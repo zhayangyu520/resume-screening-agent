@@ -1,3 +1,7 @@
+/**
+ * 候选人详情页骨架：展示状态、分数拆解、匹配亮点和待核验项。
+ */
+
 import { Card, Descriptions, Progress, Space, Tag, Typography } from 'antd';
 import { useParams } from 'react-router-dom';
 

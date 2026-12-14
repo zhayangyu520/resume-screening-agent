@@ -1,3 +1,7 @@
+/**
+ * 前端共享类型：定义岗位、筛选结果、人工处置和 Agent 响应的 TypeScript 接口。
+ */
+
 export type Eligibility = 'eligible' | 'review_required' | 'rejected';
 export type HumanDisposition = 'unreviewed' | 'shortlisted' | 'on_hold' | 'rejected_by_human';
 

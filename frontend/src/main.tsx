@@ -1,3 +1,7 @@
+/**
+ * React 应用入口：配置 Ant Design 主题、中文语言包、React Query 和路由容器。
+ */
+
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -7,6 +11,7 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App';
 import './styles/global.css';
 
+// React Query 负责服务端数据缓存和加载状态，避免页面重复请求。
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: { retry: 1, refetchOnWindowFocus: false },

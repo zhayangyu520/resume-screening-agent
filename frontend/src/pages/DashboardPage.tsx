@@ -1,3 +1,7 @@
+/**
+ * 工作台页面：展示简历数量、筛选状态统计、系统健康和最近任务。
+ */
+
 import { CheckCircleOutlined, ClockCircleOutlined, FileTextOutlined, WarningOutlined } from '@ant-design/icons';
 import { Card, Col, Row, Space, Statistic, Table, Tag, Typography } from 'antd';
 import { useQuery } from '@tanstack/react-query';

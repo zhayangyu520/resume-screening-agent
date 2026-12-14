@@ -1,3 +1,5 @@
+"""筛选任务接口：当前提供内存 mock 任务创建、状态查询和结果查询。"""
+
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -22,6 +24,7 @@ _TASKS: dict[str, TaskStatusResponse] = {
 
 @router.post("", response_model=TaskStatusResponse, status_code=status.HTTP_202_ACCEPTED)
 def create_task(payload: ScreeningTaskCreate) -> TaskStatusResponse:
+    """创建筛选任务骨架并返回排队状态；后续由 Celery Worker 执行真实流程。"""
     now = datetime.now(UTC)
     task_id = f"TASK-{uuid4().hex[:12].upper()}"
     snapshot = SAMPLE_SNAPSHOT.model_copy(
@@ -44,6 +47,7 @@ def create_task(payload: ScreeningTaskCreate) -> TaskStatusResponse:
 
 @router.get("/{task_id}", response_model=TaskStatusResponse)
 def get_task(task_id: str) -> TaskStatusResponse:
+    """按任务编号返回任务状态和版本快照。"""
     if task_id not in _TASKS:
         raise HTTPException(status_code=404, detail="Task not found")
     return _TASKS[task_id]
@@ -51,6 +55,7 @@ def get_task(task_id: str) -> TaskStatusResponse:
 
 @router.get("/{task_id}/results", response_model=ResultsPage)
 def get_results(task_id: str) -> ResultsPage:
+    """返回指定任务的候选人筛选结果，当前使用 mock 结果。"""
     if task_id not in _TASKS:
         raise HTTPException(status_code=404, detail="Task not found")
     return ResultsPage(

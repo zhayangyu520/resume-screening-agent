@@ -1,3 +1,5 @@
+"""FastAPI 应用入口：负责 CORS、生命周期初始化、MinIO bucket 创建和统一路由挂载。"""
+
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -34,6 +36,7 @@ app.include_router(api_router, prefix=settings.api_v1_prefix)
 
 @app.get("/")
 def root() -> dict[str, str]:
+    """返回应用名称、API 文档和健康检查地址。"""
     return {
         "name": settings.app_name,
         "docs": "/docs",

@@ -1,3 +1,5 @@
+"""Agent 可调用的高层业务工具注册表，区分只读工具和需要人工确认的写操作。"""
+
 from app.schemas.contracts import ToolDefinition
 
 TOOL_DEFINITIONS = [

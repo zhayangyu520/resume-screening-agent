@@ -1,3 +1,7 @@
+/**
+ * 任务详情页面骨架：展示任务编号、状态、简历数量、模型版本和规则版本。
+ */
+
 import { Card, Descriptions, Progress, Space, Tag, Typography } from 'antd';
 import { useParams } from 'react-router-dom';
 

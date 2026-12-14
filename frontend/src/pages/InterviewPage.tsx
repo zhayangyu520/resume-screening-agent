@@ -1,3 +1,7 @@
+/**
+ * 面试工作台骨架：按项目深挖、技能验证和场景题展示题目分组。
+ */
+
 import { Card, Space, Tabs, Typography } from 'antd';
 
 export default function InterviewPage() {

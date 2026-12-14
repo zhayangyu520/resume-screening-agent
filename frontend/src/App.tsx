@@ -1,3 +1,7 @@
+/**
+ * 前端路由入口：把工作台、岗位、上传、任务、结果、候选人、复核、面试和审计页面映射到路由。
+ */
+
 import { Navigate, Route, Routes } from 'react-router-dom';
 import AppLayout from './layout/AppLayout';
 import DashboardPage from './pages/DashboardPage';

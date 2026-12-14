@@ -1,3 +1,5 @@
+"""项目共享契约：定义简历、JD、证据、排序安全视图、筛选结果、任务和 Agent 工具的数据结构。"""
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -7,17 +9,25 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 
+# ==================== 基础模型 ====================
 class APIModel(BaseModel):
+    """共享 API 模型基类：禁止未声明字段进入业务对象。"""
+
     model_config = ConfigDict(extra="forbid", from_attributes=True)
 
 
+# ==================== 状态与意图枚举 ====================
 class FileType(StrEnum):
+    """支持上传的简历文件类型。"""
+
     PDF = "pdf"
     DOCX = "docx"
     MARKDOWN = "markdown"
 
 
 class ParseStatus(StrEnum):
+    """文档解析状态：成功、部分成功、失败或需要人工复核。"""
+
     SUCCESS = "success"
     PARTIAL = "partial"
     FAILED = "failed"
@@ -25,12 +35,16 @@ class ParseStatus(StrEnum):
 
 
 class ScreeningEligibility(StrEnum):
+    """系统根据硬性条件给出的筛选状态。"""
+
     ELIGIBLE = "eligible"
     REVIEW_REQUIRED = "review_required"
     REJECTED = "rejected"
 
 
 class HumanDisposition(StrEnum):
+    """招聘人员针对系统结果做出的人工处置状态。"""
+
     UNREVIEWED = "unreviewed"
     SHORTLISTED = "shortlisted"
     ON_HOLD = "on_hold"
@@ -38,6 +52,8 @@ class HumanDisposition(StrEnum):
 
 
 class TaskStatus(StrEnum):
+    """一次筛选任务的生命周期状态。"""
+
     QUEUED = "queued"
     RUNNING = "running"
     WAITING_REVIEW = "waiting_review"
@@ -48,24 +64,32 @@ class TaskStatus(StrEnum):
 
 
 class SkillMatchStatus(StrEnum):
+    """技能匹配三态：直接命中、相近或缺失。"""
+
     DIRECT = "direct"
     ADJACENT = "adjacent"
     MISSING = "missing"
 
 
 class EvidenceSourceType(StrEnum):
+    """证据来源类型：模型抽取、人工确认或系统生成。"""
+
     MODEL = "model"
     HUMAN = "human"
     SYSTEM = "system"
 
 
 class ToolStatus(StrEnum):
+    """Agent 工具调用结果状态。"""
+
     SUCCESS = "success"
     FAILED = "failed"
     WAITING_CONFIRMATION = "waiting_confirmation"
 
 
 class AgentIntent(StrEnum):
+    """招聘 Copilot Agent 支持的业务意图。"""
+
     START_SCREENING = "start_screening"
     GET_TASK_STATUS = "get_task_status"
     QUERY_RANKINGS = "query_rankings"
@@ -78,7 +102,10 @@ class AgentIntent(StrEnum):
     UNKNOWN = "unknown"
 
 
+# ==================== 文档解析与证据契约 ====================
 class EvidenceRef(APIModel):
+    """原文证据引用：把字段、结论或分数绑定到简历原文和位置。"""
+
     evidence_id: str
     field_path: str
     quote: str
@@ -91,6 +118,8 @@ class EvidenceRef(APIModel):
 
 
 class DocumentBlock(APIModel):
+    """文档中可用于字段抽取的文本块，保留页码和字符范围。"""
+
     block_type: str
     text: str
     page_no: int | None = None
@@ -100,11 +129,15 @@ class DocumentBlock(APIModel):
 
 
 class ParsedTable(APIModel):
+    """文档表格的结构化表示。"""
+
     page_no: int | None = None
     rows: list[list[str]] = Field(default_factory=list)
 
 
 class ParsedDocument(APIModel):
+    """多格式文档解析后的统一中间结构。"""
+
     document_id: str
     file_name: str
     mime_type: str
@@ -113,7 +146,10 @@ class ParsedDocument(APIModel):
     warnings: list[str] = Field(default_factory=list)
 
 
+# ==================== 简历结构化契约 ====================
 class EducationItem(APIModel):
+    """单条教育经历。"""
+
     school: str | None = None
     degree: str | None = None
     major: str | None = None
@@ -124,6 +160,8 @@ class EducationItem(APIModel):
 
 
 class ExperienceItem(APIModel):
+    """单条工作或实习经历。"""
+
     company: str | None = None
     title: str | None = None
     employment_type: str | None = None
@@ -135,6 +173,8 @@ class ExperienceItem(APIModel):
 
 
 class ProjectItem(APIModel):
+    """单条项目经历。"""
+
     name: str | None = None
     role: str | None = None
     start_date: str | None = None
@@ -146,12 +186,16 @@ class ProjectItem(APIModel):
 
 
 class SkillItem(APIModel):
+    """候选人的单项技能及其使用上下文和证据。"""
+
     name: str
     context: str | None = None
     evidence: list[EvidenceRef] = Field(default_factory=list)
 
 
 class CertificateItem(APIModel):
+    """候选人的证书信息。"""
+
     name: str
     issuer: str | None = None
     issued_at: str | None = None
@@ -159,6 +203,8 @@ class CertificateItem(APIModel):
 
 
 class ResumeParsed(APIModel):
+    """简历能力数据结构：只包含与筛选相关的能力信息，不包含联系方式等敏感字段。"""
+
     resume_version_id: str
     preferred_city: str | None = None
     job_intent: str | None = None
@@ -171,7 +217,10 @@ class ResumeParsed(APIModel):
     parse_status: ParseStatus
 
 
+# ==================== JD 与硬性规则契约 ====================
 class RuleCondition(APIModel):
+    """JD 中一条可执行的硬性条件规则。"""
+
     rule_id: str
     type: str
     operator: str
@@ -181,6 +230,8 @@ class RuleCondition(APIModel):
 
 
 class SkillRuleGroup(APIModel):
+    """技能规则组：支持 all_of 与 any_of 组合。"""
+
     group_id: str
     operator: str = "all_of"
     skills: list[str] = Field(default_factory=list)
@@ -189,6 +240,8 @@ class SkillRuleGroup(APIModel):
 
 
 class ParsedJD(APIModel):
+    """结构化岗位描述，包含硬性条件、技能组和软性要求。"""
+
     job_id: str
     version_no: int
     title: str | None = None
@@ -200,7 +253,10 @@ class ParsedJD(APIModel):
     evidence: list[EvidenceRef] = Field(default_factory=list)
 
 
+# ==================== 排序安全视图（敏感字段隔离边界） ====================
 class RankingCandidateView(APIModel):
+    """排序专用安全视图：只允许候选人编号和能力字段，禁止任何敏感属性进入排序。"""
+
     candidate_code: str
     resume_version_id: str
     education: list[EducationItem] = Field(default_factory=list)
@@ -210,7 +266,10 @@ class RankingCandidateView(APIModel):
     certificates: list[CertificateItem] = Field(default_factory=list)
 
 
+# ==================== 筛选结果与评分契约 ====================
 class SkillMatchItem(APIModel):
+    """单个技能的匹配结论、解释和证据编号。"""
+
     skill: str
     status: SkillMatchStatus
     evidence_ids: list[str] = Field(default_factory=list)
@@ -218,6 +277,8 @@ class SkillMatchItem(APIModel):
 
 
 class HardConditionResult(APIModel):
+    """单个硬性条件的 pass/fail/unknown 结果。"""
+
     rule_id: str
     type: str
     result: str
@@ -228,6 +289,8 @@ class HardConditionResult(APIModel):
 
 
 class ScoreBreakdown(APIModel):
+    """候选人分数拆解：技能 50%、经验 30%、项目 20%。"""
+
     skill_score: float = Field(ge=0, le=100)
     experience_score: float = Field(ge=0, le=100)
     project_score: float = Field(ge=0, le=100)
@@ -238,6 +301,8 @@ class ScoreBreakdown(APIModel):
 
 
 class ScreeningResult(APIModel):
+    """一名候选人的完整筛选结果，包括资格状态、分数、理由、证据和人工处置。"""
+
     result_id: str
     task_id: str
     candidate_code: str
@@ -252,7 +317,10 @@ class ScreeningResult(APIModel):
     evidence: list[EvidenceRef] = Field(default_factory=list)
 
 
+# ==================== 任务、岗位与 API 响应契约 ====================
 class TaskSnapshot(APIModel):
+    """筛选任务创建时冻结的版本快照，保证历史结果不可变。"""
+
     job_version_id: str
     resume_batch_id: str
     model_version: str
@@ -263,11 +331,15 @@ class TaskSnapshot(APIModel):
 
 
 class JobCreate(APIModel):
+    """创建岗位的请求体。"""
+
     title: str = Field(min_length=1, max_length=200)
     jd_raw: str = Field(min_length=1)
 
 
 class JobSummary(APIModel):
+    """岗位列表摘要。"""
+
     job_id: str
     title: str
     latest_version: int
@@ -276,10 +348,14 @@ class JobSummary(APIModel):
 
 
 class JobDetail(JobSummary):
+    """岗位详情，包含最新结构化 JD。"""
+
     parsed_jd: ParsedJD | None = None
 
 
 class FileUploadResponse(APIModel):
+    """文件上传后的元数据响应。"""
+
     file_id: str
     file_name: str
     mime_type: str
@@ -289,6 +365,8 @@ class FileUploadResponse(APIModel):
 
 
 class ScreeningTaskCreate(APIModel):
+    """创建筛选任务的请求体。"""
+
     job_id: str
     job_version_id: str
     resume_batch_id: str
@@ -297,6 +375,8 @@ class ScreeningTaskCreate(APIModel):
 
 
 class TaskStatusResponse(APIModel):
+    """筛选任务状态和进度响应。"""
+
     task_id: str
     status: TaskStatus
     progress: float = Field(default=0.0, ge=0, le=1)
@@ -307,6 +387,8 @@ class TaskStatusResponse(APIModel):
 
 
 class ResultsPage(APIModel):
+    """任务结果分页响应。"""
+
     task_id: str
     total: int
     items: list[ScreeningResult]
@@ -315,11 +397,16 @@ class ResultsPage(APIModel):
 
 
 class CandidateDetail(APIModel):
+    """候选人详情，组合筛选结果和结构化简历。"""
+
     result: ScreeningResult
     resume: ResumeParsed
 
 
+# ==================== Agent 工具与消息契约 ====================
 class ToolResult(APIModel):
+    """Agent 工具统一返回结构。"""
+
     success: bool
     task_id: str | None = None
     status: ToolStatus
@@ -331,6 +418,8 @@ class ToolResult(APIModel):
 
 
 class ToolDefinition(APIModel):
+    """Agent 工具定义：名称、描述、读写属性和输入 Schema。"""
+
     name: str
     description: str
     read_only: bool
@@ -339,17 +428,23 @@ class ToolDefinition(APIModel):
 
 
 class AgentContext(APIModel):
+    """Agent 当前页面上下文，只允许岗位、任务和候选人编号。"""
+
     job_id: str | None = None
     task_id: str | None = None
     candidate_code: str | None = None
 
 
 class AgentMessageRequest(APIModel):
+    """发送给 Agent 的消息请求。"""
+
     message: str = Field(min_length=1, max_length=8000)
     context: AgentContext = Field(default_factory=AgentContext)
 
 
 class AgentMessageResponse(APIModel):
+    """Agent 的结构化响应。"""
+
     thread_id: str
     intent: AgentIntent
     answer: str
@@ -359,10 +454,14 @@ class AgentMessageResponse(APIModel):
 
 
 class ErrorDetail(APIModel):
+    """统一错误详情。"""
+
     code: str
     message: str
     details: dict[str, Any] | None = None
 
 
 class ErrorResponse(APIModel):
+    """统一错误响应。"""
+
     error: ErrorDetail

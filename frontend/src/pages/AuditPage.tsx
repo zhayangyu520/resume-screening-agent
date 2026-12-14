@@ -1,3 +1,7 @@
+/**
+ * 审计页面骨架：展示任务、解析、筛选和 Agent 操作时间线。
+ */
+
 import { Card, Space, Timeline, Typography } from 'antd';
 
 export default function AuditPage() {

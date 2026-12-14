@@ -1,5 +1,10 @@
+/**
+ * 状态标签组件：把后端状态枚举映射为中文标签和统一颜色。
+ */
+
 import { Tag } from 'antd';
 
+// 状态到中文标签和颜色的唯一映射，避免各页面自行解释状态。
 const STATUS_MAP: Record<string, { color: string; label: string }> = {
   eligible: { color: 'green', label: '主排序' },
   review_required: { color: 'orange', label: '待人工确认' },

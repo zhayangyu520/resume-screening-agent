@@ -1,3 +1,7 @@
+/**
+ * 筛选结果页面：读取任务结果 API，展示候选人分数、证据覆盖率和状态。
+ */
+
 import { Button, Card, Space, Table, Typography } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -5,6 +9,7 @@ import { apiClient } from '../api/client';
 import type { ResultsResponse } from '../api/types';
 import StatusTag from '../components/StatusTag';
 
+/** 结果页只展示后端确定的排名和状态，不在前端重算分数或改变默认排序。 */
 export default function ResultsPage() {
   const { taskId = 'TASK-20261214-001' } = useParams();
   const navigate = useNavigate();

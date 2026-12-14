@@ -1,3 +1,5 @@
+"""招聘 Copilot Agent 的 LangGraph 流程骨架：当前使用规则进行意图分类，后续接入真实模型。"""
+
 from __future__ import annotations
 
 from typing import Any, TypedDict
@@ -17,6 +19,7 @@ class AgentGraphState(TypedDict, total=False):
 
 
 def classify_intent(state: AgentGraphState) -> dict[str, Any]:
+    """根据用户消息识别 Agent 意图并选择候选工具；当前为无模型依赖的规则骨架。"""
     message = state.get("message", "")
     if "筛选" in message or "简历" in message:
         intent = AgentIntent.START_SCREENING
@@ -40,6 +43,7 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
 
 
 def compose_answer(state: AgentGraphState) -> dict[str, Any]:
+    """根据意图生成占位回答；真实业务服务接入后由工具结果组织答案。"""
     intent = state.get("intent", AgentIntent.UNKNOWN.value)
     if intent == AgentIntent.UNKNOWN.value:
         answer = "当前没有识别出可执行意图，请补充岗位、任务或候选人信息。"
@@ -49,6 +53,7 @@ def compose_answer(state: AgentGraphState) -> dict[str, Any]:
 
 
 def build_agent_graph():
+    """构建并编译 Agent 状态图，明确 classify_intent 到 compose_answer 的固定流向。"""
     graph = StateGraph(AgentGraphState)
     graph.add_node("classify_intent", classify_intent)
     graph.add_node("compose_answer", compose_answer)

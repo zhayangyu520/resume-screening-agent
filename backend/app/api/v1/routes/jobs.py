@@ -1,3 +1,5 @@
+"""岗位接口：当前提供内存 mock 岗位的查询和创建，后续接入 MySQL。"""
+
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -22,6 +24,7 @@ _JOBS: list[JobDetail] = [
 
 @router.get("", response_model=list[JobSummary])
 def list_jobs() -> list[JobSummary]:
+    """返回当前内存 mock 岗位列表。"""
     return [
         JobSummary(
             job_id=job.job_id,
@@ -36,6 +39,7 @@ def list_jobs() -> list[JobSummary]:
 
 @router.post("", response_model=JobDetail, status_code=status.HTTP_201_CREATED)
 def create_job(payload: JobCreate) -> JobDetail:
+    """根据请求创建一个岗位骨架；真实 JD 解析将在后续服务中接入。"""
     job = JobDetail(
         job_id=f"JOB-{uuid4().hex[:8].upper()}",
         title=payload.title,
@@ -50,6 +54,7 @@ def create_job(payload: JobCreate) -> JobDetail:
 
 @router.get("/{job_id}", response_model=JobDetail)
 def get_job(job_id: str) -> JobDetail:
+    """按岗位编号查询岗位详情，不存在时返回 404。"""
     for job in _JOBS:
         if job.job_id == job_id:
             return job
