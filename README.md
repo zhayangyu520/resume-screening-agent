@@ -2,7 +2,7 @@
 
 > 独立课程项目工作空间  
 > 项目负责人/技术负责人：杨英杰  
-> 当前阶段：需求澄清、工作包认领、PRD 准备  
+> 当前阶段：PRD v0.1 完成、工作包认领  
 > GitHub：https://github.com/zhayangyu520/resume-screening-agent
 
 ## 项目定位
@@ -29,7 +29,7 @@
 
 - `docs/plan/`：项目方案、架构和 PPT 生成输入。
 - `docs/handoff/`：组员项目总体说明、认领规则和 12 个工作包任务书。
-- `docs/prd/`：正式 PRD 和技术附录，待工作包认领后生成。
+- `docs/prd/`：PRD v0.1 和技术附录，后续补充团队分工、详细 Schema 和实测结果。
 - `docs/architecture/`：后续架构图、API、数据库和 ADR。
 - `docs/evaluation/`：评测方案、标注说明和实测报告。
 - dist/：发给组员或教师的压缩包。
