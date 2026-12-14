@@ -1,5 +1,22 @@
 # GitHub 协作指南（组员版）
 
+## 0. 负责人邀请组员
+
+负责人操作：
+
+1. 打开仓库页面。
+2. 进入 `Settings` → `Collaborators`。
+3. 点击 `Add people`。
+4. 输入组员的 GitHub 用户名或绑定邮箱。
+5. 角色选择 `Write`，不要默认给 Admin。
+6. 通知组员接受邮件或 GitHub 通知中的邀请。
+7. 建议为 WP-01 至 WP-12 各创建一个 Issue，标题使用 `[WP-XX] 工作包名称`。
+8. 如果仓库设置支持分支保护，建议保护 `main`：要求 Pull Request 合并，禁止直接推送。
+
+组员没有接受邀请前，无法看到 Private 仓库。
+
+---
+
 > 仓库地址：https://github.com/zhayangyu520/resume-screening-agent  
 > 推荐工具：GitHub Desktop  
 > 负责人/技术负责人：杨英杰
