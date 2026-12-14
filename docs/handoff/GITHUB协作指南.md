@@ -21,6 +21,74 @@
 > 推荐工具：GitHub Desktop  
 > 负责人/技术负责人：杨英杰
 
+## 0.1 Windows 安装并登录 GitHub CLI（可选）
+
+如果组员使用命令行 Git，或者需要创建 Issue，可以安装 GitHub CLI。
+
+### 1. 下载安装
+
+1. 打开 GitHub CLI 最新版本页面：
+
+```text
+https://github.com/cli/cli/releases/latest
+```
+
+2. 下载 `gh_x.x.x_windows_amd64.msi`。
+3. 双击安装包，按默认选项安装。
+4. 关闭并重新打开 PowerShell。
+5. 验证安装：
+
+```powershell
+gh --version
+```
+
+### 2. 如果 PowerShell 无法连接 GitHub
+
+浏览器能访问 GitHub，但 `gh` 报网络超时，通常是因为命令行没有继承浏览器代理。
+
+如果本地代理端口为 `7890`，在同一个 PowerShell 窗口设置：
+
+```powershell
+$env:HTTP_PROXY="http://127.0.0.1:7890"
+$env:HTTPS_PROXY="http://127.0.0.1:7890"
+```
+
+如果代理软件使用其他端口，请替换为实际端口。代理环境变量只对当前 PowerShell 窗口有效；重新打开终端后需要重新设置，或者启用代理软件的 TUN/系统代理模式。
+
+### 3. 登录 GitHub CLI
+
+```powershell
+gh auth login
+```
+
+依次选择：
+
+```text
+GitHub.com
+HTTPS
+Authenticate Git with your GitHub credentials? Yes
+Login with a web browser
+```
+
+复制终端显示的一次性验证码，按 Enter 打开浏览器，登录 GitHub，粘贴验证码并授权。
+
+### 4. 验证登录
+
+```powershell
+gh auth status
+gh auth setup-git
+```
+
+看到类似内容表示成功：
+
+```text
+✓ Logged in to github.com account zhayangyu520
+```
+
+不要把 Token 发到群里或提交到仓库。
+
+---
+
 ## 1. 先加入仓库
 
 仓库建议保持 Private。负责人会在 GitHub 中邀请组员成为 Collaborator。
