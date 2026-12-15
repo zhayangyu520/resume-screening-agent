@@ -87,6 +87,21 @@ docker compose down
 docker compose build backend worker frontend
 ```
 
+## 后端本地开发依赖
+
+从仓库根目录执行：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -e "./backend[dev]"
+```
+
+后端运行时依赖已包含文档解析库：`PyMuPDF`、`pdfplumber`、`python-docx`、`Markdown`。拉取最新主分支后，如果本地曾安装过旧依赖，请重新执行上面的安装命令；使用 Docker 时执行：
+
+```powershell
+docker compose up -d --build backend worker
+```
+
 ## 项目结构
 
 ```text
