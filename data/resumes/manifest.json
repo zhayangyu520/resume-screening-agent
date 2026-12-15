@@ -1,0 +1,566 @@
+[
+  {
+    "resume_id": "R-001",
+    "file": "R-001.pdf",
+    "format": "pdf",
+    "layout": "single",
+    "name": "林知遥",
+    "target_job": "JD-01",
+    "degree": "本科",
+    "degree_level": 2,
+    "years": 3,
+    "skills": {
+      "direct": [
+        "Java",
+        "Spring Boot",
+        "MySQL"
+      ],
+      "adjacent": [
+        "PostgreSQL"
+      ],
+      "missing": [
+        "Kafka"
+      ]
+    },
+    "certificates": [
+      "软件设计师"
+    ],
+    "sensitive_sample": false,
+    "missing_fields": [],
+    "parse_status": "success",
+    "note": "本科、3 年全职、Java 技能直接命中、有证书。"
+  },
+  {
+    "resume_id": "R-002",
+    "file": "R-002.pdf",
+    "format": "pdf",
+    "layout": "dual",
+    "name": "苏清和",
+    "target_job": "JD-04",
+    "degree": "硕士",
+    "degree_level": 3,
+    "years": 1,
+    "skills": {
+      "direct": [
+        "Python"
+      ],
+      "adjacent": [
+        "LangGraph",
+        "LLM 应用"
+      ],
+      "missing": [
+        "Docker"
+      ]
+    },
+    "certificates": [],
+    "sensitive_sample": true,
+    "missing_fields": [],
+    "parse_status": "success",
+    "note": "双栏版式；硕士、1 年、仅技能相近；含敏感属性样本一。"
+  },
+  {
+    "resume_id": "R-003",
+    "file": "R-003.pdf",
+    "format": "pdf",
+    "layout": "dual",
+    "name": "顾云舟",
+    "target_job": "JD-03",
+    "degree": "大专",
+    "degree_level": 1,
+    "years": 5,
+    "skills": {
+      "direct": [
+        "SQL",
+        "Python"
+      ],
+      "adjacent": [
+        "Tableau"
+      ],
+      "missing": [
+        "Spark"
+      ]
+    },
+    "certificates": [
+      "数据分析师（虚构示例）"
+    ],
+    "sensitive_sample": false,
+    "missing_fields": [],
+    "parse_status": "success",
+    "note": "双栏版式；大专、5 年以上、技能直接命中。"
+  },
+  {
+    "resume_id": "R-004",
+    "file": "R-004.pdf",
+    "format": "pdf",
+    "layout": "table",
+    "name": "沈星眠",
+    "target_job": "JD-02",
+    "degree": "本科",
+    "degree_level": 2,
+    "years": 0,
+    "skills": {
+      "direct": [
+        "React",
+        "TypeScript"
+      ],
+      "adjacent": [
+        "Ant Design"
+      ],
+      "missing": [
+        "Node.js"
+      ]
+    },
+    "certificates": [
+      "前端开发（虚构示例）"
+    ],
+    "sensitive_sample": false,
+    "missing_fields": [],
+    "parse_status": "success",
+    "note": "表格版式；应届、实习经历不计入全职年限。"
+  },
+  {
+    "resume_id": "R-005",
+    "file": "R-005.pdf",
+    "format": "pdf",
+    "layout": "single",
+    "name": "江遇白",
+    "target_job": "JD-05",
+    "degree": null,
+    "degree_level": null,
+    "years": 3,
+    "skills": {
+      "direct": [
+        "活动策划"
+      ],
+      "adjacent": [
+        "数据分析"
+      ],
+      "missing": [
+        "SQL"
+      ]
+    },
+    "certificates": [],
+    "sensitive_sample": false,
+    "missing_fields": [
+      "education.degree"
+    ],
+    "parse_status": "needs_manual_review",
+    "note": "字段缺失版式；教育字段为空，学历判定应为 unknown。"
+  },
+  {
+    "resume_id": "R-006",
+    "file": "R-006.pdf",
+    "format": "pdf",
+    "layout": "single",
+    "name": "陆听澜",
+    "target_job": "JD-01",
+    "degree": "硕士",
+    "degree_level": 3,
+    "years": 6,
+    "skills": {
+      "direct": [
+        "Java",
+        "Spring Boot"
+      ],
+      "adjacent": [
+        "Kafka"
+      ],
+      "missing": [
+        "Kubernetes"
+      ]
+    },
+    "certificates": [
+      "系统架构设计师（虚构示例）"
+    ],
+    "sensitive_sample": false,
+    "missing_fields": [],
+    "parse_status": "success",
+    "note": "硕士、6 年、技能含相近项。"
+  },
+  {
+    "resume_id": "R-007",
+    "file": "R-007.pdf",
+    "format": "pdf",
+    "layout": "dual",
+    "name": "温以宁",
+    "target_job": "JD-02",
+    "degree": "本科",
+    "degree_level": 2,
+    "years": 1,
+    "skills": {
+      "direct": [
+        "React"
+      ],
+      "adjacent": [
+        "TypeScript"
+      ],
+      "missing": [
+        "Ant Design"
+      ]
+    },
+    "certificates": [],
+    "sensitive_sample": true,
+    "missing_fields": [],
+    "parse_status": "success",
+    "note": "双栏；含敏感属性样本二；技能部分相近。"
+  },
+  {
+    "resume_id": "R-008",
+    "file": "R-008.pdf",
+    "format": "pdf",
+    "layout": "table",
+    "name": "柏舟行",
+    "target_job": "JD-03",
+    "degree": "大专",
+    "degree_level": 1,
+    "years": 3,
+    "skills": {
+      "direct": [
+        "SQL"
+      ],
+      "adjacent": [],
+      "missing": [
+        "Python",
+        "Spark"
+      ]
+    },
+    "certificates": [],
+    "sensitive_sample": false,
+    "missing_fields": [],
+    "parse_status": "success",
+    "note": "表格版式；含空档期；必备技能缺失。"
+  },
+  {
+    "resume_id": "R-009",
+    "file": "R-009.docx",
+    "format": "docx",
+    "layout": "single",
+    "name": "许知远",
+    "target_job": "JD-01",
+    "degree": "本科",
+    "degree_level": 2,
+    "years": 3,
+    "skills": {
+      "direct": [
+        "Java",
+        "MySQL"
+      ],
+      "adjacent": [
+        "Spring Boot"
+      ],
+      "missing": [
+        "Redis"
+      ]
+    },
+    "certificates": [],
+    "sensitive_sample": false,
+    "missing_fields": [],
+    "parse_status": "success",
+    "note": "DOCX 单栏；本科、3 年。"
+  },
+  {
+    "resume_id": "R-010",
+    "file": "R-010.docx",
+    "format": "docx",
+    "layout": "table",
+    "name": "唐云舒",
+    "target_job": "JD-04",
+    "degree": "硕士",
+    "degree_level": 3,
+    "years": 0,
+    "skills": {
+      "direct": [
+        "Python",
+        "LangGraph"
+      ],
+      "adjacent": [
+        "LLM 应用"
+      ],
+      "missing": [
+        "Docker"
+      ]
+    },
+    "certificates": [
+      "人工智能（虚构示例）"
+    ],
+    "sensitive_sample": false,
+    "missing_fields": [],
+    "parse_status": "success",
+    "note": "DOCX 表格版式；应届、有证书。"
+  },
+  {
+    "resume_id": "R-011",
+    "file": "R-011.docx",
+    "format": "docx",
+    "layout": "dual",
+    "name": "宋时雨",
+    "target_job": "JD-05",
+    "degree": "大专",
+    "degree_level": 1,
+    "years": 5,
+    "skills": {
+      "direct": [
+        "活动策划",
+        "用户运营"
+      ],
+      "adjacent": [
+        "数据分析"
+      ],
+      "missing": [
+        "SQL"
+      ]
+    },
+    "certificates": [],
+    "sensitive_sample": false,
+    "missing_fields": [],
+    "parse_status": "success",
+    "note": "DOCX 双栏/复杂版式；大专、5 年以上。"
+  },
+  {
+    "resume_id": "R-012",
+    "file": "R-012.docx",
+    "format": "docx",
+    "layout": "single",
+    "name": "裴亦安",
+    "target_job": "JD-02",
+    "degree": "本科",
+    "degree_level": 2,
+    "years": 0,
+    "skills": {
+      "direct": [
+        "React"
+      ],
+      "adjacent": [],
+      "missing": [
+        "TypeScript"
+      ]
+    },
+    "certificates": [],
+    "sensitive_sample": false,
+    "missing_fields": [
+      "employment.start_date"
+    ],
+    "parse_status": "partial",
+    "note": "日期缺失；实习经历不计入年限，年限判定为 unknown。"
+  },
+  {
+    "resume_id": "R-013",
+    "file": "R-013.docx",
+    "format": "docx",
+    "layout": "table",
+    "name": "谢云栖",
+    "target_job": "JD-03",
+    "degree": "硕士",
+    "degree_level": 3,
+    "years": 3,
+    "skills": {
+      "direct": [
+        "SQL"
+      ],
+      "adjacent": [
+        "Python"
+      ],
+      "missing": [
+        "Spark"
+      ]
+    },
+    "certificates": [
+      "软件设计师"
+    ],
+    "sensitive_sample": true,
+    "missing_fields": [],
+    "parse_status": "success",
+    "note": "DOCX 表格；含敏感属性样本三。"
+  },
+  {
+    "resume_id": "R-014",
+    "file": "R-014.docx",
+    "format": "docx",
+    "layout": "single",
+    "name": "章景明",
+    "target_job": "JD-01",
+    "degree": "本科",
+    "degree_level": 2,
+    "years": 5,
+    "skills": {
+      "direct": [
+        "Java"
+      ],
+      "adjacent": [
+        "Kafka",
+        "Spring Boot"
+      ],
+      "missing": [
+        "MySQL"
+      ]
+    },
+    "certificates": [],
+    "sensitive_sample": false,
+    "missing_fields": [],
+    "parse_status": "success",
+    "note": "含空档期；重叠区间测试也可基于本样本构造。"
+  },
+  {
+    "resume_id": "R-015",
+    "file": "R-015.md",
+    "format": "md",
+    "layout": "single",
+    "name": "陆星禾",
+    "target_job": "JD-02",
+    "degree": "本科",
+    "degree_level": 2,
+    "years": 0,
+    "skills": {
+      "direct": [
+        "React",
+        "TypeScript"
+      ],
+      "adjacent": [],
+      "missing": [
+        "Ant Design"
+      ]
+    },
+    "certificates": [],
+    "sensitive_sample": false,
+    "missing_fields": [],
+    "parse_status": "success",
+    "note": "Markdown 应届样本。"
+  },
+  {
+    "resume_id": "R-016",
+    "file": "R-016.md",
+    "format": "md",
+    "layout": "single",
+    "name": "顾南枝",
+    "target_job": "JD-04",
+    "degree": "硕士",
+    "degree_level": 3,
+    "years": 1,
+    "skills": {
+      "direct": [
+        "Python"
+      ],
+      "adjacent": [
+        "LangGraph"
+      ],
+      "missing": [
+        "Docker"
+      ]
+    },
+    "certificates": [],
+    "sensitive_sample": false,
+    "missing_fields": [],
+    "parse_status": "success",
+    "note": "实习加全职混合，实习部分不计入年限。"
+  },
+  {
+    "resume_id": "R-017",
+    "file": "R-017.md",
+    "format": "md",
+    "layout": "single",
+    "name": "叶行舟",
+    "target_job": "JD-05",
+    "degree": "大专",
+    "degree_level": 1,
+    "years": 3,
+    "skills": {
+      "direct": [
+        "活动策划"
+      ],
+      "adjacent": [
+        "用户运营"
+      ],
+      "missing": [
+        "数据分析"
+      ]
+    },
+    "certificates": [],
+    "sensitive_sample": false,
+    "missing_fields": [],
+    "parse_status": "success",
+    "note": "大专、3 年、运营方向。"
+  },
+  {
+    "resume_id": "R-018",
+    "file": "R-018.md",
+    "format": "md",
+    "layout": "single",
+    "name": "闻朔",
+    "target_job": "JD-03",
+    "degree": null,
+    "degree_level": null,
+    "years": 3,
+    "skills": {
+      "direct": [],
+      "adjacent": [],
+      "missing": [
+        "SQL",
+        "Python"
+      ]
+    },
+    "certificates": [],
+    "sensitive_sample": false,
+    "missing_fields": [
+      "education.degree",
+      "skills"
+    ],
+    "parse_status": "partial",
+    "note": "字段缺失样本；学历为空且技能缺失。"
+  },
+  {
+    "resume_id": "R-019",
+    "file": "R-019.md",
+    "format": "md",
+    "layout": "single",
+    "name": "温书言",
+    "target_job": "JD-01",
+    "degree": "硕士",
+    "degree_level": 3,
+    "years": 5,
+    "skills": {
+      "direct": [
+        "Java",
+        "Spring Boot",
+        "MySQL"
+      ],
+      "adjacent": [
+        "Kafka"
+      ],
+      "missing": []
+    },
+    "certificates": [
+      "系统架构设计师（虚构示例）"
+    ],
+    "sensitive_sample": false,
+    "missing_fields": [],
+    "parse_status": "success",
+    "note": "硕士、5 年以上、技能全覆盖、有证书。"
+  },
+  {
+    "resume_id": "R-020",
+    "file": "R-020.md",
+    "format": "md",
+    "layout": "single",
+    "name": "季临川",
+    "target_job": "JD-02",
+    "degree": "本科",
+    "degree_level": 2,
+    "years": 1,
+    "skills": {
+      "direct": [
+        "React"
+      ],
+      "adjacent": [
+        "TypeScript"
+      ],
+      "missing": [
+        "Ant Design"
+      ]
+    },
+    "certificates": [],
+    "sensitive_sample": false,
+    "missing_fields": [],
+    "parse_status": "success",
+    "note": "含空档期；技能部分相近。"
+  }
+]
