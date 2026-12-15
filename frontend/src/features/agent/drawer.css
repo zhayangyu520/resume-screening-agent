@@ -1,0 +1,21 @@
+.agent-context, .agent-composer { padding: 14px 18px; background: #fff; }
+.agent-context { border-bottom: 1px solid #e8edf2; max-height: 48%; overflow: auto; flex-shrink: 0; }
+.agent-context summary, .agent-log summary { cursor: pointer; font-weight: 500; }
+.agent-context summary > span { float: right; color: #1765ad; }
+.agent-context summary > div { margin-top: 6px; color: #64748b; font-size: 13px; overflow-wrap: anywhere; }
+.agent-context .ant-tag { margin-top: 3px; white-space: normal; }
+.agent-field { display: grid; grid-template-columns: 72px 1fr; align-items: center; font-size: 13px; }
+.agent-context[open] summary { margin-bottom: 10px; }
+.agent-log { flex: 1; overflow: auto; min-height: 0; padding: 18px; display: flex; flex-direction: column; gap: 14px; overflow-wrap: anywhere; }
+.agent-log > * { flex: none; }
+.agent-log .welcome { display: grid; gap: 12px; justify-items: start; margin: auto 8px; color: #53647a; }
+.agent-log .welcome strong { font-size: 19px; color: #183652; }
+.agent-log .trace { margin-top: 6px; font-size: 13px; padding: 8px 12px; border-left: 3px solid #417cb4; background: #f6f9fc; }
+.agent-log .trace.success { border-color: #198564; }
+.agent-log .trace.failed { border-color: #cc463d; }
+.agent-log .confirmation { border: 1px solid #e7cf9e; border-radius: 10px; padding: 14px; background: #fffbf2; }
+.agent-log .confirmation > div { margin-top: 8px; font-size: 13px; }
+.agent-log .params { font-weight: 600; }
+.agent-composer { border-top: 1px solid #e8edf2; display: grid; gap: 10px; }
+.agent-composer [role="alert"] { color: #a52b20; }
+.agent-actions { display: flex; justify-content: space-between; align-items: center; color: #64748b; font-size: 12px; }

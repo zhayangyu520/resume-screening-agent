@@ -1,0 +1,100 @@
+import { RobotOutlined, SendOutlined } from '@ant-design/icons';
+import { Button, Drawer, Input, Spin } from 'antd';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import { useAuth } from '../../api/session';
+import type { AgentContext } from '../../api/types';
+import { AgentContextBar, pageContext, validContext } from './AgentContextBar';
+import { AgentErrorState } from './AgentErrorState';
+import { ChatMessage, redact } from './ChatMessage';
+import { ConfirmationCard } from './ConfirmationCard';
+import { ToolTraceItem } from './ToolTraceItem';
+import { useAgentStream } from './useAgentStream';
+import './drawer.css';
+
+interface Props { open: boolean; onClose: () => void }
+
+export default function AgentDrawer(props: Props) {
+  const { currentUser } = useAuth();
+  return currentUser && <Conversation key={currentUser.id} {...props} userId={currentUser.id} />;
+}
+
+function Conversation({ open, onClose, userId }: Props & { userId: number }) {
+  const agent = useAgentStream(open, userId);
+  const { history, pending, outgoing, busy, ready, stopped } = agent;
+  const { pathname, search } = useLocation();
+  const [input, setInput] = useState('');
+  const [edited, setEdited] = useState<AgentContext>();
+  const log = useRef<HTMLDivElement>(null);
+  const page = pageContext(pathname, search);
+  const context = edited ?? { ...history.context, ...page };
+  const valid = validContext(context);
+  const card = history.latest_confirmation;
+  // 新的 SSE 卡片不能复用另一动作的令牌。
+  const preview = pending && (!card || (card.action === pending.action &&
+    card.arguments.idempotency_key === pending.arguments.idempotency_key &&
+    card.confirmation_id === pending.confirmationId)) ? pending : card;
+  const cardKey = card?.confirmation_id ?? preview?.expires_at ?? '';
+  const disabled = busy || !ready || stopped;
+  const canSend = !disabled && valid && !!input.trim() && input.length <= 8000;
+  const running = history.tool_invocations.some(tool => tool.status === 'running');
+
+  useEffect(() => { setEdited(undefined); }, [pathname, search]);
+  useEffect(() => {
+    if (open && log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [open, history, outgoing, pending]);
+
+  async function send() {
+    if (!canSend) return;
+    if (await agent.send(input.trim(), context)) setInput('');
+  }
+
+  return <Drawer open={open} width={420} onClose={onClose} afterOpenChange={visible => {
+      if (visible && log.current) log.current.scrollTop = log.current.scrollHeight;
+    }}
+    title={<><RobotOutlined /> 招聘助手</>}
+    extra={stopped ? <Button onClick={() => agent.refresh()}>恢复连接</Button> :
+      <Button size="small" disabled={!ready} onClick={agent.stop}>停止接收</Button>}
+    styles={{ body: { padding: 0, display: 'flex', flexDirection: 'column' } }}>
+    <AgentContextBar context={context} change={setEdited} disabled={disabled}
+      reset={() => { setEdited({}); setInput(''); agent.refresh(true); }} />
+    <div className="agent-log" role="log" ref={log}>
+      {!ready && !agent.error && !agent.notice && !stopped && <Spin />}
+      {ready && !history.messages.length && !outgoing && <div className="welcome">
+        <RobotOutlined style={{ fontSize: 30, color: '#205689' }} />
+        <strong>想先了解什么？</strong>
+        <span>可以查询岗位、查看排名，或为一批简历发起筛选。</span>
+        {['搜索岗位', '这个任务前 3 名是谁', '帮我筛选这批简历'].map(q =>
+          <Button key={q} onClick={() => setInput(q)}>{q}</Button>)}
+      </div>}
+      {history.messages.map(m => <ChatMessage key={m.message_code} role={m.role} content={m.content} />)}
+      {outgoing && <ChatMessage role="user" content={outgoing} />}
+      {!!history.tool_invocations.length && <section aria-label="工具调用轨迹">
+        <strong>工具调用 · {history.tool_invocations.length}</strong>
+        {history.tool_invocations.map(t => <ToolTraceItem key={t.invocation_code} tool={t} />)}
+      </section>}
+      {busy && <div role="status">{running ? '正在调用工具…' : '正在处理…'}</div>}
+      {preview && !busy && !stopped && <ConfirmationCard key={cardKey}
+        card={preview} status={card?.status} disabled={disabled}
+        onCancel={agent.dismiss}
+        onConfirm={action => void agent.confirm(preview, action)} />}
+    </div>
+    <div className="agent-composer">
+      {stopped ? <div role="status">已停止接收，后台任务可能仍在运行。</div> : <>
+        {agent.notice && <div role="status">{redact(agent.notice)}</div>}
+        {agent.error && <AgentErrorState error={agent.error} refresh={() => agent.refresh()} />}
+      </>}
+      {!valid && <span role="alert">请在上下文中填写业务编码和正整数版本号。</span>}
+      <Input.TextArea value={busy ? '' : input} disabled={disabled} autoSize={{ minRows: 2, maxRows: 5 }}
+        aria-label="提问" placeholder="输入问题，Shift + Enter 换行"
+        onChange={e => setInput(e.target.value)}
+        onPressEnter={e => {
+          if (!e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
+        }} />
+      <div className="agent-actions">
+        <span>{input.length > 8000 ? '消息过长，请缩短' : (busy ? 0 : input.length) + ' / 8000'}</span>
+        <Button type="primary" disabled={!canSend} icon={<SendOutlined />} onClick={send}>发送</Button>
+      </div>
+    </div>
+  </Drawer>;
+}

@@ -38,7 +38,8 @@ export interface AgentResponse {
   thread_id: string;
   intent: string;
   answer: string;
-  tool_name?: string;
+  tool_name?: string | null;
+  pending_confirmation?: PendingConfirmation | null;
   requires_confirmation: boolean;
   evidence_ids: string[];
 }
@@ -87,4 +88,76 @@ export interface FileUploadResponse {
   duplicate: boolean;
   uploaded_by: number;
   status: string;
+}
+
+export interface AgentContext {
+  job_id?: string | null;
+  task_id?: string | null;
+  candidate_code?: string | null;
+  batch_code?: string | null;
+  job_version_no?: number | null;
+  weight_profile_id?: string | null;
+}
+
+interface ActionPreview {
+  action: string;
+  arguments: Record<string, unknown>;
+  summary: string;
+  impact: string;
+  reversible: boolean;
+  expires_at?: string | null;
+}
+
+export interface PendingConfirmation extends ActionPreview {
+  confirmation_token?: string | null;
+}
+
+export interface ConfirmationCreated extends ActionPreview {
+  confirmation_token: string;
+}
+
+export interface ConfirmationExecuted {
+  success: boolean;
+  action: string;
+  task_id?: string | null;
+  status: string;
+  message: string;
+  data?: Record<string, unknown> | null;
+}
+
+export interface AgentConfirmationHistoryItem extends ActionPreview {
+  confirmation_id: string;
+  status: 'pending' | 'expired' | 'used';
+}
+
+export interface AgentMessageHistoryItem {
+  message_code: string;
+  role: string;
+  content: string;
+  intent?: string | null;
+  tool_name?: string | null;
+  created_at: string;
+}
+
+export interface AgentToolInvocationHistoryItem {
+  invocation_code: string;
+  tool_name: string;
+  arguments_masked?: Record<string, unknown> | null;
+  result_masked?: Record<string, unknown> | null;
+  status: string;
+  duration_ms?: number | null;
+  error_code?: string | null;
+  created_at: string;
+}
+
+export interface AgentThreadDetail {
+  thread_id: string;
+  status: string;
+  context: AgentContext;
+  created_at: string;
+  updated_at: string;
+  latest_event_id: number;
+  messages: AgentMessageHistoryItem[];
+  tool_invocations: AgentToolInvocationHistoryItem[];
+  latest_confirmation?: AgentConfirmationHistoryItem | null;
 }

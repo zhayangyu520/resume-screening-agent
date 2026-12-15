@@ -169,6 +169,7 @@ export function connectTaskEvents(taskId: string, callbacks: SseCallbacks): SseC
 }
 
 /** 订阅 Agent 事件（agent_message / confirmation_required / tool_*）。 */
-export function connectAgentEvents(threadId: string, callbacks: SseCallbacks): SseConnection {
-  return connect(SSE_PATHS.agentEvents(threadId), callbacks);
+export function connectAgentEvents(threadId: string, callbacks: SseCallbacks, afterId?: number): SseConnection {
+  const query = afterId === undefined ? '' : '?after_id=' + afterId;
+  return connect(SSE_PATHS.agentEvents(threadId) + query, callbacks);
 }
