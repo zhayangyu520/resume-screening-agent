@@ -493,11 +493,26 @@ class ToolDefinition(APIModel):
 
 
 class AgentContext(APIModel):
-    """Agent 当前页面上下文，只允许岗位、任务和候选人编号。"""
+    """Agent 当前页面上下文；只允许业务编码和确认筛选所需参数。"""
 
     job_id: str | None = None
     task_id: str | None = None
     candidate_code: str | None = None
+    batch_code: str | None = None
+    job_version_no: int | None = Field(default=None, ge=1)
+    weight_profile_id: str | None = Field(default=None, min_length=1, max_length=32)
+
+
+class PendingConfirmation(APIModel):
+    """写操作确认卡片信息；confirmation_token 只通过当前响应返回。"""
+
+    action: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    summary: str
+    impact: str
+    reversible: bool = False
+    confirmation_token: str | None = None
+    expires_at: datetime | None = None
 
 
 class AgentMessageRequest(APIModel):
@@ -516,6 +531,44 @@ class AgentMessageResponse(APIModel):
     tool_name: str | None = None
     requires_confirmation: bool = False
     evidence_ids: list[str] = Field(default_factory=list)
+    pending_confirmation: PendingConfirmation | None = None
+
+
+class ConfirmationCreateRequest(APIModel):
+    """为已预览的写操作创建一次性确认令牌。"""
+
+    thread_id: str = Field(min_length=1, max_length=64)
+    action: str = Field(min_length=1, max_length=64)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class ConfirmationIssueResponse(APIModel):
+    """确认令牌响应，包含服务端规范化后的参数和过期时间。"""
+
+    confirmation_token: str
+    action: str
+    arguments: dict[str, Any]
+    summary: str
+    impact: str
+    reversible: bool
+    expires_at: datetime
+
+
+class ConfirmationExecuteRequest(APIModel):
+    """确认执行请求；arguments 必须与创建令牌时的参数完全一致。"""
+
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class ConfirmationExecuteResponse(APIModel):
+    """确认执行结果。"""
+
+    success: bool
+    action: str
+    task_id: str | None = None
+    status: ToolStatus
+    message: str
+    data: dict[str, Any] | None = None
 
 
 class ErrorDetail(APIModel):

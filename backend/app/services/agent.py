@@ -1,4 +1,4 @@
-"""Agent 会话服务：持久化线程、消息和工具调用，并编排 LangGraph 执行。"""
+"""Agent 会话服务：持久化线程、消息、工具轨迹、确认令牌和事件日志。"""
 
 from __future__ import annotations
 
@@ -18,14 +18,25 @@ from app.schemas.contracts import (
     AgentIntent,
     AgentMessageRequest,
     AgentMessageResponse,
+    PendingConfirmation,
+    ToolResult,
     ToolStatus,
 )
+from app.services.agent_confirmations import (
+    SUPPORTED_WRITE_ACTIONS,
+    AgentConfirmationError,
+    build_pending_confirmation,
+    create_confirmation,
+    mask_arguments,
+    mask_tool_result,
+)
+from app.services.agent_events import append_agent_event
 from app.services.audit import record_audit_event
 
 JOB_CODE_PATTERN = re.compile(r"JOB-[A-Za-z0-9-]+")
 TASK_CODE_PATTERN = re.compile(r"TASK-[A-Za-z0-9-]+")
 CANDIDATE_CODE_PATTERN = re.compile(r"CAND-[A-Za-z0-9-]+")
-SAFE_ARGUMENT_KEYS = {"job_id", "task_id", "candidate_code", "keyword", "limit", "candidate_codes"}
+BATCH_CODE_PATTERN = re.compile(r"BATCH-[A-Za-z0-9-]+")
 
 
 class AgentServiceError(Exception):
@@ -56,7 +67,7 @@ def create_agent_thread(db: Session, user_id: int) -> AgentThread:
     return thread
 
 
-def _get_owned_thread(db: Session, thread_code: str, user_id: int) -> AgentThread:
+def get_owned_agent_thread(db: Session, thread_code: str, user_id: int) -> AgentThread:
     """按业务编码和用户归属查询线程；不向其他用户泄露线程是否存在。"""
 
     thread = db.scalar(
@@ -74,8 +85,8 @@ def _merge_context(
     db: Session,
     thread: AgentThread,
     payload: AgentMessageRequest,
-) -> dict[str, str | None]:
-    """合并消息、请求上下文和线程历史上下文，并把有效编码写回线程。"""
+) -> dict[str, Any]:
+    """合并消息、请求上下文和线程历史上下文，并把持久化字段写回线程。"""
 
     message = payload.message
     request_context = payload.context
@@ -83,6 +94,7 @@ def _merge_context(
     message_job = _first_code(JOB_CODE_PATTERN, message)
     message_task = _first_code(TASK_CODE_PATTERN, message)
     message_candidate = _first_code(CANDIDATE_CODE_PATTERN, message)
+    message_batch = _first_code(BATCH_CODE_PATTERN, message)
     request_job = request_context.job_id.upper() if request_context.job_id else None
     request_task = request_context.task_id.upper() if request_context.task_id else None
     request_candidate = (
@@ -118,44 +130,38 @@ def _merge_context(
         "job_id": job_code,
         "task_id": task_code,
         "candidate_code": candidate_code,
+        "batch_code": message_batch or request_context.batch_code,
+        "job_version_no": request_context.job_version_no,
+        "weight_profile_id": request_context.weight_profile_id,
     }
 
 
-def _masked_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
-    """只保留白名单工具参数，避免把任意消息内容写入工具调用表。"""
+def _mark_confirmation_unavailable(
+    db: Session,
+    thread_id: int,
+    graph_result: dict[str, Any],
+    message: str,
+) -> None:
+    """写意图无法生成确认令牌时，把工具轨迹和 SSE 事件标记为失败。"""
 
-    masked: dict[str, Any] = {}
-    for key in SAFE_ARGUMENT_KEYS:
-        if key not in arguments:
-            continue
-        value = arguments[key]
-        if key == "keyword":
-            masked[key] = str(value)[:200]
-        elif key == "candidate_codes" and isinstance(value, list):
-            masked[key] = [str(item)[:36] for item in value[:5]]
-        elif key == "limit":
-            masked[key] = value
-        else:
-            masked[key] = str(value)[:64]
-    return masked
-
-
-def _masked_result(tool_result: dict[str, Any] | None) -> dict[str, Any] | None:
-    """保存工具结果摘要和证据编号，不把完整简历或审计详情复制进调用表。"""
-
-    if not isinstance(tool_result, dict):
-        return None
-    data = tool_result.get("data")
-    data_keys = sorted(data.keys()) if isinstance(data, dict) else []
-    evidence_ids = tool_result.get("evidence_ids") or []
-    return {
-        "success": bool(tool_result.get("success")),
-        "status": tool_result.get("status"),
-        "task_id": tool_result.get("task_id"),
-        "message": str(tool_result.get("message") or "")[:500],
-        "evidence_ids": list(evidence_ids)[:20],
-        "data_keys": data_keys,
-    }
+    invocation_id = graph_result.get("tool_invocation_id")
+    if isinstance(invocation_id, int):
+        invocation = db.get(ToolInvocation, invocation_id)
+        if invocation is not None:
+            invocation.status = ToolStatus.FAILED.value
+            invocation.error_code = "confirmation_unavailable"
+    append_agent_event(
+        db,
+        thread_id,
+        "tool_failed",
+        {
+            "invocation_id": invocation_id,
+            "tool_name": graph_result.get("tool_name"),
+            "status": ToolStatus.FAILED.value,
+            "message": message[:500],
+        },
+        commit=False,
+    )
 
 
 def process_agent_message(
@@ -165,13 +171,100 @@ def process_agent_message(
     payload: AgentMessageRequest,
     current_user: CurrentUser,
 ) -> AgentMessageResponse:
-    """处理一轮 Agent 对话：上下文合并、图执行、轨迹落库和响应组织。"""
+    """处理一轮 Agent 对话：意图、工具、确认令牌、事件和消息落库。"""
 
-    thread = _get_owned_thread(db, thread_code, current_user.id)
+    thread = get_owned_agent_thread(db, thread_code, current_user.id)
     context = _merge_context(db, thread, payload)
 
     db.add(AgentMessage(thread_id=thread.id, role="user", content=payload.message))
     db.flush()
+
+    def on_tool_start(tool_name: str, arguments: dict[str, Any]) -> int:
+        """执行前写入 running 工具调用和 tool_started 事件。"""
+
+        masked_args = mask_arguments(arguments)
+        invocation = ToolInvocation(
+            thread_id=thread.id,
+            tool_name=tool_name,
+            arguments_masked_json=masked_args,
+            status="running",
+        )
+        db.add(invocation)
+        db.flush()
+        append_agent_event(
+            db,
+            thread.id,
+            "tool_started",
+            {
+                "invocation_id": invocation.id,
+                "tool_name": tool_name,
+                "arguments": masked_args,
+            },
+            commit=False,
+        )
+        db.commit()
+        db.refresh(invocation)
+        return invocation.id
+
+    def on_tool_complete(invocation_id: int, result: ToolResult, duration_ms: int) -> None:
+        """执行后更新工具调用，写入完成/失败事件和审计。"""
+
+        invocation = db.get(ToolInvocation, invocation_id)
+        if invocation is None:
+            return
+        status_value = result.status.value
+        invocation.status = status_value
+        invocation.duration_ms = duration_ms
+        invocation.result_masked_json = mask_tool_result(result.model_dump(mode="json"))
+        invocation.error_code = (
+            None
+            if result.status == ToolStatus.WAITING_CONFIRMATION or result.success
+            else "tool_failed"
+        )
+        if result.status == ToolStatus.SUCCESS:
+            append_agent_event(
+                db,
+                thread.id,
+                "tool_completed",
+                {
+                    "invocation_id": invocation_id,
+                    "tool_name": invocation.tool_name,
+                    "status": status_value,
+                    "duration_ms": duration_ms,
+                    "task_id": result.task_id,
+                    "evidence_ids": result.evidence_ids[:20],
+                    "message": result.message[:500],
+                },
+                commit=False,
+            )
+        elif result.status == ToolStatus.FAILED:
+            append_agent_event(
+                db,
+                thread.id,
+                "tool_failed",
+                {
+                    "invocation_id": invocation_id,
+                    "tool_name": invocation.tool_name,
+                    "status": status_value,
+                    "duration_ms": duration_ms,
+                    "message": result.message[:500],
+                },
+                commit=False,
+            )
+        record_audit_event(
+            db,
+            actor_id=current_user.id,
+            action="agent.tool_invoked",
+            entity_type="agent_thread",
+            entity_id=thread.thread_code,
+            detail_json={
+                "tool_name": invocation.tool_name,
+                "status": status_value,
+                "duration_ms": duration_ms,
+            },
+            commit=False,
+        )
+        db.commit()
 
     graph_result = agent_graph.invoke(
         {
@@ -181,6 +274,8 @@ def process_agent_message(
             "tool_call_count": 0,
             "db": db,
             "user": current_user,
+            "on_tool_start": on_tool_start,
+            "on_tool_complete": on_tool_complete,
         }
     )
 
@@ -192,59 +287,84 @@ def process_agent_message(
         intent_value = intent.value
 
     tool_name = graph_result.get("tool_name")
-    tool_result = graph_result.get("tool_result")
     arguments = graph_result.get("arguments") or {}
     answer = str(graph_result.get("answer") or "当前无法处理该请求。")
     requires_confirmation = bool(graph_result.get("requires_confirmation", False))
     evidence_ids = list(graph_result.get("evidence_ids") or [])
+    pending_confirmation: PendingConfirmation | None = None
+    confirmation_id: str | None = None
 
-    if tool_name:
-        status_value = (
-            str(tool_result.get("status"))
-            if isinstance(tool_result, dict) and tool_result.get("status")
-            else ToolStatus.FAILED.value
-        )
-        is_success = isinstance(tool_result, dict) and bool(tool_result.get("success"))
-        if status_value == ToolStatus.WAITING_CONFIRMATION.value:
-            error_code = None
-        elif not is_success:
-            error_code = "tool_failed"
-        else:
-            error_code = None
-
-        db.add(
-            ToolInvocation(
-                thread_id=thread.id,
-                tool_name=tool_name,
-                arguments_masked_json=_masked_arguments(arguments),
-                result_masked_json=_masked_result(tool_result),
-                status=status_value,
-                duration_ms=graph_result.get("tool_duration_ms"),
-                error_code=error_code,
+    if requires_confirmation and tool_name:
+        if tool_name not in SUPPORTED_WRITE_ACTIONS:
+            answer = (
+                f"工具 {tool_name} 属于写操作，需要人工确认，但执行器尚未接入；"
+                "当前没有修改任何数据。"
             )
-        )
-        record_audit_event(
-            db,
-            actor_id=current_user.id,
-            action="agent.tool_invoked",
-            entity_type="agent_thread",
-            entity_id=thread.thread_code,
-            detail_json={
-                "tool_name": tool_name,
-                "status": status_value,
-                "duration_ms": graph_result.get("tool_duration_ms"),
-            },
-            commit=False,
-        )
+            _mark_confirmation_unavailable(db, thread.id, graph_result, answer)
+        else:
+            try:
+                issued = create_confirmation(
+                    db,
+                    thread=thread,
+                    current_user=current_user,
+                    action=tool_name,
+                    arguments=arguments,
+                    commit=False,
+                )
+                pending_confirmation = build_pending_confirmation(issued)
+                confirmation_id = f"CONF-{issued.token.id}"
+                answer = (
+                    f"工具 {tool_name} 需要人工确认：{issued.summary} "
+                    "确认令牌有效期 5 分钟，确认后才会执行；当前没有修改业务数据。"
+                )
+            except AgentConfirmationError as exc:
+                answer = (
+                    f"该写操作需要人工确认，但{exc.message} 当前未生成确认令牌，未修改任何数据。"
+                )
+                if exc.status_code == 403:
+                    requires_confirmation = False
+                _mark_confirmation_unavailable(db, thread.id, graph_result, answer)
 
-    db.add(
-        AgentMessage(
-            thread_id=thread.id,
-            role="assistant",
-            content=answer,
-            intent=intent_value,
-            tool_name=tool_name,
-        )
+    assistant_message = AgentMessage(
+        thread_id=thread.id,
+        role="assistant",
+        content=answer,
+        intent=intent_value,
+        tool_name=tool_name,
+    )
+    db.add(assistant_message)
+    db.flush()
+
+    confirmation_event = None
+    if pending_confirmation is not None:
+        confirmation_event = {
+            "confirmation_id": confirmation_id,
+            "action": pending_confirmation.action,
+            "arguments": pending_confirmation.arguments,
+            "expires_at": (
+                pending_confirmation.expires_at.isoformat()
+                if pending_confirmation.expires_at is not None
+                else None
+            ),
+            "summary": pending_confirmation.summary,
+            "impact": pending_confirmation.impact,
+            "reversible": pending_confirmation.reversible,
+        }
+    append_agent_event(
+        db,
+        thread.id,
+        "agent_message",
+        {
+            "message_id": assistant_message.id,
+            "role": "assistant",
+            "content": answer,
+            "intent": intent_value,
+            "tool_name": tool_name,
+            "requires_confirmation": requires_confirmation,
+            "evidence_ids": evidence_ids,
+            "confirmation": confirmation_event,
+        },
+        commit=False,
     )
     db.commit()
 
@@ -255,4 +375,5 @@ def process_agent_message(
         tool_name=tool_name,
         requires_confirmation=requires_confirmation,
         evidence_ids=evidence_ids,
+        pending_confirmation=pending_confirmation,
     )

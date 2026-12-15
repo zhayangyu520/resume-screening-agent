@@ -16,6 +16,7 @@ MAX_DECISION_STEPS = 8
 MAX_TOOL_CALLS = 12
 
 JOB_CODE_PATTERN = re.compile(r"JOB-[A-Za-z0-9-]+")
+BATCH_CODE_PATTERN = re.compile(r"BATCH-[A-Za-z0-9-]+")
 TASK_CODE_PATTERN = re.compile(r"TASK-[A-Za-z0-9-]+")
 CANDIDATE_CODE_PATTERN = re.compile(r"CAND-[A-Za-z0-9-]+")
 
@@ -38,6 +39,9 @@ class AgentGraphState(TypedDict, total=False):
     tool_duration_ms: int | None
     db: Any
     user: Any
+    on_tool_start: Any
+    on_tool_complete: Any
+    tool_invocation_id: int | None
 
 
 def _codes(pattern: re.Pattern[str], message: str) -> list[str]:
@@ -152,12 +156,20 @@ def extract_arguments(state: AgentGraphState) -> dict[str, Any]:
     job_codes = _codes(JOB_CODE_PATTERN, message)
     task_codes = _codes(TASK_CODE_PATTERN, message)
     candidate_codes = _codes(CANDIDATE_CODE_PATTERN, message)
+    batch_codes = _codes(BATCH_CODE_PATTERN, message)
 
     job_id = (job_codes[0] if job_codes else None) or context.get("job_id")
     task_id = (task_codes[0] if task_codes else None) or context.get("task_id")
     candidate_code = (candidate_codes[0] if candidate_codes else None) or context.get(
         "candidate_code"
     )
+    batch_code = (batch_codes[0] if batch_codes else None) or context.get("batch_code")
+    job_version_no = context.get("job_version_no")
+    if job_version_no is None:
+        version_match = re.search(r"(?:v|第)\s*(\d+)\s*版?", message, flags=re.IGNORECASE)
+        if version_match:
+            job_version_no = int(version_match.group(1))
+    weight_profile_id = context.get("weight_profile_id")
 
     arguments: dict[str, Any] = {}
     if tool_name == "search_jobs":
@@ -191,8 +203,16 @@ def extract_arguments(state: AgentGraphState) -> dict[str, Any]:
         limit = _extract_limit(message)
         if limit is not None:
             arguments["page_size"] = min(limit, 50)
+    elif tool_name == "start_screening":
+        if job_id:
+            arguments["job_code"] = job_id
+        if batch_code:
+            arguments["batch_code"] = str(batch_code).upper()
+        if job_version_no is not None:
+            arguments["job_version_no"] = int(job_version_no)
+        if weight_profile_id:
+            arguments["weight_profile_id"] = str(weight_profile_id)
     elif tool_name in {
-        "start_screening",
         "resolve_unknown",
         "manual_reorder",
         "generate_interview_questions",
@@ -247,7 +267,7 @@ def validate_arguments(state: AgentGraphState) -> dict[str, Any]:
 
 
 def execute_tool(state: AgentGraphState) -> dict[str, Any]:
-    """执行只读工具；写工具只返回人工确认要求，绝不直接写数据库。"""
+    """执行只读工具；写工具只返回人工确认要求，并通过回调记录真实轨迹。"""
 
     tool_name = state.get("tool_name")
     if not tool_name:
@@ -256,6 +276,34 @@ def execute_tool(state: AgentGraphState) -> dict[str, Any]:
     arguments = state.get("arguments") or {}
     task_id = str(arguments.get("task_id") or "") or None
     tool_call_count = int(state.get("tool_call_count") or 0) + 1
+    on_start = state.get("on_tool_start")
+    on_complete = state.get("on_tool_complete")
+
+    def start_invocation() -> int | None:
+        if callable(on_start):
+            return on_start(tool_name, arguments)
+        return None
+
+    def finish_invocation(
+        invocation_id: int | None,
+        result: ToolResult,
+        duration_ms: int,
+    ) -> None:
+        if invocation_id is not None and callable(on_complete):
+            on_complete(invocation_id, result, duration_ms)
+
+    def build_response(
+        result: ToolResult,
+        duration_ms: int,
+        invocation_id: int | None,
+    ) -> dict[str, Any]:
+        return {
+            "tool_result": result.model_dump(mode="json"),
+            "tool_call_count": tool_call_count,
+            "tool_duration_ms": duration_ms,
+            "tool_invocation_id": invocation_id,
+        }
+
     validation_error = state.get("validation_error")
     if validation_error:
         result = ToolResult(
@@ -264,11 +312,9 @@ def execute_tool(state: AgentGraphState) -> dict[str, Any]:
             status=ToolStatus.FAILED,
             message=validation_error,
         )
-        return {
-            "tool_result": result.model_dump(mode="json"),
-            "tool_call_count": tool_call_count,
-            "tool_duration_ms": 0,
-        }
+        invocation_id = start_invocation()
+        finish_invocation(invocation_id, result, 0)
+        return build_response(result, 0, invocation_id)
 
     tool = TOOLS_BY_NAME.get(tool_name)
     if tool is not None and not tool.read_only:
@@ -279,11 +325,9 @@ def execute_tool(state: AgentGraphState) -> dict[str, Any]:
             requires_human_confirmation=True,
             message="该操作属于写操作，需要人工明确确认后才会执行；当前没有修改任何数据。",
         )
-        return {
-            "tool_result": result.model_dump(mode="json"),
-            "tool_call_count": tool_call_count,
-            "tool_duration_ms": 0,
-        }
+        invocation_id = start_invocation()
+        finish_invocation(invocation_id, result, 0)
+        return build_response(result, 0, invocation_id)
 
     db = state.get("db")
     user = state.get("user")
@@ -294,20 +338,16 @@ def execute_tool(state: AgentGraphState) -> dict[str, Any]:
             status=ToolStatus.FAILED,
             message="当前 Agent 未连接业务数据库，无法执行查询工具。",
         )
-        return {
-            "tool_result": result.model_dump(mode="json"),
-            "tool_call_count": tool_call_count,
-            "tool_duration_ms": 0,
-        }
+        invocation_id = start_invocation()
+        finish_invocation(invocation_id, result, 0)
+        return build_response(result, 0, invocation_id)
 
+    invocation_id = start_invocation()
     started = perf_counter()
     result = execute_read_tool(db, user, tool_name, arguments)
     duration_ms = int((perf_counter() - started) * 1000)
-    return {
-        "tool_result": result.model_dump(mode="json"),
-        "tool_call_count": tool_call_count,
-        "tool_duration_ms": duration_ms,
-    }
+    finish_invocation(invocation_id, result, duration_ms)
+    return build_response(result, duration_ms, invocation_id)
 
 
 def _format_number(value: Any, digits: int = 1) -> str:

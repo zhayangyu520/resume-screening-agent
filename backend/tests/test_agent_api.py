@@ -1,4 +1,7 @@
-"""Agent 会话、MySQL 只读工具、权限和轨迹落库测试。"""
+"""Agent 会话、MySQL 工具、SSE 事件、确认令牌和轨迹落库测试。"""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,13 +12,14 @@ from sqlalchemy.pool import StaticPool
 from app.db.session import get_db
 from app.main import app
 from app.models import Base
-from app.models.agent import AgentMessage, AgentThread, ToolInvocation
+from app.models.agent import AgentMessage, AgentThread, ConfirmationToken, ToolInvocation
 from app.models.audit import AuditEvent
 from app.models.job import Job, JobVersion
 from app.models.resume import Resume, ResumeBatch, ResumeVersion, StoredFile
 from app.models.screening import Evidence, ScreeningResult, ScreeningTask
 from app.models.user import User
 from app.schemas.contracts import UserRole
+from app.services.agent_events import list_agent_events, stream_agent_events
 from app.services.auth import create_user
 
 PASSWORD = "StrongPass123"
@@ -201,6 +205,7 @@ def _seed_agent_data(db_session) -> dict[str, str | int]:
     db_session.commit()
     return {
         "job_code": job.job_code,
+        "batch_code": batch.batch_code,
         "task_code": task.task_code,
         "candidate_code": CANDIDATE_CODE,
     }
@@ -210,6 +215,17 @@ def _create_thread(client: TestClient, headers: dict[str, str]) -> str:
     response = client.post("/api/v1/agent/threads", headers=headers)
     assert response.status_code == 201
     return response.json()["thread_id"]
+
+
+def _screening_context(seeded: dict[str, str | int]) -> dict:
+    return {
+        "job_id": seeded["job_code"],
+        "task_id": seeded["task_code"],
+        "candidate_code": seeded["candidate_code"],
+        "batch_code": seeded["batch_code"],
+        "job_version_no": 1,
+        "weight_profile_id": "weights-v1",
+    }
 
 
 def test_agent_thread_authentication_ownership_and_persistence(
@@ -255,11 +271,7 @@ def test_agent_readonly_tools_use_mysql_and_keep_context(
 ) -> None:
     seeded = _seed_agent_data(db_session)
     thread_id = _create_thread(client, recruiter_headers)
-    context = {
-        "job_id": seeded["job_code"],
-        "task_id": seeded["task_code"],
-        "candidate_code": seeded["candidate_code"],
-    }
+    context = _screening_context(seeded)
 
     ranking = client.post(
         f"/api/v1/agent/threads/{thread_id}/messages",
@@ -271,6 +283,7 @@ def test_agent_readonly_tools_use_mysql_and_keep_context(
     assert ranking_body["intent"] == "query_rankings"
     assert ranking_body["tool_name"] == "get_rankings"
     assert ranking_body["requires_confirmation"] is False
+    assert ranking_body["pending_confirmation"] is None
     assert ranking_body["evidence_ids"]
     assert seeded["candidate_code"] in ranking_body["answer"]
 
@@ -328,9 +341,83 @@ def test_agent_readonly_tools_use_mysql_and_keep_context(
         db_session.scalars(select(AuditEvent).where(AuditEvent.action == "agent.tool_invoked"))
     )
     assert len(audit_events) == 5
+    events = list_agent_events(db_session, thread.id)
+    assert len(events) == 15
+    assert [event.event_type for event in events[:3]] == [
+        "tool_started",
+        "tool_completed",
+        "agent_message",
+    ]
 
 
-def test_agent_write_intent_never_executes_without_confirmation(
+def test_agent_sse_stream_orders_events_and_supports_cursor(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+    reviewer_headers,
+) -> None:
+    seeded = _seed_agent_data(db_session)
+    thread_id = _create_thread(client, recruiter_headers)
+    response = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={"message": "这个任务前 3 名是谁", "context": _screening_context(seeded)},
+    )
+    assert response.status_code == 200
+
+    thread = db_session.scalar(select(AgentThread).where(AgentThread.thread_code == thread_id))
+    assert thread is not None
+    events = list_agent_events(db_session, thread.id)
+    assert [event.event_type for event in events] == [
+        "tool_started",
+        "tool_completed",
+        "agent_message",
+    ]
+
+    TestingSession = sessionmaker(
+        bind=db_session.get_bind(),
+        autoflush=False,
+        expire_on_commit=False,
+    )
+
+    async def collect_frames() -> list[str]:
+        frames: list[str] = []
+        async for frame in stream_agent_events(
+            thread.id,
+            after_id=0,
+            poll_interval=0.01,
+            max_events=3,
+            session_factory=TestingSession,
+        ):
+            frames.append(frame)
+        return frames
+
+    frames = asyncio.run(collect_frames())
+    assert len(frames) == 3
+    assert f"id: {events[0].id}" in frames[0]
+    assert "event: tool_started" in frames[0]
+    assert "event: tool_completed" in frames[1]
+    assert "event: agent_message" in frames[2]
+    assert "data:" in frames[0]
+
+    assert client.get(f"/api/v1/agent/threads/{thread_id}/events").status_code == 401
+    assert (
+        client.get(
+            f"/api/v1/agent/threads/{thread_id}/events",
+            headers=reviewer_headers,
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            f"/api/v1/agent/threads/{thread_id}/events",
+            headers={**recruiter_headers, "Last-Event-ID": "not-a-number"},
+        ).status_code
+        == 400
+    )
+
+
+def test_agent_write_intent_without_required_args_does_not_issue_token(
     client: TestClient,
     db_session,
     recruiter_headers,
@@ -352,6 +439,7 @@ def test_agent_write_intent_never_executes_without_confirmation(
     assert body["intent"] == "start_screening"
     assert body["tool_name"] == "start_screening"
     assert body["requires_confirmation"] is True
+    assert body["pending_confirmation"] is None
     assert "确认" in body["answer"]
     assert len(list(db_session.scalars(select(ScreeningTask)))) == before
 
@@ -359,8 +447,199 @@ def test_agent_write_intent_never_executes_without_confirmation(
         select(ToolInvocation).order_by(ToolInvocation.id.desc()).limit(1)
     )
     assert invocation is not None
-    assert invocation.status == "waiting_confirmation"
-    assert invocation.error_code is None
+    assert invocation.status == "failed"
+    assert invocation.error_code == "confirmation_unavailable"
+
+    thread = db_session.scalar(select(AgentThread).where(AgentThread.thread_code == thread_id))
+    events = list_agent_events(db_session, thread.id)
+    assert [event.event_type for event in events] == [
+        "tool_started",
+        "tool_failed",
+        "agent_message",
+    ]
+
+
+def test_agent_confirmation_creates_task_and_is_single_use(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+) -> None:
+    seeded = _seed_agent_data(db_session)
+    thread_id = _create_thread(client, recruiter_headers)
+    before = len(list(db_session.scalars(select(ScreeningTask))))
+
+    response = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={
+            "message": "帮我筛选这批简历",
+            "context": _screening_context(seeded),
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["intent"] == "start_screening"
+    assert body["requires_confirmation"] is True
+    pending = body["pending_confirmation"]
+    assert pending is not None
+    assert pending["action"] == "start_screening"
+    assert pending["confirmation_token"].startswith("CONF-")
+    assert pending["arguments"]["job_code"] == seeded["job_code"]
+    assert pending["arguments"]["batch_code"] == seeded["batch_code"]
+    assert pending["arguments"]["job_version_no"] == 1
+    assert pending["arguments"]["weight_profile_id"] == "weights-v1"
+    assert pending["arguments"]["idempotency_key"].startswith("agent-")
+    assert len(list(db_session.scalars(select(ScreeningTask)))) == before
+
+    token_row = db_session.scalar(
+        select(ConfirmationToken).order_by(ConfirmationToken.id.desc()).limit(1)
+    )
+    assert token_row is not None
+    assert token_row.token_hash != pending["confirmation_token"]
+    assert token_row.used_at is None
+
+    token = pending["confirmation_token"]
+    tampered = {**pending["arguments"], "weight_profile_id": "tampered"}
+    wrong = client.post(
+        f"/api/v1/agent/confirmations/{token}/execute",
+        headers=recruiter_headers,
+        json={"arguments": tampered},
+    )
+    assert wrong.status_code == 409
+    assert "不一致" in wrong.json()["detail"]
+
+    executed = client.post(
+        f"/api/v1/agent/confirmations/{token}/execute",
+        headers=recruiter_headers,
+        json={"arguments": pending["arguments"]},
+    )
+    assert executed.status_code == 200
+    result = executed.json()
+    assert result["success"] is True
+    assert result["action"] == "start_screening"
+    assert result["task_id"].startswith("TASK-")
+    assert result["status"] == "success"
+    assert len(list(db_session.scalars(select(ScreeningTask)))) == before + 1
+
+    created_task = db_session.scalar(
+        select(ScreeningTask).where(ScreeningTask.task_code == result["task_id"])
+    )
+    assert created_task is not None
+    assert created_task.idempotency_key == pending["arguments"]["idempotency_key"]
+    assert created_task.weight_version == "weights-v1"
+
+    repeated = client.post(
+        f"/api/v1/agent/confirmations/{token}/execute",
+        headers=recruiter_headers,
+        json={"arguments": pending["arguments"]},
+    )
+    assert repeated.status_code == 409
+    assert "已使用" in repeated.json()["detail"]
+
+    thread = db_session.scalar(select(AgentThread).where(AgentThread.thread_code == thread_id))
+    events = list_agent_events(db_session, thread.id)
+    assert [event.event_type for event in events] == [
+        "tool_started",
+        "confirmation_required",
+        "agent_message",
+        "tool_completed",
+        "agent_message",
+    ]
+    audit_actions = set(db_session.scalars(select(AuditEvent.action)))
+    assert {
+        "agent.confirmation.created",
+        "agent.confirmation.used",
+        "agent.tool_invoked",
+        "screening_task.created",
+    }.issubset(audit_actions)
+
+
+def test_agent_confirmation_endpoint_validation_expiry_and_roles(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+    reviewer_headers,
+) -> None:
+    seeded = _seed_agent_data(db_session)
+    recruiter_thread = _create_thread(client, recruiter_headers)
+
+    created = client.post(
+        "/api/v1/agent/confirmations",
+        headers=recruiter_headers,
+        json={
+            "thread_id": recruiter_thread,
+            "action": "start_screening",
+            "arguments": {
+                "job_code": seeded["job_code"],
+                "batch_code": seeded["batch_code"],
+                "job_version_no": 1,
+            },
+        },
+    )
+    assert created.status_code == 200
+    issued = created.json()
+    assert issued["confirmation_token"].startswith("CONF-")
+    assert issued["arguments"]["weight_profile_id"] == "weights-v1"
+    assert issued["arguments"]["idempotency_key"].startswith("agent-")
+    assert issued["summary"]
+    assert issued["impact"]
+    assert issued["reversible"] is False
+
+    token_row = db_session.scalar(
+        select(ConfirmationToken).order_by(ConfirmationToken.id.desc()).limit(1)
+    )
+    assert token_row is not None
+    token_row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    db_session.commit()
+
+    expired = client.post(
+        f"/api/v1/agent/confirmations/{issued['confirmation_token']}/execute",
+        headers=recruiter_headers,
+        json={"arguments": issued["arguments"]},
+    )
+    assert expired.status_code == 409
+    assert "已过期" in expired.json()["detail"]
+
+    unsupported = client.post(
+        "/api/v1/agent/confirmations",
+        headers=recruiter_headers,
+        json={
+            "thread_id": recruiter_thread,
+            "action": "generate_interview_questions",
+            "arguments": {},
+        },
+    )
+    assert unsupported.status_code == 409
+    assert "尚未接入执行器" in unsupported.json()["detail"]
+
+    missing_batch = client.post(
+        "/api/v1/agent/confirmations",
+        headers=recruiter_headers,
+        json={
+            "thread_id": recruiter_thread,
+            "action": "start_screening",
+            "arguments": {"job_code": seeded["job_code"], "job_version_no": 1},
+        },
+    )
+    assert missing_batch.status_code == 422
+    assert "BATCH" in missing_batch.json()["detail"]
+
+    reviewer_thread = _create_thread(client, reviewer_headers)
+    denied = client.post(
+        "/api/v1/agent/confirmations",
+        headers=reviewer_headers,
+        json={
+            "thread_id": reviewer_thread,
+            "action": "start_screening",
+            "arguments": {
+                "job_code": seeded["job_code"],
+                "batch_code": seeded["batch_code"],
+                "job_version_no": 1,
+            },
+        },
+    )
+    assert denied.status_code == 403
+    assert "无权" in denied.json()["detail"]
 
 
 def test_agent_audit_tool_enforces_role_permissions(

@@ -24,6 +24,7 @@ def test_core_tables_are_registered() -> None:
         "agent_messages",
         "tool_invocations",
         "confirmation_tokens",
+        "agent_events",
         "audit_events",
     }
     assert expected.issubset(set(Base.metadata.tables))
