@@ -571,6 +571,65 @@ class ConfirmationExecuteResponse(APIModel):
     data: dict[str, Any] | None = None
 
 
+class AgentThreadContext(APIModel):
+    """Agent 线程当前业务上下文。"""
+
+    job_id: str | None = None
+    task_id: str | None = None
+    candidate_code: str | None = None
+
+
+class AgentMessageHistoryItem(APIModel):
+    """会话历史中的一条脱敏消息。"""
+
+    message_code: str
+    role: str
+    content: str
+    intent: str | None = None
+    tool_name: str | None = None
+    created_at: datetime
+
+
+class AgentToolInvocationHistoryItem(APIModel):
+    """会话历史中的一次脱敏工具调用轨迹。"""
+
+    invocation_code: str
+    tool_name: str
+    arguments_masked: dict[str, Any] | None = None
+    result_masked: dict[str, Any] | None = None
+    status: str
+    duration_ms: int | None = None
+    error_code: str | None = None
+    created_at: datetime
+
+
+class AgentConfirmationHistoryItem(APIModel):
+    """最近一次写操作确认状态；不包含原始确认令牌。"""
+
+    confirmation_id: str
+    action: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    summary: str
+    impact: str
+    reversible: bool = False
+    expires_at: datetime | None = None
+    status: str
+
+
+class AgentThreadDetail(APIModel):
+    """页面刷新后恢复 Agent 抽屉所需的线程、消息、工具和确认历史。"""
+
+    thread_id: str
+    status: str
+    context: AgentThreadContext
+    created_at: datetime
+    updated_at: datetime
+    latest_event_id: int = 0
+    messages: list[AgentMessageHistoryItem] = Field(default_factory=list)
+    tool_invocations: list[AgentToolInvocationHistoryItem] = Field(default_factory=list)
+    latest_confirmation: AgentConfirmationHistoryItem | None = None
+
+
 class ErrorDetail(APIModel):
     """统一错误详情。"""
 

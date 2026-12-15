@@ -10,6 +10,7 @@ from app.schemas.auth import CurrentUser
 from app.schemas.contracts import (
     AgentMessageRequest,
     AgentMessageResponse,
+    AgentThreadDetail,
     ConfirmationCreateRequest,
     ConfirmationExecuteRequest,
     ConfirmationExecuteResponse,
@@ -18,6 +19,7 @@ from app.schemas.contracts import (
 from app.services.agent import (
     AgentServiceError,
     create_agent_thread,
+    get_agent_thread_detail,
     get_owned_agent_thread,
     process_agent_message,
 )
@@ -57,6 +59,28 @@ def send_message(
             thread_code=thread_id,
             payload=payload,
             current_user=current_user,
+        )
+    except AgentServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get("/threads/{thread_id}", response_model=AgentThreadDetail)
+def get_thread_detail(
+    thread_id: str,
+    message_limit: int = Query(default=50, ge=1, le=200),
+    tool_limit: int = Query(default=50, ge=1, le=200),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AgentThreadDetail:
+    """恢复线程上下文、聊天消息、工具轨迹和最近确认状态。"""
+
+    try:
+        return get_agent_thread_detail(
+            db,
+            thread_id,
+            current_user.id,
+            message_limit=message_limit,
+            tool_limit=tool_limit,
         )
     except AgentServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc

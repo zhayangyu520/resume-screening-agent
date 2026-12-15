@@ -670,3 +670,147 @@ def test_agent_audit_tool_enforces_role_permissions(
     assert allowed.json()["tool_name"] == "get_audit_log"
     assert "审计记录" in allowed.json()["answer"]
     assert "无权" not in allowed.json()["answer"]
+
+
+def test_agent_thread_detail_restores_history_and_confirmation_state(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+    reviewer_headers,
+) -> None:
+    seeded = _seed_agent_data(db_session)
+    thread_id = _create_thread(client, recruiter_headers)
+    context = _screening_context(seeded)
+
+    ranking = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={"message": "这个任务前 3 名是谁", "context": context},
+    )
+    assert ranking.status_code == 200
+
+    write = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={"message": "帮我筛选这批简历", "context": context},
+    )
+    assert write.status_code == 200
+    pending = write.json()["pending_confirmation"]
+    assert pending is not None
+
+    assert client.get(f"/api/v1/agent/threads/{thread_id}").status_code == 401
+    assert (
+        client.get(
+            f"/api/v1/agent/threads/{thread_id}",
+            headers=reviewer_headers,
+        ).status_code
+        == 404
+    )
+
+    detail_response = client.get(
+        f"/api/v1/agent/threads/{thread_id}",
+        headers=recruiter_headers,
+    )
+    assert detail_response.status_code == 200
+    detail = detail_response.json()
+    assert detail["thread_id"] == thread_id
+    assert detail["status"] == "active"
+    assert detail["context"] == {
+        "job_id": seeded["job_code"],
+        "task_id": seeded["task_code"],
+        "candidate_code": seeded["candidate_code"],
+    }
+    assert detail["latest_event_id"] > 0
+    assert len(detail["messages"]) == 4
+    assert [item["role"] for item in detail["messages"]] == [
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+    ]
+    assert detail["messages"][1]["tool_name"] == "get_rankings"
+    assert detail["messages"][3]["intent"] == "start_screening"
+    assert [item["tool_name"] for item in detail["tool_invocations"]] == [
+        "get_rankings",
+        "start_screening",
+    ]
+    assert [item["status"] for item in detail["tool_invocations"]] == [
+        "success",
+        "waiting_confirmation",
+    ]
+    latest_confirmation = detail["latest_confirmation"]
+    assert latest_confirmation is not None
+    assert latest_confirmation["status"] == "pending"
+    assert latest_confirmation["action"] == "start_screening"
+    assert latest_confirmation["arguments"]["job_code"] == seeded["job_code"]
+    assert "confirmation_token" not in latest_confirmation
+    assert pending["confirmation_token"] not in detail_response.text
+
+    limited = client.get(
+        f"/api/v1/agent/threads/{thread_id}",
+        headers=recruiter_headers,
+        params={"message_limit": 2, "tool_limit": 1},
+    )
+    assert limited.status_code == 200
+    assert len(limited.json()["messages"]) == 2
+    assert limited.json()["messages"][-1]["intent"] == "start_screening"
+    assert len(limited.json()["tool_invocations"]) == 1
+
+    executed = client.post(
+        f"/api/v1/agent/confirmations/{pending['confirmation_token']}/execute",
+        headers=recruiter_headers,
+        json={"arguments": pending["arguments"]},
+    )
+    assert executed.status_code == 200
+    task_id = executed.json()["task_id"]
+
+    restored = client.get(
+        f"/api/v1/agent/threads/{thread_id}",
+        headers=recruiter_headers,
+    )
+    assert restored.status_code == 200
+    restored_body = restored.json()
+    assert restored_body["latest_confirmation"]["status"] == "used"
+    assert len(restored_body["messages"]) == 5
+    assert len(restored_body["tool_invocations"]) == 3
+    assert task_id in restored_body["messages"][-1]["content"]
+
+
+def test_agent_thread_detail_marks_expired_confirmation(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+) -> None:
+    seeded = _seed_agent_data(db_session)
+    thread_id = _create_thread(client, recruiter_headers)
+    created = client.post(
+        "/api/v1/agent/confirmations",
+        headers=recruiter_headers,
+        json={
+            "thread_id": thread_id,
+            "action": "start_screening",
+            "arguments": {
+                "job_code": seeded["job_code"],
+                "batch_code": seeded["batch_code"],
+                "job_version_no": 1,
+                "weight_profile_id": "weights-v1",
+            },
+        },
+    )
+    assert created.status_code == 200
+
+    token = db_session.scalar(
+        select(ConfirmationToken).order_by(ConfirmationToken.id.desc()).limit(1)
+    )
+    assert token is not None
+    token.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    db_session.commit()
+
+    detail = client.get(
+        f"/api/v1/agent/threads/{thread_id}",
+        headers=recruiter_headers,
+    )
+    assert detail.status_code == 200
+    latest_confirmation = detail.json()["latest_confirmation"]
+    assert latest_confirmation is not None
+    assert latest_confirmation["status"] == "expired"

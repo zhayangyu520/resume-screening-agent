@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -10,14 +11,25 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agent.graph import agent_graph
-from app.models.agent import AgentMessage, AgentThread, ToolInvocation
+from app.models.agent import (
+    AgentEvent,
+    AgentMessage,
+    AgentThread,
+    ConfirmationToken,
+    ToolInvocation,
+)
 from app.models.job import Job
 from app.models.screening import ScreeningTask
 from app.schemas.auth import CurrentUser
 from app.schemas.contracts import (
+    AgentConfirmationHistoryItem,
     AgentIntent,
+    AgentMessageHistoryItem,
     AgentMessageRequest,
     AgentMessageResponse,
+    AgentThreadContext,
+    AgentThreadDetail,
+    AgentToolInvocationHistoryItem,
     PendingConfirmation,
     ToolResult,
     ToolStatus,
@@ -30,7 +42,7 @@ from app.services.agent_confirmations import (
     mask_arguments,
     mask_tool_result,
 )
-from app.services.agent_events import append_agent_event
+from app.services.agent_events import append_agent_event, get_latest_event_id
 from app.services.audit import record_audit_event
 
 JOB_CODE_PATTERN = re.compile(r"JOB-[A-Za-z0-9-]+")
@@ -376,4 +388,131 @@ def process_agent_message(
         requires_confirmation=requires_confirmation,
         evidence_ids=evidence_ids,
         pending_confirmation=pending_confirmation,
+    )
+
+
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _latest_confirmation(
+    db: Session,
+    thread: AgentThread,
+) -> AgentConfirmationHistoryItem | None:
+    """读取最近一次 confirmation_required 事件并还原确认状态。"""
+
+    event = db.scalar(
+        select(AgentEvent)
+        .where(
+            AgentEvent.thread_id == thread.id,
+            AgentEvent.event_type == "confirmation_required",
+        )
+        .order_by(AgentEvent.id.desc())
+        .limit(1)
+    )
+    if event is None or not isinstance(event.payload_json, dict):
+        return None
+    payload = event.payload_json
+    confirmation_id = str(payload.get("confirmation_id") or "")
+    if not confirmation_id.startswith("CONF-"):
+        return None
+    try:
+        token_id = int(confirmation_id.split("-", 1)[1])
+    except ValueError:
+        return None
+    token = db.get(ConfirmationToken, token_id)
+    if token is None or token.thread_id != thread.id:
+        return None
+    if token.used_at is not None:
+        status = "used"
+    elif _as_utc(token.expires_at) <= datetime.now(UTC):
+        status = "expired"
+    else:
+        status = "pending"
+    raw_arguments = payload.get("arguments")
+    return AgentConfirmationHistoryItem(
+        confirmation_id=confirmation_id,
+        action=str(payload.get("action") or token.action),
+        arguments=raw_arguments if isinstance(raw_arguments, dict) else {},
+        summary=str(payload.get("summary") or ""),
+        impact=str(payload.get("impact") or ""),
+        reversible=bool(payload.get("reversible", False)),
+        expires_at=token.expires_at,
+        status=status,
+    )
+
+
+def get_agent_thread_detail(
+    db: Session,
+    thread_code: str,
+    user_id: int,
+    *,
+    message_limit: int = 50,
+    tool_limit: int = 50,
+) -> AgentThreadDetail:
+    """返回页面刷新后恢复 Agent 抽屉所需的线程上下文、消息和工具轨迹。"""
+
+    thread = get_owned_agent_thread(db, thread_code, user_id)
+    job = db.get(Job, thread.job_id) if thread.job_id is not None else None
+    task = db.get(ScreeningTask, thread.task_id) if thread.task_id is not None else None
+    safe_message_limit = max(1, min(message_limit, 200))
+    safe_tool_limit = max(1, min(tool_limit, 200))
+
+    messages = list(
+        db.scalars(
+            select(AgentMessage)
+            .where(AgentMessage.thread_id == thread.id)
+            .order_by(AgentMessage.id.desc())
+            .limit(safe_message_limit)
+        )
+    )
+    messages.reverse()
+    invocations = list(
+        db.scalars(
+            select(ToolInvocation)
+            .where(ToolInvocation.thread_id == thread.id)
+            .order_by(ToolInvocation.id.desc())
+            .limit(safe_tool_limit)
+        )
+    )
+    invocations.reverse()
+
+    return AgentThreadDetail(
+        thread_id=thread.thread_code,
+        status=thread.status,
+        context=AgentThreadContext(
+            job_id=job.job_code if job is not None else None,
+            task_id=task.task_code if task is not None else None,
+            candidate_code=thread.candidate_code,
+        ),
+        created_at=thread.created_at,
+        updated_at=thread.updated_at,
+        latest_event_id=get_latest_event_id(db, thread.id),
+        messages=[
+            AgentMessageHistoryItem(
+                message_code=f"MSG-{message.id}",
+                role=message.role,
+                content=message.content,
+                intent=message.intent,
+                tool_name=message.tool_name,
+                created_at=message.created_at,
+            )
+            for message in messages
+        ],
+        tool_invocations=[
+            AgentToolInvocationHistoryItem(
+                invocation_code=f"TOOL-{invocation.id}",
+                tool_name=invocation.tool_name,
+                arguments_masked=invocation.arguments_masked_json,
+                result_masked=invocation.result_masked_json,
+                status=invocation.status,
+                duration_ms=invocation.duration_ms,
+                error_code=invocation.error_code,
+                created_at=invocation.created_at,
+            )
+            for invocation in invocations
+        ],
+        latest_confirmation=_latest_confirmation(db, thread),
     )
