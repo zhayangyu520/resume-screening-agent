@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     minio_bucket: str = "resume-files"
     minio_secure: bool = False
 
-    jwt_secret: str = "change-me-in-env"
+    jwt_secret: str = "dev-only-change-me-at-least-32-characters"
     jwt_access_ttl_minutes: int = 30
     jwt_refresh_ttl_days: int = 7
 

@@ -6,9 +6,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+COPY requirements.lock ./
+RUN pip install -r requirements.lock
+
 COPY pyproject.toml ./
+COPY alembic.ini ./
+COPY alembic ./alembic
 COPY app ./app
-RUN pip install .
+RUN pip install --no-deps .
 RUN useradd --create-home --uid 10001 appuser
 
 USER appuser

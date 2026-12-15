@@ -113,6 +113,35 @@ adjacent
 missing
 ```
 
+## 3.1 用户角色
+
+```text
+recruiter  招聘人员
+reviewer   审核人员
+admin      管理员
+```
+
+密码使用 bcrypt 哈希，JWT 使用 HS256。Access Token 默认 30 分钟，Refresh Token 默认 7 天。
+
+登录接口：
+
+```text
+POST /auth/login
+POST /auth/refresh
+GET  /auth/me
+```
+
+管理员用户接口：
+
+```text
+GET   /users
+POST  /users
+PATCH /users/{id}/role
+PATCH /users/{id}/status
+```
+
+写操作和用户管理接口必须经过身份认证；管理员用户接口只允许 `admin` 角色访问。
+
 ## 4. API
 
 统一前缀：`/api/v1`
@@ -132,19 +161,26 @@ POST /jobs
 GET  /jobs/{job_id}
 ```
 
-### 文件
+### 文件与简历批次
 
 ```text
 POST /files/upload
+GET  /files/{file_code}
+POST /resume-batches
+GET  /resume-batches/{batch_id}
+GET  /resume-batches/{batch_id}/files
 ```
 
 当前实现：
 
-- 校验 MIME；
-- 限制 20 MB；
-- 计算 SHA256；
-- 返回 `accepted_for_processing`；
-- MinIO 持久化在 TL-04 接入。
+- 上传接口要求 Bearer 登录；
+- 支持 PDF、DOCX、Markdown；
+- 校验扩展名、20 MB 限制和真实文件签名；
+- 使用 SHA256 生成内容寻址 object key；
+- 同一批次重复文件不重复写对象，返回 `duplicate=true`；
+- 不同批次相同文件复用同一个 MinIO 对象，但保留独立 files 记录；
+- 文件元数据写入 MySQL `files` 表；
+- 文件查询接口只返回元数据，不直接返回原始文件内容。
 
 ### 筛选任务
 
