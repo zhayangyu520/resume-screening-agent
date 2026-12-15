@@ -88,6 +88,7 @@ scripts/      构建和验证脚本
 - [开发与提交规范](docs/project/开发与提交规范.md)
 - [任务完成记录模板](docs/project/任务完成记录/任务完成记录模板.md)
 - [代码导览与答辩说明](docs/defense/代码导览与答辩说明.md)
+- [每日项目完成日报模板](docs/project/日报/日报模板.md)
 - [PRD v1.0](docs/prd/PRD_v1.0.md)
 - [技术附录](docs/prd/TECHNICAL_APPENDIX_v1.0.md)
 
