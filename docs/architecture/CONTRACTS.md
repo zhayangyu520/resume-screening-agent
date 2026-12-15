@@ -301,6 +301,7 @@ GET /candidates/{candidate_code}?task_code=TASK-xxxx
 ```text
 POST /agent/threads
 POST /agent/threads/{thread_id}/messages
+GET  /agent/threads/{thread_id}
 GET  /agent/threads/{thread_id}/events
 POST /agent/confirmations
 POST /agent/confirmations/{token}/execute
@@ -412,6 +413,24 @@ agent_message
 ```
 
 每个事件由 `agent_events` 自增 ID 保证顺序；空闲时每 15 秒发送 `: ping` 心跳。
+
+### Agent 会话历史
+
+```text
+GET /agent/threads/{thread_id}?message_limit=50&tool_limit=50
+```
+
+说明：
+
+- 需要登录，线程不存在或不属于当前用户返回 404；
+- `message_limit` 和 `tool_limit` 范围为 1–200，默认 50；
+- 返回线程状态、岗位/任务/候选人业务上下文、`latest_event_id`；
+- 返回最近 N 条消息和工具轨迹，均按时间正序；
+- 工具轨迹来自 `tool_invocations`，只返回脱敏参数和结果摘要；
+- `latest_confirmation` 返回最近一次确认卡片的动作、规范化参数、摘要、影响、过期时间和状态；
+- 确认状态取值：`pending`、`expired`、`used`；
+- 历史接口不返回原始确认令牌；需要重新确认时，前端应使用 `action` 和 `arguments` 重新调用 `POST /agent/confirmations`；
+- 前端恢复历史后可以使用 `latest_event_id` 作为 `after_id` 继续订阅 SSE，避免重复处理历史事件。
 
 ## 5. Agent 工具
 
