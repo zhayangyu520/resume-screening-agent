@@ -234,6 +234,48 @@ GET  /screening-tasks/{task_id}/results
 - 数据库自增 ID 不向 API 暴露；
 - 结果查询支持 `page` 和 `page_size`，默认按总分降序。
 
+### 审计日志
+
+```text
+GET /audit-logs
+```
+
+查询参数：
+
+```text
+task_code
+action
+entity_type
+actor_id
+page
+page_size
+```
+
+权限：
+
+- `reviewer` 和 `admin` 可以查询；
+- `recruiter` 返回 403；
+- 未登录返回 401。
+
+审计范围：
+
+```text
+auth.login_success
+auth.login_failed
+user.created
+user.role_changed
+user.status_changed
+job.created
+job.version_created
+resume_batch.created
+file.uploaded
+file.duplicate_detected
+screening_task.created
+screening_task.idempotent_hit
+```
+
+每个 HTTP 请求生成或透传 `X-Request-ID`，响应头和审计事件中的 `request_id` 保持一致。审计详情只记录脱敏摘要、哈希和版本，不记录 Token、密码、文件内容或完整联系方式。
+
 ### 候选人
 
 ```text

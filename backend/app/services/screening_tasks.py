@@ -26,6 +26,7 @@ from app.schemas.contracts import (
     TaskStatus,
     TaskStatusResponse,
 )
+from app.services.audit import record_audit_event
 from app.services.files import FileServiceError, get_batch_by_code
 from app.services.jobs import JobServiceError, get_job_version
 
@@ -78,6 +79,19 @@ def create_task(db: Session, payload: ScreeningTaskCreate, created_by: int) -> S
     if existing is not None:
         if existing.created_by != created_by:
             raise TaskServiceError("幂等键已被其他用户使用", 409)
+        record_audit_event(
+            db,
+            actor_id=created_by,
+            action="screening_task.idempotent_hit",
+            entity_type="screening_task",
+            entity_id=existing.task_code,
+            task_id=existing.id,
+            input_hash=existing.input_hash,
+            detail_json={"idempotency_key": payload.idempotency_key},
+            model_version=existing.model_version,
+            prompt_version=existing.prompt_version,
+            rule_version=existing.rule_version,
+        )
         return existing
 
     try:
@@ -111,6 +125,24 @@ def create_task(db: Session, payload: ScreeningTaskCreate, created_by: int) -> S
     db.add(task)
     db.commit()
     db.refresh(task)
+    record_audit_event(
+        db,
+        actor_id=created_by,
+        action="screening_task.created",
+        entity_type="screening_task",
+        entity_id=task.task_code,
+        task_id=task.id,
+        input_hash=task.input_hash,
+        detail_json={
+            "job_code": job.job_code,
+            "job_version_no": job_version.version_no,
+            "batch_code": batch.batch_code,
+            "weight_version": task.weight_version,
+        },
+        model_version=task.model_version,
+        prompt_version=task.prompt_version,
+        rule_version=task.rule_version,
+    )
     return task
 
 

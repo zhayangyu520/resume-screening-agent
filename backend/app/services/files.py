@@ -17,6 +17,7 @@ from app.core.config import settings
 from app.core.storage import object_exists, upload_bytes
 from app.models.job import Job
 from app.models.resume import ResumeBatch, StoredFile
+from app.services.audit import record_audit_event
 
 EXTENSION_META: dict[str, tuple[str, str]] = {
     ".pdf": ("pdf", "application/pdf"),
@@ -98,6 +99,14 @@ def create_batch(db: Session, created_by: int, job_id: int | None = None) -> Res
     db.add(batch)
     db.commit()
     db.refresh(batch)
+    record_audit_event(
+        db,
+        actor_id=created_by,
+        action="resume_batch.created",
+        entity_type="resume_batch",
+        entity_id=batch.batch_code,
+        detail_json={"job_id": batch.job_id},
+    )
     return batch
 
 
@@ -162,6 +171,18 @@ def store_resume_file(
     if existing is not None:
         if not object_exists(existing.object_key):
             upload_bytes(existing.object_key, content, canonical_mime)
+        record_audit_event(
+            db,
+            actor_id=uploaded_by,
+            action="file.duplicate_detected",
+            entity_type="file",
+            entity_id=existing.file_code,
+            detail_json={
+                "batch_code": batch.batch_code,
+                "sha256": digest,
+                "size_bytes": len(content),
+            },
+        )
         return FileStoreResult(stored_file=existing, batch=batch, duplicate=True)
 
     if not object_exists(object_key):
@@ -193,4 +214,18 @@ def store_resume_file(
             return FileStoreResult(stored_file=existing, batch=batch, duplicate=True)
         raise FileServiceError("保存文件记录失败", 500) from None
     db.refresh(stored_file)
+    record_audit_event(
+        db,
+        actor_id=uploaded_by,
+        action="file.uploaded",
+        entity_type="file",
+        entity_id=stored_file.file_code,
+        input_hash=digest,
+        detail_json={
+            "batch_code": batch.batch_code,
+            "mime_type": canonical_mime,
+            "size_bytes": len(content),
+            "object_key": object_key,
+        },
+    )
     return FileStoreResult(stored_file=stored_file, batch=batch, duplicate=False)

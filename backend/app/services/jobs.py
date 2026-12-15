@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.models.job import Job, JobVersion
 from app.models.user import User
+from app.services.audit import record_audit_event
 
 
 class JobServiceError(Exception):
@@ -112,6 +113,14 @@ def create_job(db: Session, *, title: str, jd_raw: str, created_by: int) -> tupl
     db.commit()
     db.refresh(job)
     db.refresh(version)
+    record_audit_event(
+        db,
+        actor_id=created_by,
+        action="job.created",
+        entity_type="job",
+        entity_id=job.job_code,
+        detail_json={"title": title, "version_no": version.version_no},
+    )
     return job, version
 
 
@@ -139,4 +148,12 @@ def create_job_version(
     db.add(version)
     db.commit()
     db.refresh(version)
+    record_audit_event(
+        db,
+        actor_id=created_by,
+        action="job.version_created",
+        entity_type="job_version",
+        entity_id=f"{job.job_code}:v{version.version_no}",
+        detail_json={"job_code": job.job_code, "version_no": version.version_no},
+    )
     return job, version
