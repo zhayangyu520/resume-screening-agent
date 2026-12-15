@@ -272,6 +272,9 @@ file.uploaded
 file.duplicate_detected
 screening_task.created
 screening_task.idempotent_hit
+agent.tool_invoked
+agent.confirmation.created
+agent.confirmation.used
 ```
 
 每个 HTTP 请求生成或透传 `X-Request-ID`，响应头和审计事件中的 `request_id` 保持一致。审计详情只记录脱敏摘要、哈希和版本，不记录 Token、密码、文件内容或完整联系方式。
@@ -298,31 +301,117 @@ GET /candidates/{candidate_code}?task_code=TASK-xxxx
 ```text
 POST /agent/threads
 POST /agent/threads/{thread_id}/messages
+GET  /agent/threads/{thread_id}/events
+POST /agent/confirmations
+POST /agent/confirmations/{token}/execute
 ```
 
-请求体：
+消息请求体：
 
 ```json
 {
-  "message": "这个任务前 3 名是谁",
+  "message": "帮我筛选这批简历",
   "context": {
     "job_id": "JOB-xxxx",
     "task_id": "TASK-xxxx",
-    "candidate_code": "CAND-xxxx"
+    "candidate_code": "CAND-xxxx",
+    "batch_code": "BATCH-xxxx",
+    "job_version_no": 1,
+    "weight_profile_id": "weights-v1"
   }
 }
 ```
 
-说明：
+消息响应可选字段：
 
-- 两个接口都要求登录；
-- `POST /agent/threads` 为当前用户创建持久化会话并返回 `thread_id`；
-- 消息接口只允许会话所属用户访问，不存在或不属于当前用户均返回 404；
+```json
+{
+  "requires_confirmation": true,
+  "pending_confirmation": {
+    "action": "start_screening",
+    "arguments": {
+      "job_code": "JOB-xxxx",
+      "job_version_no": 1,
+      "batch_code": "BATCH-xxxx",
+      "weight_profile_id": "weights-v1",
+      "idempotency_key": "agent-xxxxxxxxxxxxxxxx"
+    },
+    "summary": "为岗位 JOB-xxxx v1 创建筛选任务。",
+    "impact": "将新增一条 queued 筛选任务并写入任务快照。",
+    "reversible": false,
+    "confirmation_token": "CONF-...",
+    "expires_at": "2026-12-15T07:08:09+00:00"
+  }
+}
+```
+
+确认令牌创建请求：
+
+```json
+{
+  "thread_id": "THREAD-xxxx",
+  "action": "start_screening",
+  "arguments": {
+    "job_code": "JOB-xxxx",
+    "job_version_no": 1,
+    "batch_code": "BATCH-xxxx",
+    "weight_profile_id": "weights-v1"
+  }
+}
+```
+
+确认执行请求：
+
+```json
+{
+  "arguments": {
+    "job_code": "JOB-xxxx",
+    "job_version_no": 1,
+    "batch_code": "BATCH-xxxx",
+    "weight_profile_id": "weights-v1",
+    "idempotency_key": "agent-xxxxxxxxxxxxxxxx"
+  }
+}
+```
+
+规则：
+
+- 所有 Agent 接口都要求登录，线程只允许所属用户访问，不存在或越权统一返回 404；
 - 当前消息中的业务编码优先于页面上下文，页面上下文优先于线程历史上下文；
-- 只使用白名单内的只读工具查询 MySQL 或返回写操作确认要求，不向 Agent 暴露数据库 CRUD；
-- 写工具只返回 `requires_human_confirmation=true`，不会直接创建任务、调整排序或保存草稿；
-- 每轮用户消息、Agent 回复写入 `agent_messages`，每次工具选择写入 `tool_invocations`，并记录审计事件 `agent.tool_invoked`；
-- 当前意图识别采用可测试的规则路由，不调用外部 LLM；后续接入模型保持请求和响应结构不变。
+- 只使用白名单工具，不向 Agent 暴露数据库 CRUD；
+- 当前消息、Agent 回复、工具调用和事件分别写入 `agent_messages`、`tool_invocations` 和 `agent_events`；
+- 写操作必须先生成确认令牌，令牌只在成功响应中返回原始值，数据库只保存 SHA256；
+- 确认令牌 5 分钟过期、单次使用、绑定用户、线程、动作和参数哈希；
+- 当前只有 `start_screening` 接入真实执行器，其他写工具明确返回 409，不伪造成功；
+- 原始确认令牌不写入 SSE 事件和审计详情；
+- 当前意图识别采用规则路由，不调用外部 LLM；后续接入模型时保持接口结构不变。
+
+### Agent SSE 事件
+
+```text
+GET /agent/threads/{thread_id}/events
+```
+
+响应类型：`text/event-stream`。
+
+游标：
+
+- 请求头 `Last-Event-ID` 支持断线续传；
+- 查询参数 `after_id=0` 支持从头回放；
+- 未带游标时从当前线程最新事件之后开始；
+- 每条 SSE 帧包含 `id`、`event`、`data` 三个字段。
+
+事件类型：
+
+```text
+tool_started
+tool_completed
+tool_failed
+confirmation_required
+agent_message
+```
+
+每个事件由 `agent_events` 自增 ID 保证顺序；空闲时每 15 秒发送 `: ping` 心跳。
 
 ## 5. Agent 工具
 
