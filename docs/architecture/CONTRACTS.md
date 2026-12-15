@@ -280,7 +280,18 @@ screening_task.idempotent_hit
 
 ```text
 GET /candidates/{candidate_code}
+GET /candidates/{candidate_code}?task_code=TASK-xxxx
 ```
+
+说明：
+
+- 需要登录；
+- 不传 `task_code` 时返回该候选人最新一次筛选结果；
+- 传入 `task_code` 时返回指定历史任务结果，历史结果不随简历或规则修改而变化；
+- 响应中的 `resume_version_id` 使用业务编码 `CAND-xxxx:vN`；
+- 只投影 `ResumeParsed` 白名单字段，不读取 `resume_sensitive`，不返回姓名、联系方式、性别、年龄和籍贯；
+- 简历尚未解析完成返回 409，候选人结果或任务不存在返回 404；
+- `skill_matches` 和 `hard_conditions` 从 `screening_results` 的 JSON 明细列还原。
 
 ### Agent
 

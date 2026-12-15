@@ -16,12 +16,14 @@ from app.models.screening import Evidence, ScreeningTask
 from app.models.screening import ScreeningResult as ScreeningResultRow
 from app.schemas.contracts import (
     EvidenceRef,
+    HardConditionResult,
     HumanDisposition,
     ResultsPage,
     ScoreBreakdown,
     ScreeningEligibility,
     ScreeningResult,
     ScreeningTaskCreate,
+    SkillMatchItem,
     TaskSnapshot,
     TaskStatus,
     TaskStatusResponse,
@@ -189,6 +191,18 @@ def _evidence_to_schema(row: Evidence) -> EvidenceRef:
     )
 
 
+def _skill_matches_from_json(data: list | None) -> list[SkillMatchItem]:
+    """把数据库 JSON 明细还原为技能匹配对象。"""
+
+    return [SkillMatchItem.model_validate(item) for item in data or []]
+
+
+def _hard_conditions_from_json(data: list | None) -> list[HardConditionResult]:
+    """把数据库 JSON 明细还原为硬性条件结果。"""
+
+    return [HardConditionResult.model_validate(item) for item in data or []]
+
+
 def result_to_schema(db: Session, task_code: str, row: ScreeningResultRow) -> ScreeningResult:
     """把数据库筛选结果转换为 API 响应。"""
 
@@ -209,8 +223,8 @@ def result_to_schema(db: Session, task_code: str, row: ScreeningResultRow) -> Sc
         human_disposition=HumanDisposition(row.human_disposition),
         scores=scores,
         evidence_coverage=float(row.evidence_coverage),
-        skill_matches=[],
-        hard_conditions=[],
+        skill_matches=_skill_matches_from_json(row.skill_matches_json),
+        hard_conditions=_hard_conditions_from_json(row.hard_conditions_json),
         ranking_reasons=row.ranking_reasons_json or [],
         profile_summary=row.profile_summary,
         evidence=[_evidence_to_schema(item) for item in evidence_rows],
