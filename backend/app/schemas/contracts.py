@@ -361,15 +361,50 @@ class JobDetail(JobSummary):
     parsed_jd: ParsedJD | None = None
 
 
+class ResumeBatchCreate(APIModel):
+    """创建简历批次的请求。"""
+
+    job_id: int | None = None
+
+
+class ResumeBatchResponse(APIModel):
+    """简历批次响应。"""
+
+    id: int
+    batch_code: str
+    job_id: int | None = None
+    created_by: int
+    status: str
+
+
 class FileUploadResponse(APIModel):
-    """文件上传后的元数据响应。"""
+    """文件上传后的元数据响应；duplicate 表示同批次是否命中已有文件。"""
 
     file_id: str
     file_name: str
+    batch_id: int
+    batch_code: str
+    object_key: str
     mime_type: str
     size_bytes: int
     sha256: str
+    duplicate: bool = False
+    uploaded_by: int
     status: str
+
+
+class FileRecordResponse(APIModel):
+    """文件元数据查询响应。"""
+
+    file_code: str
+    original_name: str
+    batch_id: int | None = None
+    object_key: str
+    sha256: str
+    size_bytes: int
+    mime_type: str
+    upload_status: str
+    uploaded_by: int
 
 
 class ScreeningTaskCreate(APIModel):

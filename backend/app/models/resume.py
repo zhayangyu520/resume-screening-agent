@@ -35,13 +35,14 @@ class StoredFile(IdMixin, Base):
     """原始文件元数据；真实文件内容存放在 MinIO，不进入 MySQL。"""
 
     __tablename__ = "files"
+    __table_args__ = (UniqueConstraint("batch_id", "sha256", name="uq_files_batch_sha256"),)
 
     file_code: Mapped[str] = mapped_column(String(36), unique=True, index=True, nullable=False)
     batch_id: Mapped[int | None] = mapped_column(
         ForeignKey("resume_batches.id", ondelete="SET NULL"), nullable=True
     )
     original_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    object_key: Mapped[str] = mapped_column(String(512), unique=True, nullable=False)
+    object_key: Mapped[str] = mapped_column(String(512), index=True, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     mime_type: Mapped[str] = mapped_column(String(128), nullable=False)

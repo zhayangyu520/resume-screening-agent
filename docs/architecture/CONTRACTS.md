@@ -161,19 +161,26 @@ POST /jobs
 GET  /jobs/{job_id}
 ```
 
-### 文件
+### 文件与简历批次
 
 ```text
 POST /files/upload
+GET  /files/{file_code}
+POST /resume-batches
+GET  /resume-batches/{batch_id}
+GET  /resume-batches/{batch_id}/files
 ```
 
 当前实现：
 
-- 校验 MIME；
-- 限制 20 MB；
-- 计算 SHA256；
-- 返回 `accepted_for_processing`；
-- MinIO 持久化在 TL-04 接入。
+- 上传接口要求 Bearer 登录；
+- 支持 PDF、DOCX、Markdown；
+- 校验扩展名、20 MB 限制和真实文件签名；
+- 使用 SHA256 生成内容寻址 object key；
+- 同一批次重复文件不重复写对象，返回 `duplicate=true`；
+- 不同批次相同文件复用同一个 MinIO 对象，但保留独立 files 记录；
+- 文件元数据写入 MySQL `files` 表；
+- 文件查询接口只返回元数据，不直接返回原始文件内容。
 
 ### 筛选任务
 
