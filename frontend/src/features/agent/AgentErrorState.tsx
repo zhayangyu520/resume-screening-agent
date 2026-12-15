@@ -1,5 +1,5 @@
 import { Alert, Button } from 'antd';
-import { redact } from './ChatMessage';
+import { redact } from './privacy';
 
 export function AgentErrorState({ error, refresh }: { error: string; refresh: () => void }) {
   return <Alert type="error" showIcon message={redact(error)}

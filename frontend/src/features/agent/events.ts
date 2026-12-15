@@ -16,7 +16,7 @@ export function mergeEvent(history: History, event: SseEventType, data: SsePaylo
       latest_confirmation: card && card.confirmation_id === data.confirmation_id ? { ...card, status: 'used' } : card,
     };
   }
-  if (event === 'confirmation_required' && typeof data.confirmation_id === 'string') {
+  if (event === 'confirmation_required' && typeof data.confirmation_id === 'string' && /^CONF-\d+$/.test(data.confirmation_id)) {
     const previous = history.latest_confirmation?.confirmation_id;
     if (previous === data.confirmation_id || (previous &&
       Number(previous.slice(5)) > Number(data.confirmation_id.slice(5)))) return history;
@@ -35,10 +35,12 @@ export function mergeEvent(history: History, event: SseEventType, data: SsePaylo
   const old = tools[index];
   if (old && old.status !== 'running' && event === 'tool_started') return history;
   const tool: AgentToolInvocationHistoryItem = {
-    invocation_code, tool_name: String(data.tool_name ?? old?.tool_name ?? '工具'),
+    invocation_code, tool_name: typeof data.tool_name === 'string' ? data.tool_name : old?.tool_name ?? '工具',
+    arguments_masked: event === 'tool_started' && data.arguments && typeof data.arguments === 'object'
+      ? data.arguments as Record<string, unknown> : old?.arguments_masked,
     status: event === 'tool_started' ? 'running' : event === 'tool_failed' ? 'failed' : 'success',
     duration_ms: typeof data.duration_ms === 'number' ? data.duration_ms : null,
-    result_masked: { message: data.message, evidence_ids: data.evidence_ids },
+    result_masked: { message: data.message, evidence_ids: data.evidence_ids, task_id: data.task_id, retry_count: data.retry_count },
     created_at: old?.created_at ?? new Date().toISOString(),
   };
   tools[index < 0 ? tools.length : index] = tool;
