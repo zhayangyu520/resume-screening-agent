@@ -153,13 +153,23 @@ GET /health/live
 GET /health/ready
 ```
 
-### 岗位
+### 岗位与 JD 版本
 
 ```text
 GET  /jobs
 POST /jobs
 GET  /jobs/{job_id}
+GET  /jobs/{job_id}/versions
+POST /jobs/{job_id}/versions
 ```
+
+说明：
+
+- 路径中的 `job_id` 对外传递业务编码 `job_code`，不暴露数据库自增主键；
+- `GET /jobs` 和岗位详情要求登录；
+- 创建岗位、创建 JD 版本只允许 `recruiter` 和 `admin`；
+- 修改 JD 生成新的 `version_no`，旧版本保留并变为非活动版本；
+- 历史筛选任务继续引用创建时的旧版本。
 
 ### 文件与简历批次
 
@@ -189,6 +199,82 @@ POST /screening-tasks
 GET  /screening-tasks/{task_id}
 GET  /screening-tasks/{task_id}/results
 ```
+
+创建任务请求使用业务编码：
+
+```json
+{
+  "job_code": "JOB-xxxx",
+  "job_version_no": 1,
+  "batch_code": "BATCH-xxxx",
+  "weight_profile_id": "weights-v1",
+  "idempotency_key": "唯一幂等键"
+}
+```
+
+任务快照响应示例：
+
+```json
+{
+  "job_version_id": "JOB-xxxx:v1",
+  "resume_batch_id": "BATCH-xxxx",
+  "model_version": "deepseek-chat",
+  "prompt_version": "v1",
+  "rule_version": "rules-v1",
+  "weight_version": "weights-v1",
+  "input_hash": "..."
+}
+```
+
+说明：
+
+- 任务创建只允许 `recruiter` 和 `admin`；
+- 任务查询和结果查询要求登录；
+- 相同 `idempotency_key` 重复提交返回同一个 `task_code`；
+- 数据库自增 ID 不向 API 暴露；
+- 结果查询支持 `page` 和 `page_size`，默认按总分降序。
+
+### 审计日志
+
+```text
+GET /audit-logs
+```
+
+查询参数：
+
+```text
+task_code
+action
+entity_type
+actor_id
+page
+page_size
+```
+
+权限：
+
+- `reviewer` 和 `admin` 可以查询；
+- `recruiter` 返回 403；
+- 未登录返回 401。
+
+审计范围：
+
+```text
+auth.login_success
+auth.login_failed
+user.created
+user.role_changed
+user.status_changed
+job.created
+job.version_created
+resume_batch.created
+file.uploaded
+file.duplicate_detected
+screening_task.created
+screening_task.idempotent_hit
+```
+
+每个 HTTP 请求生成或透传 `X-Request-ID`，响应头和审计事件中的 `request_id` 保持一致。审计详情只记录脱敏摘要、哈希和版本，不记录 Token、密码、文件内容或完整联系方式。
 
 ### 候选人
 

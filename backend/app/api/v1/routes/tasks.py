@@ -1,63 +1,64 @@
-"""筛选任务接口：当前提供内存 mock 任务创建、状态查询和结果查询。"""
+"""筛选任务接口：基于 MySQL 快照和结果表。"""
 
-from datetime import UTC, datetime
-from uuid import uuid4
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session
 
-from fastapi import APIRouter, HTTPException, status
-
-from app.mock_data import SAMPLE_RESULT, SAMPLE_SNAPSHOT
-from app.schemas.contracts import ResultsPage, ScreeningTaskCreate, TaskStatus, TaskStatusResponse
+from app.api.deps import get_current_user, require_roles
+from app.db.session import get_db
+from app.schemas.auth import CurrentUser
+from app.schemas.contracts import ResultsPage, ScreeningTaskCreate, TaskStatusResponse, UserRole
+from app.services.screening_tasks import (
+    TaskServiceError,
+    create_task,
+    get_task_by_code,
+    list_task_results,
+    task_to_response,
+)
 
 router = APIRouter(prefix="/screening-tasks", tags=["screening-tasks"])
-
-_TASKS: dict[str, TaskStatusResponse] = {
-    "TASK-20261214-001": TaskStatusResponse(
-        task_id="TASK-20261214-001",
-        status=TaskStatus.COMPLETED,
-        progress=1.0,
-        snapshot=SAMPLE_SNAPSHOT,
-        created_at=datetime(2026, 12, 14, 1, 0, tzinfo=UTC),
-        updated_at=datetime(2026, 12, 14, 1, 5, tzinfo=UTC),
-    )
-}
+write_roles = require_roles(UserRole.RECRUITER, UserRole.ADMIN)
 
 
 @router.post("", response_model=TaskStatusResponse, status_code=status.HTTP_202_ACCEPTED)
-def create_task(payload: ScreeningTaskCreate) -> TaskStatusResponse:
-    """创建筛选任务骨架并返回排队状态；后续由 Celery Worker 执行真实流程。"""
-    now = datetime.now(UTC)
-    task_id = f"TASK-{uuid4().hex[:12].upper()}"
-    snapshot = SAMPLE_SNAPSHOT.model_copy(
-        update={
-            "job_version_id": payload.job_version_id,
-            "resume_batch_id": payload.resume_batch_id,
-        }
-    )
-    task = TaskStatusResponse(
-        task_id=task_id,
-        status=TaskStatus.QUEUED,
-        progress=0.0,
-        snapshot=snapshot,
-        created_at=now,
-        updated_at=now,
-    )
-    _TASKS[task_id] = task
-    return task
+def create_screening_task(
+    payload: ScreeningTaskCreate,
+    current_user: CurrentUser = Depends(write_roles),
+    db: Session = Depends(get_db),
+) -> TaskStatusResponse:
+    """按 job_code、版本号、batch_code 创建幂等筛选任务并冻结快照。"""
+
+    try:
+        task = create_task(db, payload, current_user.id)
+    except TaskServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return task_to_response(db, task)
 
 
 @router.get("/{task_id}", response_model=TaskStatusResponse)
-def get_task(task_id: str) -> TaskStatusResponse:
-    """按任务编号返回任务状态和版本快照。"""
-    if task_id not in _TASKS:
-        raise HTTPException(status_code=404, detail="Task not found")
-    return _TASKS[task_id]
+def get_screening_task(
+    task_id: str,
+    _: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TaskStatusResponse:
+    """按 task_code 查询筛选任务状态和快照。"""
+
+    try:
+        return task_to_response(db, get_task_by_code(db, task_id))
+    except TaskServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
 
 @router.get("/{task_id}/results", response_model=ResultsPage)
-def get_results(task_id: str) -> ResultsPage:
-    """返回指定任务的候选人筛选结果，当前使用 mock 结果。"""
-    if task_id not in _TASKS:
-        raise HTTPException(status_code=404, detail="Task not found")
-    return ResultsPage(
-        task_id=task_id, total=1, items=[SAMPLE_RESULT.model_copy(update={"task_id": task_id})]
-    )
+def get_screening_results(
+    task_id: str,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    _: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ResultsPage:
+    """分页查询任务结果；无结果时返回空列表。"""
+
+    try:
+        return list_task_results(db, task_id, page=page, page_size=page_size)
+    except TaskServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc

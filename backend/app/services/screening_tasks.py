@@ -1,0 +1,255 @@
+"""筛选任务快照、幂等创建和结果查询服务。"""
+
+from __future__ import annotations
+
+import json
+from hashlib import sha256
+from uuid import uuid4
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.models.job import Job, JobVersion
+from app.models.resume import ResumeBatch
+from app.models.screening import Evidence, ScreeningTask
+from app.models.screening import ScreeningResult as ScreeningResultRow
+from app.schemas.contracts import (
+    EvidenceRef,
+    HumanDisposition,
+    ResultsPage,
+    ScoreBreakdown,
+    ScreeningEligibility,
+    ScreeningResult,
+    ScreeningTaskCreate,
+    TaskSnapshot,
+    TaskStatus,
+    TaskStatusResponse,
+)
+from app.services.audit import record_audit_event
+from app.services.files import FileServiceError, get_batch_by_code
+from app.services.jobs import JobServiceError, get_job_version
+
+
+class TaskServiceError(Exception):
+    """筛选任务服务业务异常。"""
+
+    def __init__(self, message: str, status_code: int = 400) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+
+
+def compute_input_hash(
+    *, job_code: str, job_version_no: int, batch_code: str, rule_version: str, weight_version: str
+) -> str:
+    """计算任务输入快照哈希，用于审计和判断相同输入。"""
+
+    raw = json.dumps(
+        {
+            "job_code": job_code,
+            "job_version_no": job_version_no,
+            "batch_code": batch_code,
+            "model_version": settings.llm_model,
+            "prompt_version": "v1",
+            "rule_version": rule_version,
+            "weight_version": weight_version,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    return sha256(raw.encode("utf-8")).hexdigest()
+
+
+def get_task_by_code(db: Session, task_code: str) -> ScreeningTask:
+    """按对外 task_code 查询任务，不存在时返回 404。"""
+
+    task = db.scalar(select(ScreeningTask).where(ScreeningTask.task_code == task_code))
+    if task is None:
+        raise TaskServiceError("筛选任务不存在", 404)
+    return task
+
+
+def create_task(db: Session, payload: ScreeningTaskCreate, created_by: int) -> ScreeningTask:
+    """按业务编码解析外键并创建幂等筛选任务。"""
+
+    existing = db.scalar(
+        select(ScreeningTask).where(ScreeningTask.idempotency_key == payload.idempotency_key)
+    )
+    if existing is not None:
+        if existing.created_by != created_by:
+            raise TaskServiceError("幂等键已被其他用户使用", 409)
+        record_audit_event(
+            db,
+            actor_id=created_by,
+            action="screening_task.idempotent_hit",
+            entity_type="screening_task",
+            entity_id=existing.task_code,
+            task_id=existing.id,
+            input_hash=existing.input_hash,
+            detail_json={"idempotency_key": payload.idempotency_key},
+            model_version=existing.model_version,
+            prompt_version=existing.prompt_version,
+            rule_version=existing.rule_version,
+        )
+        return existing
+
+    try:
+        job, job_version = get_job_version(db, payload.job_code, payload.job_version_no)
+        batch = get_batch_by_code(db, payload.batch_code)
+    except (JobServiceError, FileServiceError) as exc:
+        raise TaskServiceError(exc.message, exc.status_code) from exc
+
+    rule_version = job_version.rule_version
+    input_hash = compute_input_hash(
+        job_code=job.job_code,
+        job_version_no=job_version.version_no,
+        batch_code=batch.batch_code,
+        rule_version=rule_version,
+        weight_version=payload.weight_profile_id,
+    )
+    task = ScreeningTask(
+        task_code=f"TASK-{uuid4().hex[:12].upper()}",
+        job_version_id=job_version.id,
+        resume_batch_id=batch.id,
+        status=TaskStatus.QUEUED.value,
+        progress=0.0,
+        model_version=settings.llm_model,
+        prompt_version="v1",
+        rule_version=rule_version,
+        weight_version=payload.weight_profile_id,
+        input_hash=input_hash,
+        idempotency_key=payload.idempotency_key,
+        created_by=created_by,
+    )
+    db.add(task)
+    db.commit()
+    db.refresh(task)
+    record_audit_event(
+        db,
+        actor_id=created_by,
+        action="screening_task.created",
+        entity_type="screening_task",
+        entity_id=task.task_code,
+        task_id=task.id,
+        input_hash=task.input_hash,
+        detail_json={
+            "job_code": job.job_code,
+            "job_version_no": job_version.version_no,
+            "batch_code": batch.batch_code,
+            "weight_version": task.weight_version,
+        },
+        model_version=task.model_version,
+        prompt_version=task.prompt_version,
+        rule_version=task.rule_version,
+    )
+    return task
+
+
+def task_to_response(db: Session, task: ScreeningTask) -> TaskStatusResponse:
+    """把 ORM 任务转换为 API 响应，并把内部外键编码为业务标识。"""
+
+    job_version = db.get(JobVersion, task.job_version_id)
+    batch = db.get(ResumeBatch, task.resume_batch_id)
+    job = db.get(Job, job_version.job_id) if job_version is not None else None
+    if job_version is None or batch is None or job is None:
+        raise TaskServiceError("任务关联数据不完整", 500)
+    return TaskStatusResponse(
+        task_id=task.task_code,
+        status=TaskStatus(task.status),
+        progress=float(task.progress),
+        snapshot=TaskSnapshot(
+            job_version_id=f"{job.job_code}:v{job_version.version_no}",
+            resume_batch_id=batch.batch_code,
+            model_version=task.model_version,
+            prompt_version=task.prompt_version,
+            rule_version=task.rule_version,
+            weight_version=task.weight_version,
+            input_hash=task.input_hash,
+        ),
+        error_message=task.error_message,
+        created_at=task.created_at,
+        updated_at=task.updated_at,
+    )
+
+
+def _evidence_to_schema(row: Evidence) -> EvidenceRef:
+    """把数据库证据转换为共享 EvidenceRef。"""
+
+    return EvidenceRef(
+        evidence_id=f"EVID-{row.id}",
+        field_path=row.field_key,
+        quote=row.quote,
+        page_no=row.page_no,
+        paragraph_no=row.paragraph_no,
+        char_start=row.char_start,
+        char_end=row.char_end,
+        source_file_hash=row.source_file_hash,
+        source_type=row.source_type,
+    )
+
+
+def result_to_schema(db: Session, task_code: str, row: ScreeningResultRow) -> ScreeningResult:
+    """把数据库筛选结果转换为 API 响应。"""
+
+    scores = None
+    if row.total_score is not None:
+        scores = ScoreBreakdown(
+            skill_score=float(row.skill_score or 0),
+            experience_score=float(row.experience_score or 0),
+            project_score=float(row.project_score or 0),
+            total_score=float(row.total_score),
+        )
+    evidence_rows = list(db.scalars(select(Evidence).where(Evidence.result_id == row.id)))
+    return ScreeningResult(
+        result_id=f"RESULT-{row.id}",
+        task_id=task_code,
+        candidate_code=row.candidate_code,
+        eligibility=ScreeningEligibility(row.eligibility),
+        human_disposition=HumanDisposition(row.human_disposition),
+        scores=scores,
+        evidence_coverage=float(row.evidence_coverage),
+        skill_matches=[],
+        hard_conditions=[],
+        ranking_reasons=row.ranking_reasons_json or [],
+        profile_summary=row.profile_summary,
+        evidence=[_evidence_to_schema(item) for item in evidence_rows],
+    )
+
+
+def list_task_results(
+    db: Session,
+    task_code: str,
+    *,
+    page: int = 1,
+    page_size: int = 20,
+) -> ResultsPage:
+    """分页返回筛选任务结果；默认按总分降序。"""
+
+    task = get_task_by_code(db, task_code)
+    total = int(
+        db.scalar(
+            select(func.count())
+            .select_from(ScreeningResultRow)
+            .where(ScreeningResultRow.task_id == task.id)
+        )
+        or 0
+    )
+    rows = list(
+        db.scalars(
+            select(ScreeningResultRow)
+            .where(ScreeningResultRow.task_id == task.id)
+            .order_by(
+                ScreeningResultRow.total_score.desc(), ScreeningResultRow.candidate_code.asc()
+            )
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    )
+    return ResultsPage(
+        task_id=task.task_code,
+        total=total,
+        items=[result_to_schema(db, task.task_code, row) for row in rows],
+        page=page,
+        page_size=page_size,
+    )

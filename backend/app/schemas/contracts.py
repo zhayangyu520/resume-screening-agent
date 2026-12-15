@@ -407,14 +407,33 @@ class FileRecordResponse(APIModel):
     uploaded_by: int
 
 
-class ScreeningTaskCreate(APIModel):
-    """创建筛选任务的请求体。"""
+class JobVersionCreate(APIModel):
+    """为已有岗位创建新的 JD 版本。"""
 
-    job_id: str
-    job_version_id: str
-    resume_batch_id: str
-    weight_profile_id: str
-    idempotency_key: str
+    jd_raw: str = Field(min_length=1)
+
+
+class JobVersionResponse(APIModel):
+    """JD 版本响应，版本创建后历史任务继续引用旧版本。"""
+
+    job_code: str
+    version_no: int
+    jd_raw: str
+    parsed_jd: ParsedJD | None = None
+    rule_version: str
+    is_active: bool
+    created_by: str
+    created_at: datetime
+
+
+class ScreeningTaskCreate(APIModel):
+    """创建筛选任务的请求体：使用业务编码，不暴露数据库自增主键。"""
+
+    job_code: str = Field(min_length=1)
+    job_version_no: int = Field(ge=1)
+    batch_code: str = Field(min_length=1)
+    weight_profile_id: str = Field(min_length=1)
+    idempotency_key: str = Field(min_length=8, max_length=64)
 
 
 class TaskStatusResponse(APIModel):

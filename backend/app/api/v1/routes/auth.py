@@ -10,6 +10,7 @@ from app.db.session import get_db
 from app.models.user import User
 from app.schemas.auth import CurrentUser, LoginRequest, RefreshRequest, TokenResponse
 from app.schemas.contracts import UserRole
+from app.services.audit import record_audit_event
 from app.services.auth import authenticate_user
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -32,7 +33,23 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse
 
     user = authenticate_user(db, payload.username, payload.password)
     if user is None:
+        record_audit_event(
+            db,
+            actor_id=None,
+            action="auth.login_failed",
+            entity_type="user",
+            entity_id=payload.username,
+            detail_json={"reason": "invalid_credentials"},
+        )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误")
+    record_audit_event(
+        db,
+        actor_id=user.id,
+        action="auth.login_success",
+        entity_type="user",
+        entity_id=str(user.id),
+        detail_json={"role": user.role},
+    )
     return _token_response(user)
 
 

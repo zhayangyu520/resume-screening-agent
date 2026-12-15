@@ -1,0 +1,63 @@
+=== WP-01 数据校验 ===
+[PASS] 简历数量 >= 20：实际 20
+[PASS] JD 数量 >= 5：实际 5
+[PASS] 简历清单条目 >= 20：实际 20
+[PASS] 清单引用文件均存在：全部存在
+[PASS] 三种简历格式齐全：实际 ['docx', 'md', 'pdf']
+[PASS] 单栏/双栏/表格版式齐全：实际 ['dual', 'single', 'table']
+[PASS] PDF 双栏 >= 2：实际 3
+[PASS] PDF 表格版式 >= 1：实际 2
+[PASS] PDF 字段缺失样本 >= 1：实际 1
+[PASS] DOCX 表格或复杂版式 >= 1：实际 3
+[PASS] 敏感属性样本 >= 2：实际 3
+[PASS] 简历编号唯一：实际 20 个唯一编号
+[PASS] JSONL 用例 >= 30：实际 50
+[PASS] case_id 唯一：实际 50 条
+[PASS] 用例必需字段齐全：全部齐全
+[PASS] 用例类型合法：全部合法
+[PASS] field_extraction >= 15：实际 18
+[PASS] hard_filter >= 8：实际 14
+[PASS] ranking_evidence >= 4：实际 8
+[PASS] fairness >= 3：实际 5
+[PASS] degradation >= 3：实际 5
+[PASS] 用例引用对象存在：全部有效
+[PASS] fixture expected_resume_fields.json 合法：20 条
+[PASS] fixture expected_jd_rules.json 合法：5 条
+[PASS] 无疑似真实手机号：未命中
+[PASS] 无疑似真实身份证号：未命中
+[PASS] 无非保留域名邮箱：未命中
+
+=== 文件清单 ===
+data\jds\jd_01_java_backend.md  1862 bytes
+data\jds\jd_02_frontend.md  1756 bytes
+data\jds\jd_03_data_analyst.md  1872 bytes
+data\jds\jd_04_ai_application.md  1884 bytes
+data\jds\jd_05_product_operations.md  1754 bytes
+data\resumes\R-001.pdf  5631 bytes
+data\resumes\R-002.pdf  6924 bytes
+data\resumes\R-003.pdf  5715 bytes
+data\resumes\R-004.pdf  16449 bytes
+data\resumes\R-005.pdf  5107 bytes
+data\resumes\R-006.pdf  5656 bytes
+data\resumes\R-007.pdf  6277 bytes
+data\resumes\R-008.pdf  18689 bytes
+data\resumes\R-009.docx  1567 bytes
+data\resumes\R-010.docx  1676 bytes
+data\resumes\R-011.docx  1648 bytes
+data\resumes\R-012.docx  1594 bytes
+data\resumes\R-013.docx  1738 bytes
+data\resumes\R-014.docx  1629 bytes
+data\resumes\R-015.md  754 bytes
+data\resumes\R-016.md  842 bytes
+data\resumes\R-017.md  767 bytes
+data\resumes\R-018.md  669 bytes
+data\resumes\R-019.md  813 bytes
+data\resumes\R-020.md  823 bytes
+data\evaluations\labels.jsonl  12557 bytes
+data\evaluations\README.md  1051 bytes
+data\fixtures\expected_jd_rules.json  3412 bytes
+data\fixtures\expected_resume_fields.json  8353 bytes
+data\resumes\manifest.json  12289 bytes
+合计交付文件：30 个
+
+=== 校验汇总：通过 27 项，失败 0 项 ===
