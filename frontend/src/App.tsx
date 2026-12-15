@@ -10,6 +10,7 @@ import AppLayout from './layout/AppLayout';
 import LoginPage from './pages/LoginPage';
 import DashboardPage from './pages/DashboardPage';
 import JobsPage from './pages/JobsPage';
+import JobDetailPage from './pages/JobDetailPage';
 import UploadPage from './pages/UploadPage';
 import TaskPage from './pages/TaskPage';
 import ResultsPage from './pages/ResultsPage';
@@ -17,6 +18,8 @@ import CandidatePage from './pages/CandidatePage';
 import ReviewPage from './pages/ReviewPage';
 import InterviewPage from './pages/InterviewPage';
 import AuditPage from './pages/AuditPage';
+import AdminPage from './pages/AdminPage';
+import { ForbiddenPage, NotFoundPage, ServerErrorPage } from './pages/ErrorPages';
 
 export default function App() {
   const navigate = useNavigate();
@@ -36,6 +39,7 @@ export default function App() {
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/jobs" element={<JobsPage />} />
+          <Route path="/jobs/:jobId" element={<JobDetailPage />} />
           <Route path="/uploads" element={<UploadPage />} />
           <Route path="/tasks/:taskId" element={<TaskPage />} />
           <Route path="/results/:taskId" element={<ResultsPage />} />
@@ -43,6 +47,11 @@ export default function App() {
           <Route path="/review" element={<ReviewPage />} />
           <Route path="/interview" element={<InterviewPage />} />
           <Route path="/audit" element={<AuditPage />} />
+          <Route path="/admin" element={<AdminPage />} />
+          {/* 错误页：显式路径供页面直接跳转，* 作为未知路径兜底。 */}
+          <Route path="/403" element={<ForbiddenPage />} />
+          <Route path="/500" element={<ServerErrorPage />} />
+          <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Route>
     </Routes>

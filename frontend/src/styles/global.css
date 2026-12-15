@@ -20,3 +20,7 @@ body { background: #f5f7fa; color: #1f2937; }
 
 /* 路由守卫恢复登录态时的占位。 */
 .auth-restoring { min-height: 60vh; display: grid; place-items: center; }
+
+/* 通用状态组件占位：加载、空态、错误态统一垂直居中留白。 */
+.state-placeholder { min-height: 240px; display: grid; place-items: center; padding: 24px 0; }
+.state-placeholder > .ant-card { width: 100%; max-width: 560px; }

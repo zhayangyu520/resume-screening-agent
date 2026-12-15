@@ -28,6 +28,11 @@ export function setUnauthorizedHandler(handler: () => void): void {
   unauthorizedHandler = handler;
 }
 
+/** 触发统一的未授权跳转：SSE 等非 Axios 请求也复用同一登录跳转逻辑。 */
+export function notifyUnauthorized(): void {
+  redirectToLogin();
+}
+
 function redirectToLogin(): void {
   if (window.location.pathname !== LOGIN_PATH) {
     unauthorizedHandler();
