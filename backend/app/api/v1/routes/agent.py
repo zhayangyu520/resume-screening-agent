@@ -1,42 +1,47 @@
-"""Agent HTTP 接口：创建会话并发送消息，调用 Agent Graph 返回意图和回答。"""
+"""Agent HTTP 接口：登录用户创建持久化会话并发送消息。"""
 
-from uuid import uuid4
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
 
-from fastapi import APIRouter
-
-from app.agent.graph import agent_graph
-from app.schemas.contracts import AgentIntent, AgentMessageRequest, AgentMessageResponse
+from app.api.deps import get_current_user
+from app.db.session import get_db
+from app.schemas.auth import CurrentUser
+from app.schemas.contracts import AgentMessageRequest, AgentMessageResponse
+from app.services.agent import (
+    AgentServiceError,
+    create_agent_thread,
+    process_agent_message,
+)
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 
 
-@router.post("/threads", status_code=201)
-def create_thread() -> dict[str, str]:
-    """创建新的 Agent 会话编号。"""
-    return {"thread_id": f"THREAD-{uuid4().hex[:12].upper()}"}
+@router.post("/threads", status_code=status.HTTP_201_CREATED)
+def create_thread(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    """为当前登录用户创建新的 Agent 会话编号。"""
+
+    thread = create_agent_thread(db, current_user.id)
+    return {"thread_id": thread.thread_code}
 
 
 @router.post("/threads/{thread_id}/messages", response_model=AgentMessageResponse)
-def send_message(thread_id: str, payload: AgentMessageRequest) -> AgentMessageResponse:
-    """把用户消息和页面上下文送入 Agent Graph，并返回结构化意图响应。"""
-    result = agent_graph.invoke(
-        {
-            "message": payload.message,
-            "context": payload.context.model_dump(),
-            "step_count": 0,
-        }
-    )
-    intent_value = result.get("intent", AgentIntent.UNKNOWN.value)
-    return AgentMessageResponse(
-        thread_id=thread_id,
-        intent=AgentIntent(intent_value),
-        answer=result.get("answer", "当前无法处理该请求。"),
-        tool_name=result.get("tool_name"),
-        requires_confirmation=intent_value
-        in {
-            AgentIntent.START_SCREENING.value,
-            AgentIntent.MANUAL_REORDER.value,
-            AgentIntent.GENERATE_INTERVIEW_QUESTIONS.value,
-            AgentIntent.GENERATE_COMMENT_DRAFT.value,
-        },
-    )
+def send_message(
+    thread_id: str,
+    payload: AgentMessageRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AgentMessageResponse:
+    """把自然语言消息和页面上下文送入 Agent Graph，并保存消息和工具调用轨迹。"""
+
+    try:
+        return process_agent_message(
+            db,
+            thread_code=thread_id,
+            payload=payload,
+            current_user=current_user,
+        )
+    except AgentServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc

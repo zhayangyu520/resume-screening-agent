@@ -98,9 +98,12 @@ class UserRole(StrEnum):
 class AgentIntent(StrEnum):
     """招聘 Copilot Agent 支持的业务意图。"""
 
+    SEARCH_JOBS = "search_jobs"
+    GET_JOB = "get_job"
     START_SCREENING = "start_screening"
     GET_TASK_STATUS = "get_task_status"
     QUERY_RANKINGS = "query_rankings"
+    GET_CANDIDATE_DETAIL = "get_candidate_detail"
     EXPLAIN_CANDIDATE = "explain_candidate"
     COMPARE_CANDIDATES = "compare_candidates"
     GENERATE_INTERVIEW_QUESTIONS = "generate_interview_questions"

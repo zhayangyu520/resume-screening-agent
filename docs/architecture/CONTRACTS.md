@@ -300,8 +300,29 @@ POST /agent/threads
 POST /agent/threads/{thread_id}/messages
 ```
 
-当前 Agent Graph 为规则分类骨架，不调用真实 LLM 和业务服务。后续保持请求和响应结构不变。
+请求体：
 
+```json
+{
+  "message": "这个任务前 3 名是谁",
+  "context": {
+    "job_id": "JOB-xxxx",
+    "task_id": "TASK-xxxx",
+    "candidate_code": "CAND-xxxx"
+  }
+}
+```
+
+说明：
+
+- 两个接口都要求登录；
+- `POST /agent/threads` 为当前用户创建持久化会话并返回 `thread_id`；
+- 消息接口只允许会话所属用户访问，不存在或不属于当前用户均返回 404；
+- 当前消息中的业务编码优先于页面上下文，页面上下文优先于线程历史上下文；
+- 只使用白名单内的只读工具查询 MySQL 或返回写操作确认要求，不向 Agent 暴露数据库 CRUD；
+- 写工具只返回 `requires_human_confirmation=true`，不会直接创建任务、调整排序或保存草稿；
+- 每轮用户消息、Agent 回复写入 `agent_messages`，每次工具选择写入 `tool_invocations`，并记录审计事件 `agent.tool_invoked`；
+- 当前意图识别采用可测试的规则路由，不调用外部 LLM；后续接入模型保持请求和响应结构不变。
 ## 5. Agent 工具
 
 只读工具：

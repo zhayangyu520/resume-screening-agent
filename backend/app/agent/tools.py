@@ -5,14 +5,20 @@ from app.schemas.contracts import ToolDefinition
 TOOL_DEFINITIONS = [
     ToolDefinition(
         name="search_jobs",
-        description="Search jobs by keyword",
+        description="按关键词搜索岗位摘要",
         read_only=True,
         requires_confirmation=False,
-        input_schema={"type": "object", "properties": {"keyword": {"type": "string"}}},
+        input_schema={
+            "type": "object",
+            "properties": {
+                "keyword": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+            },
+        },
     ),
     ToolDefinition(
         name="get_job",
-        description="Get a parsed job by ID",
+        description="按岗位编码读取岗位详情和最新 JD 解析结果",
         read_only=True,
         requires_confirmation=False,
         input_schema={
@@ -23,7 +29,7 @@ TOOL_DEFINITIONS = [
     ),
     ToolDefinition(
         name="get_task_status",
-        description="Get screening task status",
+        description="读取筛选任务状态和版本快照",
         read_only=True,
         requires_confirmation=False,
         input_schema={
@@ -34,67 +40,110 @@ TOOL_DEFINITIONS = [
     ),
     ToolDefinition(
         name="get_rankings",
-        description="Query ranked candidates",
+        description="读取筛选任务排名结果",
         read_only=True,
         requires_confirmation=False,
         input_schema={
             "type": "object",
-            "properties": {"task_id": {"type": "string"}, "limit": {"type": "integer"}},
+            "properties": {
+                "task_id": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+            },
             "required": ["task_id"],
         },
     ),
     ToolDefinition(
         name="get_candidate_detail",
-        description="Get candidate-safe details",
+        description="读取候选人安全详情，不返回联系方式和敏感字段",
         read_only=True,
         requires_confirmation=False,
         input_schema={
             "type": "object",
-            "properties": {"task_id": {"type": "string"}, "candidate_code": {"type": "string"}},
-            "required": ["task_id", "candidate_code"],
+            "properties": {
+                "candidate_code": {"type": "string"},
+                "task_id": {"type": "string"},
+            },
+            "required": ["candidate_code"],
+        },
+    ),
+    ToolDefinition(
+        name="explain_candidate",
+        description="基于结果、理由和证据解释候选人匹配情况",
+        read_only=True,
+        requires_confirmation=False,
+        input_schema={
+            "type": "object",
+            "properties": {
+                "candidate_code": {"type": "string"},
+                "task_id": {"type": "string"},
+            },
+            "required": ["candidate_code"],
+        },
+    ),
+    ToolDefinition(
+        name="compare_candidates",
+        description="比较同一任务或当前上下文中的候选人结果",
+        read_only=True,
+        requires_confirmation=False,
+        input_schema={
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "candidate_codes": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "maxItems": 5,
+                },
+            },
         },
     ),
     ToolDefinition(
         name="start_screening",
-        description="Create a screening task",
+        description="创建筛选任务",
         read_only=False,
         requires_confirmation=True,
         input_schema={"type": "object"},
     ),
     ToolDefinition(
         name="resolve_unknown",
-        description="Resolve an unknown hard condition",
+        description="人工确认 unknown 硬性条件",
         read_only=False,
         requires_confirmation=True,
         input_schema={"type": "object"},
     ),
     ToolDefinition(
         name="manual_reorder",
-        description="Manually reorder candidates",
+        description="人工调整候选人顺序",
         read_only=False,
         requires_confirmation=True,
         input_schema={"type": "object"},
     ),
     ToolDefinition(
         name="generate_interview_questions",
-        description="Generate interview question drafts",
+        description="生成并保存面试题草稿",
         read_only=False,
         requires_confirmation=True,
         input_schema={"type": "object"},
     ),
     ToolDefinition(
         name="generate_comment_draft",
-        description="Generate a review comment draft",
+        description="生成评语草稿",
         read_only=False,
         requires_confirmation=True,
         input_schema={"type": "object"},
     ),
     ToolDefinition(
         name="get_audit_log",
-        description="Query audit records",
+        description="查询脱敏审计记录，仅审核人员和管理员可用",
         read_only=True,
         requires_confirmation=False,
-        input_schema={"type": "object", "properties": {"task_id": {"type": "string"}}},
+        input_schema={
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "page_size": {"type": "integer", "minimum": 1, "maximum": 50},
+            },
+        },
     ),
 ]
 
