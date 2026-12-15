@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAuth } from '../../api/session';
 import type { AgentContext } from '../../api/types';
-import { selectContext, sameContext, messageContext, matchesCard, pageContext, validContext } from './context';
+import { changeDraft, resolveDraft, type ContextDraft, selectContext, sameContext, messageContext, matchesCard, pageContext, validContext } from './context';
 import { PreviousMessages } from './PreviousMessages';
 import { redact } from './privacy';
 import { AgentContextBar } from './AgentContextBar';
@@ -35,9 +35,11 @@ function Conversation({ open, onClose, userId, page, scope }: Props & {
   const { history, pending, outgoing, busy, ready, stopped } = agent;
   const [input, setInput] = useState('');
   const [edited, setEdited] = useState<AgentContext>();
+  const [draft, setDraft] = useState<ContextDraft>({});
+  const editing = Object.keys(draft).length > 0;
   const log = useRef<HTMLDivElement>(null);
   const base = selectContext(agent.manual ? {} : page, edited, history.context, agent.linked);
-  const target = messageContext(input, base);
+  const target = editing ? resolveDraft(base, draft) : messageContext(input, base);
   const context = target ?? base;
   const valid = !!target && validContext(context) && Object.values(context).every(v =>
     v == null || redact(String(v)) === String(v));
@@ -48,7 +50,8 @@ function Conversation({ open, onClose, userId, page, scope }: Props & {
     card.arguments.idempotency_key === pending.arguments.idempotency_key &&
     card.confirmation_id === pending.confirmationId) ? pending : card;
   const cardKey = card?.confirmation_id ?? preview?.expires_at ?? '';
-  const disabled = busy || !ready || stopped;
+  const disabledByStream = busy || !ready || stopped;
+  const disabled = disabledByStream || editing;
   const canSend = !disabled && valid && !!input.trim() && input.length <= 8000;
   const running = history.tool_invocations.some(tool => tool.status === 'running');
 
@@ -71,9 +74,19 @@ function Conversation({ open, onClose, userId, page, scope }: Props & {
     extra={stopped ? <Button onClick={() => agent.refresh()}>恢复连接</Button> :
       <Button size="small" disabled={!ready} onClick={agent.stop}>停止接收</Button>}
     styles={{ body: { padding: 0, display: 'flex', flexDirection: 'column' } }}>
-    <AgentContextBar context={context} change={next => { agent.edit(); setEdited(next); }}
-      disabled={busy || stopped || (!ready && !edited)}
-      reset={() => { setEdited({}); setInput(''); agent.refresh(true); }} />
+    <AgentContextBar context={context} editing={editing} valid={valid}
+      change={(key, value) => setDraft(previous => changeDraft(base, previous, key, value))}
+      apply={() => {
+        if (!editing || !valid || disabledByStream) return;
+        if (!sameContext(base, context)) {
+          agent.edit();
+          setEdited(context);
+        }
+        setDraft({});
+      }}
+      cancel={() => setDraft({})}
+      disabled={disabledByStream}
+      reset={() => { setDraft({}); setEdited({}); setInput(''); agent.refresh(true); }} />
     <div className="agent-log" role="log" ref={log}>
       {agent.archives.map((id, i) => <PreviousMessages key={id} id={id} index={agent.archives.length - i} />)}
       {!ready && !agent.error && !agent.notice && !stopped && <Spin />}
@@ -95,7 +108,7 @@ function Conversation({ open, onClose, userId, page, scope }: Props & {
         })}
       </section>}
       {busy && <div role="status">{running ? '正在调用工具…' : '正在处理…'}</div>}
-      {preview && ready && valid && sameContext(base, context) && matchesCard(preview, context) && !busy && !stopped && <ConfirmationCard key={cardKey}
+      {preview && !editing && ready && valid && sameContext(base, context) && matchesCard(preview, context) && !busy && !stopped && <ConfirmationCard key={cardKey}
         card={preview} status={card?.status} disabled={disabled}
         onCancel={agent.dismiss}
         onConfirm={action => void agent.confirm(preview, action)} />}
@@ -105,6 +118,7 @@ function Conversation({ open, onClose, userId, page, scope }: Props & {
         {agent.notice && <div role="status">{redact(agent.notice)}</div>}
         {agent.error && <AgentErrorState error={agent.error} refresh={() => agent.refresh()} />}
       </>}
+      {editing && valid && <span role="status">请先应用或取消上下文修改。</span>}
       {!valid && <span role="alert">{target ? '请填写业务编码和正整数版本号。' : '消息与当前对象不同，请先修改上下文。'}</span>}
       <Input.TextArea value={busy ? '' : input} disabled={disabled} autoSize={{ minRows: 2, maxRows: 5 }}
         aria-label="提问" placeholder="输入问题，Shift + Enter 换行"

@@ -1,10 +1,10 @@
 import type { AgentContext, PendingConfirmation, AgentConfirmationHistoryItem } from '../../api/types';
 
 export const fields = [
-  ['job_id', '岗位', /^JOB-[A-Z0-9_-]{1,64}$/],
-  ['task_id', '任务', /^TASK-[A-Z0-9_-]{1,64}$/],
-  ['candidate_code', '候选人', /^CAND-[A-Z0-9_-]{1,64}$/],
-  ['batch_code', '批次', /^BATCH-[A-Z0-9_-]{1,64}$/],
+  ['job_id', '岗位', /^JOB-[A-Z0-9](?:[A-Z0-9_-]{0,62}[A-Z0-9])?$/],
+  ['task_id', '任务', /^TASK-[A-Z0-9](?:[A-Z0-9_-]{0,62}[A-Z0-9])?$/],
+  ['candidate_code', '候选人', /^CAND-[A-Z0-9](?:[A-Z0-9_-]{0,62}[A-Z0-9])?$/],
+  ['batch_code', '批次', /^BATCH-[A-Z0-9](?:[A-Z0-9_-]{0,62}[A-Z0-9])?$/],
   ['job_version_no', '岗位版本', /^[1-9]\d{0,8}$/],
   ['weight_profile_id', '权重配置', /^[\w.-]{1,32}$/],
 ] as const;
@@ -40,11 +40,40 @@ export function selectContext(page: AgentContext, edited: AgentContext | undefin
   return target;
 }
 
-export function editContext(old: AgentContext, key: keyof AgentContext, value: string) {
-  const identity = ['job_id', 'task_id', 'candidate_code'].includes(key);
-  const next: AgentContext = identity && old[key] && old[key] !== value ? {} : { ...old };
+// 独立选择业务对象时按身份切换。输入过程使用下方的草稿函数，不以半个编号作为基线。
+export function editContext(old: AgentContext, key: keyof AgentContext, value: string, mode: 'select' | 'field' = 'select') {
+  const identity = key === 'job_id' || key === 'task_id' || key === 'candidate_code';
+  const previous = old[key];
+  // 半个编号不构成已有对象。只有替换已确定的独立对象才隔离关联字段。
+  const replacing = mode === 'select' && identity && previous && previous !== value &&
+    fields.some(([field,, pattern]) => field === key && pattern.test(String(previous)));
+  const next: AgentContext = replacing ? {} : { ...old };
   if (!value) delete next[key];
   else Object.assign(next, { [key]: key === 'job_version_no' && /^[1-9]\d{0,8}$/.test(value) ? Number(value) : value });
+  return next;
+}
+
+export type ContextDraft = Partial<Record<keyof AgentContext, string>>;
+
+// 仅记录相对已应用上下文的差异。退格、粘贴、恢复原值都不触碰线程。
+export function changeDraft(base: AgentContext, draft: ContextDraft, key: keyof AgentContext, raw: string) {
+  const next = { ...draft };
+  const value = raw.trim();
+  const switching = (['job_id', 'task_id'] as const).some(k =>
+    k !== key && base[k] && draft[k] !== undefined && draft[k] !== base[k]);
+  if (value === (switching ? '' : String(base[key] ?? ''))) delete next[key];
+  else next[key] = value;
+  return next;
+}
+
+export function resolveDraft(base: AgentContext, draft: ContextDraft): AgentContext {
+  // 已有岗位或任务被替换时，旧的关联关系失效，只带入本次明确填写的字段。
+  const root = (['job_id', 'task_id'] as const).find(key => base[key] && draft[key] !== undefined && draft[key] !== base[key]);
+  let next = root ? editContext(base, root, draft[root]!) : base;
+  for (const [key] of fields) {
+    const value = draft[key];
+    if (key !== root && value !== undefined) next = editContext(next, key, value, 'field');
+  }
   return next;
 }
 
