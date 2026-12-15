@@ -1,4 +1,4 @@
-"""验证健康检查接口和岗位 mock 接口可用。"""
+"""验证健康检查接口可用，并确认岗位接口要求登录。"""
 
 from fastapi.testclient import TestClient
 
@@ -13,7 +13,6 @@ def test_live_health() -> None:
     assert response.json()["status"] == "ok"
 
 
-def test_jobs_mock_endpoint() -> None:
+def test_jobs_endpoint_requires_authentication() -> None:
     response = client.get("/api/v1/jobs")
-    assert response.status_code == 200
-    assert response.json()[0]["job_id"] == "JOB-001"
+    assert response.status_code == 401

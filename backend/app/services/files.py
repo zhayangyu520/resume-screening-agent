@@ -110,6 +110,15 @@ def get_batch(db: Session, batch_id: int) -> ResumeBatch:
     return batch
 
 
+def get_batch_by_code(db: Session, batch_code: str) -> ResumeBatch:
+    """按对外批次编号查询简历批次。"""
+
+    batch = db.scalar(select(ResumeBatch).where(ResumeBatch.batch_code == batch_code))
+    if batch is None:
+        raise FileServiceError("简历批次不存在", 404)
+    return batch
+
+
 def list_batch_files(db: Session, batch_id: int) -> list[StoredFile]:
     """返回一个批次下的全部文件元数据。"""
 
