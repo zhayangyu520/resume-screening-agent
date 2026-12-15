@@ -1,0 +1,386 @@
+{
+  "R-001": {
+    "education.degree": "本科",
+    "education.level": 2,
+    "experience.full_time_months": 36,
+    "skills.direct": [
+      "Java",
+      "Spring Boot",
+      "MySQL"
+    ],
+    "skills.adjacent": [
+      "PostgreSQL"
+    ],
+    "skills.missing": [
+      "Kafka"
+    ],
+    "certificates": [
+      "软件设计师"
+    ],
+    "parse.status": "success",
+    "sensitive_present": false,
+    "missing_fields": []
+  },
+  "R-002": {
+    "education.degree": "硕士",
+    "education.level": 3,
+    "experience.full_time_months": 12,
+    "skills.direct": [
+      "Python"
+    ],
+    "skills.adjacent": [
+      "LangGraph",
+      "LLM 应用"
+    ],
+    "skills.missing": [
+      "Docker"
+    ],
+    "certificates": [],
+    "parse.status": "success",
+    "sensitive_present": true,
+    "missing_fields": []
+  },
+  "R-003": {
+    "education.degree": "大专",
+    "education.level": 1,
+    "experience.full_time_months": 60,
+    "skills.direct": [
+      "SQL",
+      "Python"
+    ],
+    "skills.adjacent": [
+      "Tableau"
+    ],
+    "skills.missing": [
+      "Spark"
+    ],
+    "certificates": [
+      "数据分析师（虚构示例）"
+    ],
+    "parse.status": "success",
+    "sensitive_present": false,
+    "missing_fields": []
+  },
+  "R-004": {
+    "education.degree": "本科",
+    "education.level": 2,
+    "experience.full_time_months": 0,
+    "skills.direct": [
+      "React",
+      "TypeScript"
+    ],
+    "skills.adjacent": [
+      "Ant Design"
+    ],
+    "skills.missing": [
+      "Node.js"
+    ],
+    "certificates": [
+      "前端开发（虚构示例）"
+    ],
+    "parse.status": "success",
+    "sensitive_present": false,
+    "missing_fields": []
+  },
+  "R-005": {
+    "education.degree": null,
+    "education.level": null,
+    "experience.full_time_months": 36,
+    "skills.direct": [
+      "活动策划"
+    ],
+    "skills.adjacent": [
+      "数据分析"
+    ],
+    "skills.missing": [
+      "SQL"
+    ],
+    "certificates": [],
+    "parse.status": "needs_manual_review",
+    "sensitive_present": false,
+    "missing_fields": [
+      "education.degree"
+    ]
+  },
+  "R-006": {
+    "education.degree": "硕士",
+    "education.level": 3,
+    "experience.full_time_months": 72,
+    "skills.direct": [
+      "Java",
+      "Spring Boot"
+    ],
+    "skills.adjacent": [
+      "Kafka"
+    ],
+    "skills.missing": [
+      "Kubernetes"
+    ],
+    "certificates": [
+      "系统架构设计师（虚构示例）"
+    ],
+    "parse.status": "success",
+    "sensitive_present": false,
+    "missing_fields": []
+  },
+  "R-007": {
+    "education.degree": "本科",
+    "education.level": 2,
+    "experience.full_time_months": 12,
+    "skills.direct": [
+      "React"
+    ],
+    "skills.adjacent": [
+      "TypeScript"
+    ],
+    "skills.missing": [
+      "Ant Design"
+    ],
+    "certificates": [],
+    "parse.status": "success",
+    "sensitive_present": true,
+    "missing_fields": []
+  },
+  "R-008": {
+    "education.degree": "大专",
+    "education.level": 1,
+    "experience.full_time_months": 36,
+    "skills.direct": [
+      "SQL"
+    ],
+    "skills.adjacent": [],
+    "skills.missing": [
+      "Python",
+      "Spark"
+    ],
+    "certificates": [],
+    "parse.status": "success",
+    "sensitive_present": false,
+    "missing_fields": []
+  },
+  "R-009": {
+    "education.degree": "本科",
+    "education.level": 2,
+    "experience.full_time_months": 36,
+    "skills.direct": [
+      "Java",
+      "MySQL"
+    ],
+    "skills.adjacent": [
+      "Spring Boot"
+    ],
+    "skills.missing": [
+      "Redis"
+    ],
+    "certificates": [],
+    "parse.status": "success",
+    "sensitive_present": false,
+    "missing_fields": []
+  },
+  "R-010": {
+    "education.degree": "硕士",
+    "education.level": 3,
+    "experience.full_time_months": 0,
+    "skills.direct": [
+      "Python",
+      "LangGraph"
+    ],
+    "skills.adjacent": [
+      "LLM 应用"
+    ],
+    "skills.missing": [
+      "Docker"
+    ],
+    "certificates": [
+      "人工智能（虚构示例）"
+    ],
+    "parse.status": "success",
+    "sensitive_present": false,
+    "missing_fields": []
+  },
+  "R-011": {
+    "education.degree": "大专",
+    "education.level": 1,
+    "experience.full_time_months": 60,
+    "skills.direct": [
+      "活动策划",
+      "用户运营"
+    ],
+    "skills.adjacent": [
+      "数据分析"
+    ],
+    "skills.missing": [
+      "SQL"
+    ],
+    "certificates": [],
+    "parse.status": "success",
+    "sensitive_present": false,
+    "missing_fields": []
+  },
+  "R-012": {
+    "education.degree": "本科",
+    "education.level": 2,
+    "experience.full_time_months": 0,
+    "skills.direct": [
+      "React"
+    ],
+    "skills.adjacent": [],
+    "skills.missing": [
+      "TypeScript"
+    ],
+    "certificates": [],
+    "parse.status": "partial",
+    "sensitive_present": false,
+    "missing_fields": [
+      "employment.start_date"
+    ]
+  },
+  "R-013": {
+    "education.degree": "硕士",
+    "education.level": 3,
+    "experience.full_time_months": 36,
+    "skills.direct": [
+      "SQL"
+    ],
+    "skills.adjacent": [
+      "Python"
+    ],
+    "skills.missing": [
+      "Spark"
+    ],
+    "certificates": [
+      "软件设计师"
+    ],
+    "parse.status": "success",
+    "sensitive_present": true,
+    "missing_fields": []
+  },
+  "R-014": {
+    "education.degree": "本科",
+    "education.level": 2,
+    "experience.full_time_months": 60,
+    "skills.direct": [
+      "Java"
+    ],
+    "skills.adjacent": [
+      "Kafka",
+      "Spring Boot"
+    ],
+    "skills.missing": [
+      "MySQL"
+    ],
+    "certificates": [],
+    "parse.status": "success",
+    "sensitive_present": false,
+    "missing_fields": []
+  },
+  "R-015": {
+    "education.degree": "本科",
+    "education.level": 2,
+    "experience.full_time_months": 0,
+    "skills.direct": [
+      "React",
+      "TypeScript"
+    ],
+    "skills.adjacent": [],
+    "skills.missing": [
+      "Ant Design"
+    ],
+    "certificates": [],
+    "parse.status": "success",
+    "sensitive_present": false,
+    "missing_fields": []
+  },
+  "R-016": {
+    "education.degree": "硕士",
+    "education.level": 3,
+    "experience.full_time_months": 12,
+    "skills.direct": [
+      "Python"
+    ],
+    "skills.adjacent": [
+      "LangGraph"
+    ],
+    "skills.missing": [
+      "Docker"
+    ],
+    "certificates": [],
+    "parse.status": "success",
+    "sensitive_present": false,
+    "missing_fields": []
+  },
+  "R-017": {
+    "education.degree": "大专",
+    "education.level": 1,
+    "experience.full_time_months": 36,
+    "skills.direct": [
+      "活动策划"
+    ],
+    "skills.adjacent": [
+      "用户运营"
+    ],
+    "skills.missing": [
+      "数据分析"
+    ],
+    "certificates": [],
+    "parse.status": "success",
+    "sensitive_present": false,
+    "missing_fields": []
+  },
+  "R-018": {
+    "education.degree": null,
+    "education.level": null,
+    "experience.full_time_months": 36,
+    "skills.direct": [],
+    "skills.adjacent": [],
+    "skills.missing": [
+      "SQL",
+      "Python"
+    ],
+    "certificates": [],
+    "parse.status": "partial",
+    "sensitive_present": false,
+    "missing_fields": [
+      "education.degree",
+      "skills"
+    ]
+  },
+  "R-019": {
+    "education.degree": "硕士",
+    "education.level": 3,
+    "experience.full_time_months": 60,
+    "skills.direct": [
+      "Java",
+      "Spring Boot",
+      "MySQL"
+    ],
+    "skills.adjacent": [
+      "Kafka"
+    ],
+    "skills.missing": [],
+    "certificates": [
+      "系统架构设计师（虚构示例）"
+    ],
+    "parse.status": "success",
+    "sensitive_present": false,
+    "missing_fields": []
+  },
+  "R-020": {
+    "education.degree": "本科",
+    "education.level": 2,
+    "experience.full_time_months": 12,
+    "skills.direct": [
+      "React"
+    ],
+    "skills.adjacent": [
+      "TypeScript"
+    ],
+    "skills.missing": [
+      "Ant Design"
+    ],
+    "certificates": [],
+    "parse.status": "success",
+    "sensitive_present": false,
+    "missing_fields": []
+  }
+}

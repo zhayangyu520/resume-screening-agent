@@ -1,0 +1,158 @@
+{
+  "JD-01": {
+    "title": "Java 后端开发工程师",
+    "education.level": 2,
+    "experience.years": 3,
+    "skill_groups": [
+      {
+        "group_id": "G1",
+        "relation": "all_of",
+        "skills": [
+          "Java",
+          "Spring Boot"
+        ],
+        "weight": 0.6
+      },
+      {
+        "group_id": "G2",
+        "relation": "any_of",
+        "skills": [
+          "MySQL",
+          "PostgreSQL"
+        ],
+        "weight": 0.4
+      }
+    ],
+    "certificates": [
+      "软件设计师"
+    ],
+    "unknown_triggers": [
+      "教育字段为空时学历为 unknown",
+      "证书列表为空时证书条件为 unknown"
+    ]
+  },
+  "JD-02": {
+    "title": "前端开发工程师",
+    "education.level": 2,
+    "experience.years": 1,
+    "skill_groups": [
+      {
+        "group_id": "G1",
+        "relation": "all_of",
+        "skills": [
+          "React",
+          "TypeScript"
+        ],
+        "weight": 0.7
+      },
+      {
+        "group_id": "G2",
+        "relation": "any_of",
+        "skills": [
+          "Ant Design",
+          "Vite"
+        ],
+        "weight": 0.3
+      }
+    ],
+    "certificates": [],
+    "unknown_triggers": [
+      "工作日期缺失时年限为 unknown",
+      "加分技能缺失不计入硬性过滤"
+    ]
+  },
+  "JD-03": {
+    "title": "数据分析师",
+    "education.level": 3,
+    "experience.years": 3,
+    "skill_groups": [
+      {
+        "group_id": "G1",
+        "relation": "all_of",
+        "skills": [
+          "SQL",
+          "Python"
+        ],
+        "weight": 0.6
+      },
+      {
+        "group_id": "G2",
+        "relation": "any_of",
+        "skills": [
+          "Spark",
+          "Tableau"
+        ],
+        "weight": 0.4
+      }
+    ],
+    "certificates": [
+      "数据分析师（虚构示例）"
+    ],
+    "unknown_triggers": [
+      "学历低于硕士但字段明确时为 fail",
+      "技能相近但无直接证据时为 unknown"
+    ]
+  },
+  "JD-04": {
+    "title": "AI 应用开发工程师",
+    "education.level": 3,
+    "experience.years": 1,
+    "skill_groups": [
+      {
+        "group_id": "G1",
+        "relation": "all_of",
+        "skills": [
+          "Python",
+          "LangGraph"
+        ],
+        "weight": 0.7
+      },
+      {
+        "group_id": "G2",
+        "relation": "any_of",
+        "skills": [
+          "Docker",
+          "LLM 应用"
+        ],
+        "weight": 0.3
+      }
+    ],
+    "certificates": [
+      "人工智能（虚构示例）"
+    ],
+    "unknown_triggers": [
+      "仅有相近技能时技能组为 unknown",
+      "应届但实习经历不计入年限"
+    ]
+  },
+  "JD-05": {
+    "title": "产品运营专员",
+    "education.level": 1,
+    "experience.years": 1,
+    "skill_groups": [
+      {
+        "group_id": "G1",
+        "relation": "any_of",
+        "skills": [
+          "活动策划",
+          "用户运营"
+        ],
+        "weight": 0.6
+      },
+      {
+        "group_id": "G2",
+        "relation": "any_of",
+        "skills": [
+          "数据分析",
+          "SQL"
+        ],
+        "weight": 0.4
+      }
+    ],
+    "certificates": [],
+    "unknown_triggers": [
+      "技能相近但无直接命中时为 unknown",
+      "空档期不计入年限"
+    ]
+  }
+}
