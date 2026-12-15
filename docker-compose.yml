@@ -61,7 +61,7 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
       MINIO_BUCKET: ${MINIO_BUCKET:-resume-files}
-      JWT_SECRET: ${JWT_SECRET:-change-me-in-env}
+      JWT_SECRET: ${JWT_SECRET:-dev-only-change-me-at-least-32-characters}
       LLM_MODE: ${LLM_MODE:-mock}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
       LLM_API_KEY: ${LLM_API_KEY:-}
@@ -94,7 +94,7 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
       MINIO_BUCKET: ${MINIO_BUCKET:-resume-files}
-      JWT_SECRET: ${JWT_SECRET:-change-me-in-env}
+      JWT_SECRET: ${JWT_SECRET:-dev-only-change-me-at-least-32-characters}
       LLM_MODE: ${LLM_MODE:-mock}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
       LLM_API_KEY: ${LLM_API_KEY:-}

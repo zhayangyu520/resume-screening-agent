@@ -113,6 +113,35 @@ adjacent
 missing
 ```
 
+## 3.1 用户角色
+
+```text
+recruiter  招聘人员
+reviewer   审核人员
+admin      管理员
+```
+
+密码使用 bcrypt 哈希，JWT 使用 HS256。Access Token 默认 30 分钟，Refresh Token 默认 7 天。
+
+登录接口：
+
+```text
+POST /auth/login
+POST /auth/refresh
+GET  /auth/me
+```
+
+管理员用户接口：
+
+```text
+GET   /users
+POST  /users
+PATCH /users/{id}/role
+PATCH /users/{id}/status
+```
+
+写操作和用户管理接口必须经过身份认证；管理员用户接口只允许 `admin` 角色访问。
+
 ## 4. API
 
 统一前缀：`/api/v1`

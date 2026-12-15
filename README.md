@@ -60,6 +60,24 @@ LLM_MODEL=deepseek-chat
 
 不要把 `.env` 或 API Key 提交到 GitHub。
 
+## 演示账号初始化
+
+本地数据库迁移完成后，可运行以下命令创建三个虚构演示账号：
+
+```powershell
+docker compose exec backend python -m app.scripts.seed_users
+```
+
+演示账号：
+
+```text
+recruiter / Recruiter@123
+reviewer  / Reviewer@123
+admin     / Admin@123
+```
+
+这些账号只用于本地开发和课堂演示。正式使用前必须修改密码，并在本地 `.env` 中设置至少 32 字节的 `JWT_SECRET`。
+
 ## 常用命令
 
 ```powershell

@@ -87,6 +87,14 @@ class ToolStatus(StrEnum):
     WAITING_CONFIRMATION = "waiting_confirmation"
 
 
+class UserRole(StrEnum):
+    """系统角色：招聘人员、审核人员和管理员。"""
+
+    RECRUITER = "recruiter"
+    REVIEWER = "reviewer"
+    ADMIN = "admin"
+
+
 class AgentIntent(StrEnum):
     """招聘 Copilot Agent 支持的业务意图。"""
 
