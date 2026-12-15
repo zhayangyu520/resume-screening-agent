@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { isAxiosError } from 'axios';
+import { getCurrentUser, subscribe } from '../../api/session';
+import { visibleConfirmation, activatePage, archiveThread, archivedThreads, clearThreads } from './thread';
+import { confirmationAction } from './context';
 import { apiClient } from '../../api/client';
 import { connectAgentEvents, type SseConnection } from '../../api/sse';
 import type {
@@ -25,9 +28,9 @@ function failure(error: unknown) {
   }
 }
 
-type Request = { message: string; context: AgentContext } | { action: 'renew' | 'execute'; card: PendingConfirmation };
+type Request = { message: string; context: AgentContext } | { action: 'renew' | 'execute'; card: PendingConfirmation; confirmationId: string };
 
-export function useAgentStream(open: boolean, userId?: number) {
+export function useAgentStream(open: boolean, userId: number, scope: string) {
   const key = 'agent.thread.' + userId;
   const [history, setHistory] = useState<History>(empty);
   const [pending, setPending] = useState<(PendingConfirmation & { confirmationId?: string })>();
@@ -40,23 +43,31 @@ export function useAgentStream(open: boolean, userId?: number) {
   const [revision, setRevision] = useState(0);
   const submit = useRef<(request: Request) => Promise<boolean>>(async () => false);
 
-  useEffect(() => {
+  useLayoutEffect(() => subscribe(() => {
+    if (getCurrentUser()?.id !== userId) clearThreads(sessionStorage, key);
+  }), [key, userId]);
+
+  useLayoutEffect(() => {
     if (!open || stopped || !userId) return;
     let live = true;
     let locked = false;
     let stream: SseConnection | undefined;
     let retry: number | undefined;
     let attempt = 0;
-    let thread = sessionStorage.getItem(key);
+    let thread = activatePage(sessionStorage, key, scope);
+    const controller = new AbortController();
+    const config = { signal: controller.signal };
+    // 确认创建及执行遇到 401 也不能由公共拦截器自动重放。
+    const writeConfig = { ...config, _retry: true };
     // 归档前一轮卡片后，延迟到达的 SSE 不能重新激活原操作。
     const hiddenKey = key + '.hidden';
+    const usedKey = key + '.used';
     function visible(detail: AgentThreadDetail): History {
-      const id = detail.latest_confirmation?.confirmation_id;
-      return id && sessionStorage.getItem(hiddenKey) === id ? { ...detail, latest_confirmation: null } : detail;
+      return { ...detail, latest_confirmation: visibleConfirmation(sessionStorage, key, detail.latest_confirmation) };
     }
     const path = () => '/agent/threads/' + encodeURIComponent(thread!);
     const read = async () => (await apiClient.get<AgentThreadDetail>(path(), {
-      params: { message_limit: 50, tool_limit: 50 },
+      ...config, params: { message_limit: 50, tool_limit: 50 },
     })).data;
 
     function reconnect() {
@@ -80,12 +91,13 @@ export function useAgentStream(open: boolean, userId?: number) {
             if (!live) return;
             if (!isAxiosError(e) || e.response?.status !== 404) throw e;
             sessionStorage.removeItem(key);
+            sessionStorage.removeItem(key + '.linked');
             thread = null;
           }
         }
         if (!live) return;
         if (!thread) {
-          const result = await apiClient.post<{ thread_id: string }>('/agent/threads');
+          const result = await apiClient.post<{ thread_id: string }>('/agent/threads', undefined, config);
           if (!live) return;
           thread = result.data.thread_id;
           sessionStorage.setItem(key, thread);
@@ -115,7 +127,10 @@ export function useAgentStream(open: boolean, userId?: number) {
     }
 
     submit.current = async request => {
-      if (locked || !live || !thread || retry !== undefined) return false;
+      if (locked || !live || !thread || retry !== undefined || getCurrentUser()?.id !== userId) return false;
+      if ('action' in request && (request.confirmationId === sessionStorage.getItem(usedKey) ||
+          request.confirmationId === sessionStorage.getItem(hiddenKey) ||
+          (request.action === 'execute' && confirmationAction(request.card) !== 'execute'))) return false;
       locked = true;
       setBusy(true);
       setPending(undefined);
@@ -127,27 +142,36 @@ export function useAgentStream(open: boolean, userId?: number) {
       try {
         if ('message' in request) {
           setOutgoing(request.message);
-          const { data } = await apiClient.post<AgentResponse>(path() + '/messages', request);
+          // 存字段名而非消息或用户输入，供同页恢复时核对服务端上下文。
+          const linked = Object.keys(request.context).filter(k => ['job_id', 'task_id', 'candidate_code'].includes(k));
+          sessionStorage.setItem(key + '.linked', linked.join(','));
+          const { data } = await apiClient.post<AgentResponse>(path() + '/messages', request, config);
           answer = data.answer;
           preview = data.requires_confirmation ? data.pending_confirmation ?? undefined : undefined;
           hideCard = !preview;
         } else if (request.action === 'renew') {
           const { data } = await apiClient.post<ConfirmationCreated>('/agent/confirmations', {
             thread_id: thread, action: request.card.action, arguments: request.card.arguments,
-          });
+          }, writeConfig);
           preview = data;
         } else {
           const token = request.card.confirmation_token;
           if (!token) return false;
           const { data } = await apiClient.post<ConfirmationExecuted>(
             '/agent/confirmations/' + encodeURIComponent(token) + '/execute',
-            { arguments: request.card.arguments },
+            { arguments: request.card.arguments }, writeConfig,
           );
           answer = data.message;
+          if (live && data.success) sessionStorage.setItem(usedKey, request.confirmationId);
           if (!data.success && live) setError('执行失败，请核对最新状态。');
         }
         ok = true;
       } catch (e) {
+        // 409 已使用优先于可能滞后的历史快照，绝不为同一张卡再次签发。
+        if (live && 'action' in request && isAxiosError(e) && e.response?.status === 409 &&
+            String(e.response.data?.detail).includes('已使用')) {
+          sessionStorage.setItem(usedKey, request.confirmationId);
+        }
         if (live) setError(failure(e));
       } finally {
         // 消息 POST 没有 message_id。重新读取持久化记录，避免 HTTP 和 SSE 各追加一次。
@@ -155,7 +179,7 @@ export function useAgentStream(open: boolean, userId?: number) {
           try {
             const snapshot = await read();
             if (live) {
-              if (hideCard && snapshot.latest_confirmation) {
+              if (hideCard && snapshot.latest_confirmation && /^CONF-\d+$/.test(snapshot.latest_confirmation.confirmation_id)) {
                 sessionStorage.setItem(hiddenKey, snapshot.latest_confirmation.confirmation_id);
               }
               setHistory(visible(snapshot));
@@ -185,16 +209,20 @@ export function useAgentStream(open: boolean, userId?: number) {
     const start = window.setTimeout(restore, 0);
     return () => {
       live = false;
+      controller.abort();
       window.clearTimeout(start);
       window.clearTimeout(retry);
       stream?.disconnect();
     };
-  }, [open, stopped, key, revision, userId]);
+  }, [open, stopped, key, revision, userId, scope]);
 
-  function refresh(reset = false) {
+  function refresh(reset = false, keepHistory = false) {
     if (reset) {
-      sessionStorage.removeItem(key);
-      sessionStorage.removeItem(key + '.hidden');
+      if (keepHistory) archiveThread(sessionStorage, key);
+      else clearThreads(sessionStorage, key);
+      sessionStorage.setItem(key + '.page', scope);
+      sessionStorage.setItem(key + '.manual', '1');
+      setPending(undefined);
       setHistory(empty);
       setOutgoing('');
     }
@@ -205,14 +233,26 @@ export function useAgentStream(open: boolean, userId?: number) {
 
   return {
     history, outgoing, pending, ready, busy, stopped, error, notice, refresh,
+    archives: archivedThreads(sessionStorage, key),
+    linked: sessionStorage.getItem(key + '.page') === scope ? (sessionStorage.getItem(key + '.linked') ?? '').split(',') : [],
+    manual: sessionStorage.getItem(key + '.page') === scope && !!sessionStorage.getItem(key + '.manual'),
+    edit: () => {
+      if (history.messages.length || history.latest_confirmation || history.tool_invocations.length ||
+          Object.values(history.context).some(Boolean)) refresh(true, true);
+      else sessionStorage.setItem(key + '.manual', '1');
+    },
     dismiss: () => {
       const id = history.latest_confirmation?.confirmation_id;
-      if (id) sessionStorage.setItem(key + '.hidden', id);
+      if (id && /^CONF-\d+$/.test(id)) sessionStorage.setItem(key + '.hidden', id);
       setPending(undefined);
       setHistory(h => ({ ...h, latest_confirmation: null }));
     },
     stop: () => { setStopped(true); setReady(false); setBusy(false); setPending(undefined); },
     send: (message: string, context: AgentContext) => submit.current({ message, context }),
-    confirm: (card: PendingConfirmation, action: 'renew' | 'execute') => submit.current({ card, action }),
+    confirm: (card: PendingConfirmation, action: 'renew' | 'execute') => {
+      const current = history.latest_confirmation;
+      if (!current || !/^CONF-\d+$/.test(current.confirmation_id) || current.status === 'used') return;
+      return submit.current({ card, action, confirmationId: current.confirmation_id });
+    },
   };
 }

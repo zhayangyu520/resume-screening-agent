@@ -1,7 +1,8 @@
 import { Button, Space, Tag } from 'antd';
 import { useEffect, useState } from 'react';
 import type { AgentConfirmationHistoryItem, PendingConfirmation } from '../../api/types';
-import { redact } from './ChatMessage';
+import { redact } from './privacy';
+import { confirmationAction, deadlineOf } from './context';
 
 interface Props {
   card: PendingConfirmation;
@@ -12,8 +13,7 @@ interface Props {
 }
 
 export function ConfirmationCard({ card, status, disabled, onConfirm, onCancel }: Props) {
-  const raw = card.expires_at ?? '';
-  const deadline = Date.parse(raw && !/(Z|[+-]\d\d:\d\d)$/i.test(raw) ? raw + 'Z' : raw);
+  const deadline = deadlineOf(card.expires_at);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!(deadline > Date.now())) return;
@@ -22,13 +22,13 @@ export function ConfirmationCard({ card, status, disabled, onConfirm, onCancel }
   }, [deadline]);
   const used = status === 'used';
   const expired = status === 'expired' || !(deadline > now);
-  const renew = expired || !card.confirmation_token;
+  const action = confirmationAction(card, status, now);
+  const renew = action === 'renew';
   const args = card.arguments;
   const supported = card.action === 'start_screening';
-  const complete = args.job_code && args.batch_code && args.job_version_no && args.weight_profile_id && args.idempotency_key;
   return <section className="confirmation">
     <Tag color={used ? 'green' : 'gold'}>{used ? '已使用' : expired ? '已过期' : '等待确认'}</Tag>
-    <strong>{supported ? '发起简历筛选' : card.action}</strong>
+    <strong>{supported ? '发起简历筛选' : '未支持的操作'}</strong>
     <div>{redact(card.summary)}</div>
     <div>影响　{redact(card.impact)}</div>
     <div>{card.reversible ? '可撤销' : '不可撤销'}</div>
@@ -36,10 +36,10 @@ export function ConfirmationCard({ card, status, disabled, onConfirm, onCancel }
     <div>有效期至 {Number.isFinite(deadline) ? new Date(deadline).toLocaleString() : '未知'}</div>
     {!used && supported && <Space>
       <Button disabled={disabled} onClick={onCancel}>取消</Button>
-      <Button type="primary" disabled={disabled || (!renew && !complete)}
+      <Button type="primary" disabled={disabled || !action}
         onClick={() => {
           if (!renew && Date.now() >= deadline) setNow(Date.now());
-          else onConfirm(renew ? 'renew' : 'execute');
+          else if (action) onConfirm(action);
         }}>{renew ? '重新确认' : '确认执行'}</Button>
     </Space>}
   </section>;

@@ -7,7 +7,11 @@
 .agent-field { display: grid; grid-template-columns: 72px 1fr; align-items: center; font-size: 13px; }
 .agent-context[open] summary { margin-bottom: 10px; }
 .agent-log { flex: 1; overflow: auto; min-height: 0; padding: 18px; display: flex; flex-direction: column; gap: 14px; overflow-wrap: anywhere; }
-.agent-log > * { flex: none; }
+.agent-log > * { flex: none; min-width: 0; }
+.agent-log details .agent-message { margin-top: 8px; }
+.agent-composer { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; max-height: 48%; overflow-y: auto; }
+.agent-log .confirmation .ant-space { flex-wrap: wrap; }
+@media (max-height: 560px) { .agent-context { max-height: 32%; } }
 .agent-log .welcome { display: grid; gap: 12px; justify-items: start; margin: auto 8px; color: #53647a; }
 .agent-log .welcome strong { font-size: 19px; color: #183652; }
 .agent-log .trace { margin-top: 6px; font-size: 13px; padding: 8px 12px; border-left: 3px solid #417cb4; background: #f6f9fc; }
