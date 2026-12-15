@@ -323,6 +323,7 @@ POST /agent/threads/{thread_id}/messages
 - 写工具只返回 `requires_human_confirmation=true`，不会直接创建任务、调整排序或保存草稿；
 - 每轮用户消息、Agent 回复写入 `agent_messages`，每次工具选择写入 `tool_invocations`，并记录审计事件 `agent.tool_invoked`；
 - 当前意图识别采用可测试的规则路由，不调用外部 LLM；后续接入模型保持请求和响应结构不变。
+
 ## 5. Agent 工具
 
 只读工具：
