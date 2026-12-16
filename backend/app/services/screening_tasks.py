@@ -16,6 +16,7 @@ from app.models.screening import Evidence, ScreeningTask
 from app.models.screening import ScreeningResult as ScreeningResultRow
 from app.schemas.contracts import (
     EvidenceRef,
+    EvidenceSourceType,
     HardConditionResult,
     HumanDisposition,
     ResultsPage,
@@ -72,6 +73,22 @@ def get_task_by_code(db: Session, task_code: str) -> ScreeningTask:
     return task
 
 
+def _dispatch_screening_task(task_id: int) -> None:
+    """把已持久化的任务派发给 Celery Worker；测试环境由配置关闭。"""
+
+    if not settings.task_dispatch_enabled:
+        return
+    try:
+        from app.worker import run_screening_task
+
+        run_screening_task.delay(task_id)
+    except Exception as exc:
+        raise TaskServiceError(
+            "任务已创建但派发 Worker 失败，请稍后使用相同幂等键重试",
+            503,
+        ) from exc
+
+
 def create_task(db: Session, payload: ScreeningTaskCreate, created_by: int) -> ScreeningTask:
     """按业务编码解析外键并创建幂等筛选任务。"""
 
@@ -94,6 +111,8 @@ def create_task(db: Session, payload: ScreeningTaskCreate, created_by: int) -> S
             prompt_version=existing.prompt_version,
             rule_version=existing.rule_version,
         )
+        if existing.status == TaskStatus.QUEUED.value:
+            _dispatch_screening_task(existing.id)
         return existing
 
     try:
@@ -145,6 +164,7 @@ def create_task(db: Session, payload: ScreeningTaskCreate, created_by: int) -> S
         prompt_version=task.prompt_version,
         rule_version=task.rule_version,
     )
+    _dispatch_screening_task(task.id)
     return task
 
 
@@ -187,7 +207,7 @@ def _evidence_to_schema(row: Evidence) -> EvidenceRef:
         char_start=row.char_start,
         char_end=row.char_end,
         source_file_hash=row.source_file_hash,
-        source_type=row.source_type,
+        source_type=EvidenceSourceType(row.source_type),
     )
 
 

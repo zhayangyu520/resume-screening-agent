@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-import markdown as markdown_lib
+import markdown as markdown_lib  # type: ignore[import-untyped]
 
 from app.schemas.contracts import DocumentBlock, ParsedDocument, ParsedTable
 
