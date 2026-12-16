@@ -11,6 +11,7 @@ from app.api.v1.routes import (
     health,
     jobs,
     resume_batches,
+    reviews,
     tasks,
     users,
 )
@@ -25,4 +26,5 @@ api_router.include_router(files.router)
 api_router.include_router(resume_batches.router)
 api_router.include_router(tasks.router)
 api_router.include_router(candidates.router)
+api_router.include_router(reviews.router)
 api_router.include_router(agent.router)
