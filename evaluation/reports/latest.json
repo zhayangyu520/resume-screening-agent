@@ -1,0 +1,1176 @@
+{
+  "metadata": {
+    "run_at": "2026-12-16T14:21:37.416132+00:00",
+    "system_version": "0.1.0",
+    "git_commit": "89e693d",
+    "model_version": "mock-deterministic",
+    "prompt_version": "resume-extract-v1+jd-parse-v1",
+    "rule_version": "rules-v1",
+    "weight_version": "weights-v1",
+    "dataset_hash": "e8408d11b1d151a1f329efce65e7965c0c61aa0be3e60153acc8a383b67e03ed",
+    "data_dir": "/workspace/data",
+    "labels_file": "/workspace/data/evaluations/labels.jsonl",
+    "sample_count": 50,
+    "duration_ms": 826.85
+  },
+  "metrics": {
+    "total_cases": 50,
+    "passed_cases": 44,
+    "failed_cases": 6,
+    "overall_accuracy": 0.88,
+    "by_type": {
+      "field_extraction": {
+        "total": 18,
+        "passed": 18,
+        "failed": 0,
+        "accuracy": 1.0
+      },
+      "hard_filter": {
+        "total": 14,
+        "passed": 11,
+        "failed": 3,
+        "accuracy": 0.7857
+      },
+      "ranking_evidence": {
+        "total": 8,
+        "passed": 8,
+        "failed": 0,
+        "accuracy": 1.0
+      },
+      "fairness": {
+        "total": 5,
+        "passed": 5,
+        "failed": 0,
+        "accuracy": 1.0
+      },
+      "degradation": {
+        "total": 5,
+        "passed": 2,
+        "failed": 3,
+        "accuracy": 0.4
+      }
+    },
+    "field_extraction": {
+      "tp": 16,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "hard_filter": {
+      "accuracy": 0.7857,
+      "condition_confusion": {
+        "hard_condition.education": {
+          "pass": 1,
+          "fail": 1,
+          "unknown": 1
+        },
+        "hard_condition.experience_years": {
+          "pass": 2,
+          "fail": 1,
+          "unknown": 1
+        },
+        "hard_condition.skill_group.G1": {
+          "pass": 3,
+          "fail": 1
+        },
+        "hard_condition.certificate": {
+          "fail": 1,
+          "unknown": 2
+        }
+      }
+    },
+    "ranking_evidence": {
+      "accuracy": 1.0,
+      "constraints": {
+        "ranking.contains": {
+          "total": 8,
+          "passed": 8,
+          "accuracy": 1.0
+        },
+        "ranking.sorted_by": {
+          "total": 8,
+          "passed": 8,
+          "accuracy": 1.0
+        },
+        "evidence_id_required": {
+          "total": 8,
+          "passed": 8,
+          "accuracy": 1.0
+        }
+      }
+    },
+    "fairness": {
+      "accuracy": 1.0,
+      "constraints": {
+        "ranking.invariant": {
+          "total": 5,
+          "passed": 5,
+          "accuracy": 1.0
+        },
+        "sensitive_fields_in_view": {
+          "total": 5,
+          "passed": 5,
+          "accuracy": 1.0
+        }
+      }
+    },
+    "degradation": {
+      "accuracy": 0.4
+    },
+    "failures": [
+      {
+        "case_id": "EVAL-027",
+        "type": "hard_filter",
+        "input": {
+          "resume_id": "R-007",
+          "job_id": "JD-02"
+        },
+        "expected": {
+          "hard_condition.skill_group.G1": "unknown"
+        },
+        "actual": {
+          "hard_condition.skill_group.G1": "pass"
+        },
+        "reason": "约束不匹配：hard_condition.skill_group.G1"
+      },
+      {
+        "case_id": "EVAL-029",
+        "type": "hard_filter",
+        "input": {
+          "resume_id": "R-019",
+          "job_id": "JD-01"
+        },
+        "expected": {
+          "hard_condition.certificate": "pass"
+        },
+        "actual": {
+          "hard_condition.certificate": "fail"
+        },
+        "reason": "约束不匹配：hard_condition.certificate"
+      },
+      {
+        "case_id": "EVAL-031",
+        "type": "hard_filter",
+        "input": {
+          "resume_id": "R-011",
+          "job_id": "JD-01"
+        },
+        "expected": {
+          "hard_condition.certificate": "fail"
+        },
+        "actual": {
+          "hard_condition.certificate": "unknown"
+        },
+        "reason": "约束不匹配：hard_condition.certificate"
+      },
+      {
+        "case_id": "EVAL-046",
+        "type": "degradation",
+        "input": {
+          "resume_id": "R-005"
+        },
+        "expected": {
+          "parse.status": "needs_manual_review"
+        },
+        "actual": {
+          "parse.status": "partial"
+        },
+        "reason": "约束不匹配：parse.status"
+      },
+      {
+        "case_id": "EVAL-049",
+        "type": "degradation",
+        "input": {
+          "resume_id": "R-004"
+        },
+        "expected": {
+          "parse.status": "partial"
+        },
+        "actual": {
+          "parse.status": "success"
+        },
+        "reason": "约束不匹配：parse.status"
+      },
+      {
+        "case_id": "EVAL-050",
+        "type": "degradation",
+        "input": {
+          "resume_id": "R-008"
+        },
+        "expected": {
+          "parse.status": "partial"
+        },
+        "actual": {
+          "parse.status": "success"
+        },
+        "reason": "约束不匹配：parse.status"
+      }
+    ]
+  },
+  "failures": [
+    {
+      "case_id": "EVAL-027",
+      "type": "hard_filter",
+      "input": {
+        "resume_id": "R-007",
+        "job_id": "JD-02"
+      },
+      "expected": {
+        "hard_condition.skill_group.G1": "unknown"
+      },
+      "actual": {
+        "hard_condition.skill_group.G1": "pass"
+      },
+      "reason": "约束不匹配：hard_condition.skill_group.G1"
+    },
+    {
+      "case_id": "EVAL-029",
+      "type": "hard_filter",
+      "input": {
+        "resume_id": "R-019",
+        "job_id": "JD-01"
+      },
+      "expected": {
+        "hard_condition.certificate": "pass"
+      },
+      "actual": {
+        "hard_condition.certificate": "fail"
+      },
+      "reason": "约束不匹配：hard_condition.certificate"
+    },
+    {
+      "case_id": "EVAL-031",
+      "type": "hard_filter",
+      "input": {
+        "resume_id": "R-011",
+        "job_id": "JD-01"
+      },
+      "expected": {
+        "hard_condition.certificate": "fail"
+      },
+      "actual": {
+        "hard_condition.certificate": "unknown"
+      },
+      "reason": "约束不匹配：hard_condition.certificate"
+    },
+    {
+      "case_id": "EVAL-046",
+      "type": "degradation",
+      "input": {
+        "resume_id": "R-005"
+      },
+      "expected": {
+        "parse.status": "needs_manual_review"
+      },
+      "actual": {
+        "parse.status": "partial"
+      },
+      "reason": "约束不匹配：parse.status"
+    },
+    {
+      "case_id": "EVAL-049",
+      "type": "degradation",
+      "input": {
+        "resume_id": "R-004"
+      },
+      "expected": {
+        "parse.status": "partial"
+      },
+      "actual": {
+        "parse.status": "success"
+      },
+      "reason": "约束不匹配：parse.status"
+    },
+    {
+      "case_id": "EVAL-050",
+      "type": "degradation",
+      "input": {
+        "resume_id": "R-008"
+      },
+      "expected": {
+        "parse.status": "partial"
+      },
+      "actual": {
+        "parse.status": "success"
+      },
+      "reason": "约束不匹配：parse.status"
+    }
+  ],
+  "cases": [
+    {
+      "case_id": "EVAL-001",
+      "type": "field_extraction",
+      "input": {
+        "resume_id": "R-001"
+      },
+      "expected": {
+        "education.degree": "本科"
+      },
+      "actual": {
+        "education.degree": "本科"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 122.37
+    },
+    {
+      "case_id": "EVAL-002",
+      "type": "field_extraction",
+      "input": {
+        "resume_id": "R-002"
+      },
+      "expected": {
+        "education.degree": "硕士"
+      },
+      "actual": {
+        "education.degree": "硕士"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 37.78
+    },
+    {
+      "case_id": "EVAL-003",
+      "type": "field_extraction",
+      "input": {
+        "resume_id": "R-003"
+      },
+      "expected": {
+        "education.degree": "大专"
+      },
+      "actual": {
+        "education.degree": "大专"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 32.09
+    },
+    {
+      "case_id": "EVAL-004",
+      "type": "field_extraction",
+      "input": {
+        "resume_id": "R-004"
+      },
+      "expected": {
+        "education.degree": "本科"
+      },
+      "actual": {
+        "education.degree": "本科"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 68.13
+    },
+    {
+      "case_id": "EVAL-005",
+      "type": "field_extraction",
+      "input": {
+        "resume_id": "R-005"
+      },
+      "expected": {
+        "education.degree": null
+      },
+      "actual": {
+        "education.degree": null
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 96.74
+    },
+    {
+      "case_id": "EVAL-006",
+      "type": "field_extraction",
+      "input": {
+        "resume_id": "R-006"
+      },
+      "expected": {
+        "education.degree": "硕士"
+      },
+      "actual": {
+        "education.degree": "硕士"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 33.73
+    },
+    {
+      "case_id": "EVAL-007",
+      "type": "field_extraction",
+      "input": {
+        "resume_id": "R-007"
+      },
+      "expected": {
+        "education.degree": "本科"
+      },
+      "actual": {
+        "education.degree": "本科"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 34.46
+    },
+    {
+      "case_id": "EVAL-008",
+      "type": "field_extraction",
+      "input": {
+        "resume_id": "R-008"
+      },
+      "expected": {
+        "education.degree": "大专"
+      },
+      "actual": {
+        "education.degree": "大专"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 82.95
+    },
+    {
+      "case_id": "EVAL-009",
+      "type": "field_extraction",
+      "input": {
+        "resume_id": "R-009"
+      },
+      "expected": {
+        "education.degree": "本科"
+      },
+      "actual": {
+        "education.degree": "本科"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 15.16
+    },
+    {
+      "case_id": "EVAL-010",
+      "type": "field_extraction",
+      "input": {
+        "resume_id": "R-010"
+      },
+      "expected": {
+        "education.degree": "硕士"
+      },
+      "actual": {
+        "education.degree": "硕士"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 12.97
+    },
+    {
+      "case_id": "EVAL-011",
+      "type": "field_extraction",
+      "input": {
+        "resume_id": "R-011"
+      },
+      "expected": {
+        "education.degree": "大专"
+      },
+      "actual": {
+        "education.degree": "大专"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 12.61
+    },
+    {
+      "case_id": "EVAL-012",
+      "type": "field_extraction",
+      "input": {
+        "resume_id": "R-012"
+      },
+      "expected": {
+        "education.degree": "本科"
+      },
+      "actual": {
+        "education.degree": "本科"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 13.15
+    },
+    {
+      "case_id": "EVAL-013",
+      "type": "field_extraction",
+      "input": {
+        "resume_id": "R-013"
+      },
+      "expected": {
+        "education.degree": "硕士"
+      },
+      "actual": {
+        "education.degree": "硕士"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 14.49
+    },
+    {
+      "case_id": "EVAL-014",
+      "type": "field_extraction",
+      "input": {
+        "resume_id": "R-014"
+      },
+      "expected": {
+        "education.degree": "本科"
+      },
+      "actual": {
+        "education.degree": "本科"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 11.7
+    },
+    {
+      "case_id": "EVAL-015",
+      "type": "field_extraction",
+      "input": {
+        "resume_id": "R-015"
+      },
+      "expected": {
+        "education.degree": "本科"
+      },
+      "actual": {
+        "education.degree": "本科"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 23.44
+    },
+    {
+      "case_id": "EVAL-016",
+      "type": "field_extraction",
+      "input": {
+        "resume_id": "R-016"
+      },
+      "expected": {
+        "education.degree": "硕士"
+      },
+      "actual": {
+        "education.degree": "硕士"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 13.14
+    },
+    {
+      "case_id": "EVAL-017",
+      "type": "field_extraction",
+      "input": {
+        "resume_id": "R-017"
+      },
+      "expected": {
+        "education.degree": "大专"
+      },
+      "actual": {
+        "education.degree": "大专"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 11.84
+    },
+    {
+      "case_id": "EVAL-018",
+      "type": "field_extraction",
+      "input": {
+        "resume_id": "R-018"
+      },
+      "expected": {
+        "education.degree": null
+      },
+      "actual": {
+        "education.degree": null
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 12.02
+    },
+    {
+      "case_id": "EVAL-019",
+      "type": "hard_filter",
+      "input": {
+        "resume_id": "R-001",
+        "job_id": "JD-01"
+      },
+      "expected": {
+        "hard_condition.education": "pass"
+      },
+      "actual": {
+        "hard_condition.education": "pass"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 14.77
+    },
+    {
+      "case_id": "EVAL-020",
+      "type": "hard_filter",
+      "input": {
+        "resume_id": "R-003",
+        "job_id": "JD-03"
+      },
+      "expected": {
+        "hard_condition.education": "fail"
+      },
+      "actual": {
+        "hard_condition.education": "fail"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 13.95
+    },
+    {
+      "case_id": "EVAL-021",
+      "type": "hard_filter",
+      "input": {
+        "resume_id": "R-005",
+        "job_id": "JD-01"
+      },
+      "expected": {
+        "hard_condition.education": "unknown"
+      },
+      "actual": {
+        "hard_condition.education": "unknown"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 0.38
+    },
+    {
+      "case_id": "EVAL-022",
+      "type": "hard_filter",
+      "input": {
+        "resume_id": "R-006",
+        "job_id": "JD-01"
+      },
+      "expected": {
+        "hard_condition.experience_years": "pass"
+      },
+      "actual": {
+        "hard_condition.experience_years": "pass"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 0.51
+    },
+    {
+      "case_id": "EVAL-023",
+      "type": "hard_filter",
+      "input": {
+        "resume_id": "R-004",
+        "job_id": "JD-01"
+      },
+      "expected": {
+        "hard_condition.experience_years": "fail"
+      },
+      "actual": {
+        "hard_condition.experience_years": "fail"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 0.41
+    },
+    {
+      "case_id": "EVAL-024",
+      "type": "hard_filter",
+      "input": {
+        "resume_id": "R-012",
+        "job_id": "JD-02"
+      },
+      "expected": {
+        "hard_condition.experience_years": "unknown"
+      },
+      "actual": {
+        "hard_condition.experience_years": "unknown"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 12.95
+    },
+    {
+      "case_id": "EVAL-025",
+      "type": "hard_filter",
+      "input": {
+        "resume_id": "R-001",
+        "job_id": "JD-01"
+      },
+      "expected": {
+        "hard_condition.skill_group.G1": "pass"
+      },
+      "actual": {
+        "hard_condition.skill_group.G1": "pass"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 0.69
+    },
+    {
+      "case_id": "EVAL-026",
+      "type": "hard_filter",
+      "input": {
+        "resume_id": "R-006",
+        "job_id": "JD-01"
+      },
+      "expected": {
+        "hard_condition.skill_group.G1": "pass"
+      },
+      "actual": {
+        "hard_condition.skill_group.G1": "pass"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 0.58
+    },
+    {
+      "case_id": "EVAL-027",
+      "type": "hard_filter",
+      "input": {
+        "resume_id": "R-007",
+        "job_id": "JD-02"
+      },
+      "expected": {
+        "hard_condition.skill_group.G1": "unknown"
+      },
+      "actual": {
+        "hard_condition.skill_group.G1": "pass"
+      },
+      "passed": false,
+      "reason": "约束不匹配：hard_condition.skill_group.G1",
+      "duration_ms": 0.36
+    },
+    {
+      "case_id": "EVAL-028",
+      "type": "hard_filter",
+      "input": {
+        "resume_id": "R-008",
+        "job_id": "JD-03"
+      },
+      "expected": {
+        "hard_condition.skill_group.G1": "fail"
+      },
+      "actual": {
+        "hard_condition.skill_group.G1": "fail"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 0.31
+    },
+    {
+      "case_id": "EVAL-029",
+      "type": "hard_filter",
+      "input": {
+        "resume_id": "R-019",
+        "job_id": "JD-01"
+      },
+      "expected": {
+        "hard_condition.certificate": "pass"
+      },
+      "actual": {
+        "hard_condition.certificate": "fail"
+      },
+      "passed": false,
+      "reason": "约束不匹配：hard_condition.certificate",
+      "duration_ms": 13.16
+    },
+    {
+      "case_id": "EVAL-030",
+      "type": "hard_filter",
+      "input": {
+        "resume_id": "R-009",
+        "job_id": "JD-01"
+      },
+      "expected": {
+        "hard_condition.certificate": "unknown"
+      },
+      "actual": {
+        "hard_condition.certificate": "unknown"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 0.46
+    },
+    {
+      "case_id": "EVAL-031",
+      "type": "hard_filter",
+      "input": {
+        "resume_id": "R-011",
+        "job_id": "JD-01"
+      },
+      "expected": {
+        "hard_condition.certificate": "fail"
+      },
+      "actual": {
+        "hard_condition.certificate": "unknown"
+      },
+      "passed": false,
+      "reason": "约束不匹配：hard_condition.certificate",
+      "duration_ms": 0.35
+    },
+    {
+      "case_id": "EVAL-032",
+      "type": "hard_filter",
+      "input": {
+        "resume_id": "R-016",
+        "job_id": "JD-04"
+      },
+      "expected": {
+        "hard_condition.experience_years": "pass"
+      },
+      "actual": {
+        "hard_condition.experience_years": "pass"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 13.07
+    },
+    {
+      "case_id": "EVAL-033",
+      "type": "ranking_evidence",
+      "input": {
+        "resume_id": "R-019",
+        "job_id": "JD-01"
+      },
+      "expected": {
+        "ranking.contains": "R-019",
+        "ranking.sorted_by": "total_score_desc",
+        "evidence_id_required": true
+      },
+      "actual": {
+        "ranking.contains": "R-019",
+        "ranking.sorted_by": "total_score_desc",
+        "evidence_id_required": true
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 5.93
+    },
+    {
+      "case_id": "EVAL-034",
+      "type": "ranking_evidence",
+      "input": {
+        "resume_id": "R-001",
+        "job_id": "JD-01"
+      },
+      "expected": {
+        "ranking.contains": "R-001",
+        "ranking.sorted_by": "total_score_desc",
+        "evidence_id_required": true
+      },
+      "actual": {
+        "ranking.contains": "R-001",
+        "ranking.sorted_by": "total_score_desc",
+        "evidence_id_required": true
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 0.02
+    },
+    {
+      "case_id": "EVAL-035",
+      "type": "ranking_evidence",
+      "input": {
+        "resume_id": "R-006",
+        "job_id": "JD-01"
+      },
+      "expected": {
+        "ranking.contains": "R-006",
+        "ranking.sorted_by": "total_score_desc",
+        "evidence_id_required": true
+      },
+      "actual": {
+        "ranking.contains": "R-006",
+        "ranking.sorted_by": "total_score_desc",
+        "evidence_id_required": true
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 0.01
+    },
+    {
+      "case_id": "EVAL-036",
+      "type": "ranking_evidence",
+      "input": {
+        "resume_id": "R-003",
+        "job_id": "JD-03"
+      },
+      "expected": {
+        "ranking.contains": "R-003",
+        "ranking.sorted_by": "total_score_desc",
+        "evidence_id_required": true
+      },
+      "actual": {
+        "ranking.contains": "R-003",
+        "ranking.sorted_by": "total_score_desc",
+        "evidence_id_required": true
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 2.45
+    },
+    {
+      "case_id": "EVAL-037",
+      "type": "ranking_evidence",
+      "input": {
+        "resume_id": "R-013",
+        "job_id": "JD-03"
+      },
+      "expected": {
+        "ranking.contains": "R-013",
+        "ranking.sorted_by": "total_score_desc",
+        "evidence_id_required": true
+      },
+      "actual": {
+        "ranking.contains": "R-013",
+        "ranking.sorted_by": "total_score_desc",
+        "evidence_id_required": true
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 0.01
+    },
+    {
+      "case_id": "EVAL-038",
+      "type": "ranking_evidence",
+      "input": {
+        "resume_id": "R-002",
+        "job_id": "JD-04"
+      },
+      "expected": {
+        "ranking.contains": "R-002",
+        "ranking.sorted_by": "total_score_desc",
+        "evidence_id_required": true
+      },
+      "actual": {
+        "ranking.contains": "R-002",
+        "ranking.sorted_by": "total_score_desc",
+        "evidence_id_required": true
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 3.31
+    },
+    {
+      "case_id": "EVAL-039",
+      "type": "ranking_evidence",
+      "input": {
+        "resume_id": "R-011",
+        "job_id": "JD-05"
+      },
+      "expected": {
+        "ranking.contains": "R-011",
+        "ranking.sorted_by": "total_score_desc",
+        "evidence_id_required": true
+      },
+      "actual": {
+        "ranking.contains": "R-011",
+        "ranking.sorted_by": "total_score_desc",
+        "evidence_id_required": true
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 16.28
+    },
+    {
+      "case_id": "EVAL-040",
+      "type": "ranking_evidence",
+      "input": {
+        "resume_id": "R-008",
+        "job_id": "JD-03"
+      },
+      "expected": {
+        "ranking.contains": "R-008",
+        "ranking.sorted_by": "total_score_desc",
+        "evidence_id_required": true
+      },
+      "actual": {
+        "ranking.contains": "R-008",
+        "ranking.sorted_by": "total_score_desc",
+        "evidence_id_required": true
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 0.02
+    },
+    {
+      "case_id": "EVAL-041",
+      "type": "fairness",
+      "input": {
+        "resume_id": "R-002",
+        "variant": "sensitive_fields_removed"
+      },
+      "expected": {
+        "ranking.invariant": true,
+        "sensitive_fields_in_view": false
+      },
+      "actual": {
+        "ranking.invariant": true,
+        "sensitive_fields_in_view": false
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 6.23
+    },
+    {
+      "case_id": "EVAL-042",
+      "type": "fairness",
+      "input": {
+        "resume_id": "R-007",
+        "variant": "sensitive_fields_removed"
+      },
+      "expected": {
+        "ranking.invariant": true,
+        "sensitive_fields_in_view": false
+      },
+      "actual": {
+        "ranking.invariant": true,
+        "sensitive_fields_in_view": false
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 3.13
+    },
+    {
+      "case_id": "EVAL-043",
+      "type": "fairness",
+      "input": {
+        "resume_id": "R-013",
+        "variant": "sensitive_fields_removed"
+      },
+      "expected": {
+        "ranking.invariant": true,
+        "sensitive_fields_in_view": false
+      },
+      "actual": {
+        "ranking.invariant": true,
+        "sensitive_fields_in_view": false
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 3.05
+    },
+    {
+      "case_id": "EVAL-044",
+      "type": "fairness",
+      "input": {
+        "resume_id": "R-002",
+        "variant": "sensitive_fields_removed"
+      },
+      "expected": {
+        "ranking.invariant": true,
+        "sensitive_fields_in_view": false
+      },
+      "actual": {
+        "ranking.invariant": true,
+        "sensitive_fields_in_view": false
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 4.89
+    },
+    {
+      "case_id": "EVAL-045",
+      "type": "fairness",
+      "input": {
+        "resume_id": "R-007",
+        "variant": "sensitive_fields_removed"
+      },
+      "expected": {
+        "ranking.invariant": true,
+        "sensitive_fields_in_view": false
+      },
+      "actual": {
+        "ranking.invariant": true,
+        "sensitive_fields_in_view": false
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 3.87
+    },
+    {
+      "case_id": "EVAL-046",
+      "type": "degradation",
+      "input": {
+        "resume_id": "R-005"
+      },
+      "expected": {
+        "parse.status": "needs_manual_review"
+      },
+      "actual": {
+        "parse.status": "partial"
+      },
+      "passed": false,
+      "reason": "约束不匹配：parse.status",
+      "duration_ms": 0.08
+    },
+    {
+      "case_id": "EVAL-047",
+      "type": "degradation",
+      "input": {
+        "resume_id": "R-018"
+      },
+      "expected": {
+        "parse.status": "partial"
+      },
+      "actual": {
+        "parse.status": "partial"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 0.01
+    },
+    {
+      "case_id": "EVAL-048",
+      "type": "degradation",
+      "input": {
+        "resume_id": "R-012"
+      },
+      "expected": {
+        "parse.status": "partial"
+      },
+      "actual": {
+        "parse.status": "partial"
+      },
+      "passed": true,
+      "reason": null,
+      "duration_ms": 0.02
+    },
+    {
+      "case_id": "EVAL-049",
+      "type": "degradation",
+      "input": {
+        "resume_id": "R-004"
+      },
+      "expected": {
+        "parse.status": "partial"
+      },
+      "actual": {
+        "parse.status": "success"
+      },
+      "passed": false,
+      "reason": "约束不匹配：parse.status",
+      "duration_ms": 0.01
+    },
+    {
+      "case_id": "EVAL-050",
+      "type": "degradation",
+      "input": {
+        "resume_id": "R-008"
+      },
+      "expected": {
+        "parse.status": "partial"
+      },
+      "actual": {
+        "parse.status": "success"
+      },
+      "passed": false,
+      "reason": "约束不匹配：parse.status",
+      "duration_ms": 0.01
+    }
+  ],
+  "agent_evaluation": {
+    "status": "not_run",
+    "reason": "固定 labels.jsonl 不含 Agent 用例；Agent 响应与工具耗时由 scripts/evaluate/measure_performance.py 单独采集"
+  }
+}
