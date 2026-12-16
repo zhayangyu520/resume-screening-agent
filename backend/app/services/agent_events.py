@@ -11,6 +11,7 @@ from fastapi import Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.request_context import get_trace_id
 from app.db.session import SessionLocal
 from app.models.agent import AgentEvent
 
@@ -25,7 +26,15 @@ def append_agent_event(
 ) -> AgentEvent:
     """追加一条 Agent 线程事件；同一事务内写入时保持 commit=False。"""
 
-    event = AgentEvent(thread_id=thread_id, event_type=event_type, payload_json=payload)
+    event_payload = dict(payload or {})
+    trace_id = get_trace_id()
+    if trace_id:
+        event_payload.setdefault("trace_id", trace_id)
+    event = AgentEvent(
+        thread_id=thread_id,
+        event_type=event_type,
+        payload_json=event_payload or None,
+    )
     db.add(event)
     if commit:
         db.commit()

@@ -1,50 +1,141 @@
 /**
- * 筛选结果页面：读取任务结果 API，展示候选人分数、证据覆盖率和状态。
+ * 筛选结果页面：真实调用 GET /screening-tasks/{task_id}/results。
+ * 只按后端 eligibility 分组到三个 Tab，不重算分数、不改变后端返回顺序、不伪造姓名。
+ * 当前没有导出接口，隐藏导出按钮；详情页跳转携带 task_code。
  */
 
-import { Button, Card, Space, Table, Typography } from 'antd';
 import { useQuery } from '@tanstack/react-query';
+import { Alert, Button, Card, Space, Table, Tabs, Typography } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
+import { useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { apiClient } from '../api/client';
-import type { ResultsResponse } from '../api/types';
+import { apiErrorMessage } from '../api/types';
+import type { Eligibility, ResultsResponse, ScreeningResult } from '../api/types';
+import EmptyState from '../components/EmptyState';
+import ErrorState from '../components/ErrorState';
+import LoadingState from '../components/LoadingState';
+import PageHeader from '../components/PageHeader';
 import StatusTag from '../components/StatusTag';
+
+const TAB_ITEMS: { key: Eligibility; label: string }[] = [
+  { key: 'eligible', label: '主排序' },
+  { key: 'review_required', label: '待人工确认' },
+  { key: 'rejected', label: '不匹配' },
+];
 
 /** 结果页只展示后端确定的排名和状态，不在前端重算分数或改变默认排序。 */
 export default function ResultsPage() {
-  const { taskId = 'TASK-20261214-001' } = useParams();
+  const { taskId } = useParams<{ taskId: string }>();
   const navigate = useNavigate();
-  const { data, isLoading } = useQuery({
+
+  const query = useQuery({
     queryKey: ['results', taskId],
-    queryFn: async () => (await apiClient.get<ResultsResponse>(`/screening-tasks/${taskId}/results`)).data,
+    queryFn: async () =>
+      (await apiClient.get<ResultsResponse>(`/screening-tasks/${taskId}/results`)).data,
+    enabled: Boolean(taskId),
   });
+
+  /** 按后端 eligibility 分组，保留 items 中的原始顺序。 */
+  const grouped = useMemo(() => {
+    const buckets: Record<Eligibility, ScreeningResult[]> = {
+      eligible: [],
+      review_required: [],
+      rejected: [],
+    };
+    (query.data?.items ?? []).forEach((item) => {
+      if (item.eligibility in buckets) buckets[item.eligibility].push(item);
+    });
+    return buckets;
+  }, [query.data]);
+
+  if (query.isLoading) return <LoadingState tip="正在加载筛选结果…" />;
+  if (query.isError || !query.data) {
+    return (
+      <ErrorState
+        message={apiErrorMessage(query.error, '结果加载失败，请确认任务是否已完成或稍后重试。')}
+        onRetry={() => void query.refetch()}
+      />
+    );
+  }
+
+  const columns: ColumnsType<ScreeningResult> = [
+    { title: '候选人编号', dataIndex: 'candidate_code', width: 150 },
+    { title: '总分', render: (_, row) => row.scores?.total_score?.toFixed(1) ?? '-', width: 90 },
+    { title: '技能分', render: (_, row) => row.scores?.skill_score?.toFixed(1) ?? '-', width: 90 },
+    { title: '经验分', render: (_, row) => row.scores?.experience_score?.toFixed(1) ?? '-', width: 90 },
+    { title: '项目分', render: (_, row) => row.scores?.project_score?.toFixed(1) ?? '-', width: 90 },
+    {
+      title: '证据覆盖率',
+      dataIndex: 'evidence_coverage',
+      render: (value: number) => `${Math.round((value ?? 0) * 100)}%`,
+      width: 110,
+    },
+    {
+      title: '系统状态',
+      dataIndex: 'eligibility',
+      render: (value: Eligibility) => <StatusTag status={value} />,
+      width: 120,
+    },
+    {
+      title: '人工处置',
+      dataIndex: 'human_disposition',
+      render: (value: string) => <StatusTag status={value} />,
+      width: 120,
+    },
+    {
+      title: '操作',
+      key: 'action',
+      width: 100,
+      render: (_, row) => (
+        <Button
+          type="link"
+          onClick={() => navigate(`/candidates/${row.candidate_code}?task_code=${taskId}`)}
+        >
+          查看详情
+        </Button>
+      ),
+    },
+  ];
 
   return (
     <Space direction="vertical" size={20} style={{ width: '100%' }}>
-      <Space style={{ width: '100%', justifyContent: 'space-between' }}>
-        <div>
-          <Typography.Title level={2}>筛选结果</Typography.Title>
-          <Typography.Text type="secondary">主排序、待人工确认和不匹配列表由后端确定性计算。</Typography.Text>
-        </div>
-        <Button>导出 CSV</Button>
-      </Space>
+      <PageHeader
+        title="筛选结果"
+        subtitle={`任务 ${taskId} · 共 ${query.data.total ?? query.data.items.length} 人（顺序由后端确定）`}
+      />
+
+      <Alert
+        type="info"
+        showIcon
+        message="结果按后端排序展示；分数、证据覆盖率和状态均来自后端，页面不重新计算。"
+        description="当前接口没有姓名或掩码姓名字段，因此只显示候选人业务编码；后端暂无导出接口，导出入口暂不提供。"
+      />
+
       <Card>
-        <Table
-          rowKey="result_id"
-          loading={isLoading}
-          dataSource={data?.items}
-          columns={[
-            { title: '候选人编号', dataIndex: 'candidate_code' },
-            { title: '总分', render: (_, row) => row.scores?.total_score?.toFixed(1) ?? '-' },
-            { title: '技能分', render: (_, row) => row.scores?.skill_score ?? '-' },
-            { title: '经验分', render: (_, row) => row.scores?.experience_score ?? '-' },
-            { title: '项目分', render: (_, row) => row.scores?.project_score ?? '-' },
-            { title: '证据覆盖率', dataIndex: 'evidence_coverage', render: (value: number) => `${Math.round(value * 100)}%` },
-            { title: '系统状态', dataIndex: 'eligibility', render: (value) => <StatusTag status={value} /> },
-            { title: '人工处置', dataIndex: 'human_disposition', render: (value) => <StatusTag status={value} /> },
-            { title: '操作', render: (_, row) => <Button type="link" onClick={() => navigate(`/candidates/${row.candidate_code}`)}>查看详情</Button> },
-          ]}
+        <Tabs
+          items={TAB_ITEMS.map((tab) => ({
+            key: tab.key,
+            label: `${tab.label}（${grouped[tab.key].length}）`,
+            children: grouped[tab.key].length ? (
+              <Table<ScreeningResult>
+                rowKey="result_id"
+                dataSource={grouped[tab.key]}
+                columns={columns}
+                pagination={{ pageSize: 20, showSizeChanger: true }}
+                size="middle"
+                scroll={{ x: 1100 }}
+              />
+            ) : (
+              <EmptyState description={`当前分类下暂无候选人（${tab.label}）`} />
+            ),
+          }))}
         />
       </Card>
+
+      <Typography.Text type="secondary">
+        数据来自 GET /screening-tasks/{'{task_id}'}/results；点击候选人进入详情时携带 task_code。
+      </Typography.Text>
     </Space>
   );
 }

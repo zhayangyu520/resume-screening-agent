@@ -1,166 +1,101 @@
-/**
- * 前端共享类型：定义岗位、筛选结果、人工处置、Agent 响应和认证/上传相关接口。
- */
-
-export type Eligibility = 'eligible' | 'review_required' | 'rejected';
-export type HumanDisposition = 'unreviewed' | 'shortlisted' | 'on_hold' | 'rejected_by_human';
-
-export interface JobSummary {
-  job_id: string;
+/**  * 前端共享类型：定义岗位、筛选结果、人工处置、Agent 响应和认证/上传相关接口。  */  export type Eligibility = 'eligible' | 'review_required' | 'rejected'; export type HumanDisposition = 'unreviewed' | 'shortlisted' | 'on_hold' | 'rejected_by_human';  export interface JobSummary {   job_id: string;   title: string;   latest_version: number;   created_by: string;   updated_at: string; }  /** 创建岗位请求体，对应 POST /jobs。 */
+export interface JobCreateRequest {
   title: string;
-  latest_version: number;
-  created_by: string;
-  updated_at: string;
+  jd_raw: string;
 }
 
-export interface ScreeningResult {
-  result_id: string;
-  task_id: string;
-  candidate_code: string;
-  eligibility: Eligibility;
-  human_disposition: HumanDisposition;
-  evidence_coverage: number;
-  scores?: {
-    total_score: number;
-    skill_score: number;
-    experience_score: number;
-    project_score: number;
-  };
+/** JD 结构化结果中的单条硬性规则（WP-07 只展示后端已解析的字段，不自行构造）。 */
+export interface RuleConditionView {
+  rule_id: string;
+  type: string;
+  value?: unknown;
+  description?: string | null;
 }
 
-export interface ResultsResponse {
-  task_id: string;
-  total: number;
-  items: ScreeningResult[];
+/** JD 技能规则组。 */
+export interface SkillRuleGroupView {
+  group_name?: string | null;
+  all_of: string[];
+  any_of: string[];
 }
 
-export interface AgentResponse {
-  thread_id: string;
-  intent: string;
-  answer: string;
-  tool_name?: string | null;
-  pending_confirmation?: PendingConfirmation | null;
-  requires_confirmation: boolean;
-  evidence_ids: string[];
+/** 岗位详情，对应 GET /jobs/{job_id}；parsed_jd 可能为 null。 */
+export interface JobDetail extends JobSummary {
+  parsed_jd?: {
+    job_id: string;
+    version_no: number;
+    title?: string | null;
+    hard_conditions: RuleConditionView[];
+    skill_groups: SkillRuleGroupView[];
+    soft_requirements: string[];
+    missing_fields?: string[];
+    parse_status?: string;
+    evidence?: EvidenceRef[];
+  } | null;
 }
 
-/** 用户角色，与后端 UserRole 枚举一致。 */
-export type UserRole = 'recruiter' | 'reviewer' | 'admin';
-
-/** 登录请求体。 */
-export interface LoginRequest {
-  username: string;
-  password: string;
-}
-
-/** 刷新令牌请求体。 */
-export interface RefreshRequest {
-  refresh_token: string;
-}
-
-/** 登录或刷新成功后的令牌响应。 */
-export interface TokenResponse {
-  access_token: string;
-  refresh_token: string;
-  token_type: string;
-  expires_in: number;
-  role: UserRole;
-}
-
-/** 当前登录用户，对应 GET /auth/me。 */
-export interface CurrentUser {
-  id: number;
-  username: string;
-  role: UserRole;
+/** JD 版本，对应 GET/POST /jobs/{job_id}/versions。 */
+export interface JobVersion {
+  job_code: string;
+  version_no: number;
+  jd_raw: string;
+  parsed_jd?: JobDetail['parsed_jd'];
+  rule_version: string;
   is_active: boolean;
+  created_by: string;
+  created_at: string;
 }
 
-/** 文件上传响应，对应 POST /files/upload。 */
-export interface FileUploadResponse {
-  file_id: string;
-  file_name: string;
-  batch_id: number;
+/** 创建简历批次响应，对应 POST /resume-batches（当前请求体传 {}）。 */
+export interface ResumeBatch {
+  id: number;
   batch_code: string;
-  object_key: string;
-  mime_type: string;
-  size_bytes: number;
-  sha256: string;
-  duplicate: boolean;
-  uploaded_by: number;
+  job_id: number | null;
+  created_by: number;
   status: string;
 }
 
-export interface AgentContext {
-  job_id?: string | null;
-  task_id?: string | null;
-  candidate_code?: string | null;
-  batch_code?: string | null;
-  job_version_no?: number | null;
-  weight_profile_id?: string | null;
+/** 筛选任务版本快照，对应 TaskStatusResponse.snapshot。 */
+export interface TaskSnapshot {
+  job_version_id: string;
+  resume_batch_id: string;
+  model_version: string;
+  prompt_version: string;
+  rule_version: string;
+  weight_version: string;
+  input_hash: string;
 }
 
-interface ActionPreview {
-  action: string;
-  arguments: Record<string, unknown>;
-  summary: string;
-  impact: string;
-  reversible: boolean;
-  expires_at?: string | null;
-}
+/** 筛选任务状态，对应 GET /screening-tasks/{task_id}。 */
+export type TaskStatus =
+  | 'queued'
+  | 'running'
+  | 'waiting_review'
+  | 'completed'
+  | 'completed_with_errors'
+  | 'failed'
+  | 'cancelled';
 
-export interface PendingConfirmation extends ActionPreview {
-  confirmation_token?: string | null;
-}
-
-export interface ConfirmationCreated extends ActionPreview {
-  confirmation_token: string;
-}
-
-export interface ConfirmationExecuted {
-  success: boolean;
-  action: string;
-  task_id?: string | null;
-  status: string;
-  message: string;
-  data?: Record<string, unknown> | null;
-}
-
-export interface AgentConfirmationHistoryItem extends ActionPreview {
-  confirmation_id: string;
-  status: 'pending' | 'expired' | 'used';
-}
-
-export interface AgentMessageHistoryItem {
-  message_code: string;
-  role: string;
-  content: string;
-  intent?: string | null;
-  tool_name?: string | null;
-  created_at: string;
-}
-
-export interface AgentToolInvocationHistoryItem {
-  invocation_code: string;
-  tool_name: string;
-  arguments_masked?: Record<string, unknown> | null;
-  result_masked?: Record<string, unknown> | null;
-  status: string;
-  duration_ms?: number | null;
-  error_code?: string | null;
-  created_at: string;
-}
-
-export interface AgentThreadDetail {
-  thread_id: string;
-  status: string;
-  context: AgentContext;
+export interface TaskStatusResponse {
+  task_id: string;
+  status: TaskStatus;
+  /** 后端为 0–1 小数，页面展示百分比时乘以 100。 */
+  progress: number;
+  snapshot: TaskSnapshot;
+  error_message: string | null;
   created_at: string;
   updated_at: string;
-  latest_event_id: number;
-  messages: AgentMessageHistoryItem[];
-  tool_invocations: AgentToolInvocationHistoryItem[];
-  latest_confirmation?: AgentConfirmationHistoryItem | null;
 }
+
+/** 创建筛选任务请求体，对应 POST /screening-tasks。 */
+export interface ScreeningTaskCreate {
+  job_code: string;
+  job_version_no: number;
+  batch_code: string;
+  weight_profile_id: string;
+  idempotency_key: string;
+}
+/** 分数拆解，直接来自后端，不在前端重算。 */ export interface ScoreBreakdown {   skill_score: number;   experience_score: number;   project_score: number;   skill_weight: number;   experience_weight: number;   project_weight: number;   total_score: number; }  /** 原文证据引用，对应后端 EvidenceRef。 */ export interface EvidenceRef {   evidence_id: string;   field_path: string;   quote: string;   page_no?: number | null;   paragraph_no?: number | null;   char_start?: number | null;   char_end?: number | null;   source_file_hash?: string | null;   source_type?: string; }  /** 单个技能匹配结论，来自后端。 */ export interface SkillMatch {   skill: string;   status: string;   evidence_ids: string[];   explanation: string; }  /** 单条硬性条件结果，来自后端。 */ export interface HardConditionResult {   rule_id: string;   type: string;   result: string;   expected?: string | number | string[] | null;   actual?: string | number | string[] | null;   evidence_ids: string[];   reason: string; }  export interface ScreeningResult {   result_id: string;   task_id: string;   candidate_code: string;   eligibility: Eligibility;   human_disposition: HumanDisposition;   evidence_coverage: number;   scores?: ScoreBreakdown | null;   skill_matches?: SkillMatch[];   hard_conditions?: HardConditionResult[];   ranking_reasons?: string[];   profile_summary?: string | null;   evidence?: EvidenceRef[]; }  export interface ResultsResponse {   task_id: string;   total: number;   items: ScreeningResult[];   page?: number;   page_size?: number; }  /** 结构化简历中的通用条目（教育/经历/项目/技能/证书的共同可选字段）。 */ export interface ResumeItem {   [key: string]: unknown;   evidence?: EvidenceRef[]; }  /** 候选人详情响应，对应 GET /candidates/{candidate_code}?task_code=...。 */ export interface CandidateDetail {   result: ScreeningResult;   resume: {     resume_version_id: string;     preferred_city?: string | null;     job_intent?: string | null;     education: ResumeItem[];     experiences: ResumeItem[];     projects: ResumeItem[];     skills: ResumeItem[];     certificates: ResumeItem[];     missing_fields?: string[];     parse_status?: string;   }; }  /** 从后端错误响应中提取 detail；不读取请求头或令牌，避免敏感信息进入 UI。 */ export function apiErrorMessage(error: unknown, fallback = '请求失败，请稍后重试'): string {   if (typeof error === 'object' && error !== null && 'response' in error) {     const detail = (error as { response?: { data?: { detail?: unknown } } }).response?.data?.detail;     if (typeof detail === 'string' && detail.length > 0) return detail;   }   return fallback; }  /** 判断是否为 403 无权限错误。 */ export function isForbidden(error: unknown): boolean {   return (     typeof error === 'object' &&     error !== null &&     'response' in error &&     (error as { response?: { status?: number } }).response?.status === 403   ); }  export interface AgentResponse {   thread_id: string;   intent: string;   answer: string;   tool_name?: string | null;   pending_confirmation?: PendingConfirmation | null;   requires_confirmation: boolean;   evidence_ids: string[]; }  /** 用户角色，与后端 UserRole 枚举一致。 */ export type UserRole = 'recruiter' | 'reviewer' | 'admin';  /** 登录请求体。 */ export interface LoginRequest {   username: string;   password: string; }  /** 刷新令牌请求体。 */ export interface RefreshRequest {   refresh_token: string; }  /** 登录或刷新成功后的令牌响应。 */ export interface TokenResponse {   access_token: string;   refresh_token: string;   token_type: string;   expires_in: number;   role: UserRole; }  /** 当前登录用户，对应 GET /auth/me。 */ export interface CurrentUser {   id: number;   username: string;   role: UserRole;   is_active: boolean; }  /** 文件上传响应，对应 POST /files/upload。 */ export interface FileUploadResponse {   file_id: string;   file_name: string;   batch_id: number;   batch_code: string;   object_key: string;   mime_type: string;   size_bytes: number;   sha256: string;   duplicate: boolean;   uploaded_by: number;   status: string; }  export interface AgentContext {   job_id?: string | null;   task_id?: string | null;   candidate_code?: string | null;   batch_code?: string | null;   job_version_no?: number | null;   weight_profile_id?: string | null; }  interface ActionPreview {   action: string;   arguments: Record<string, unknown>;   summary: string;   impact: string;   reversible: boolean;   expires_at?: string | null; }  export interface PendingConfirmation extends ActionPreview {   confirmation_token?: string | null; }  export interface ConfirmationCreated extends ActionPreview {   confirmation_token: string; }  export interface ConfirmationExecuted {   success: boolean;   action: string;   task_id?: string | null;   status: string;   message: string;   data?: Record<string, unknown> | null; }  export interface AgentConfirmationHistoryItem extends ActionPreview {   confirmation_id: string;   status: 'pending' | 'expired' | 'used'; }  export interface AgentMessageHistoryItem {   message_code: string;   role: string;   content: string;   intent?: string | null;   tool_name?: string | null;   created_at: string; }  export interface AgentToolInvocationHistoryItem {   invocation_code: string;   tool_name: string;   arguments_masked?: Record<string, unknown> | null;   result_masked?: Record<string, unknown> | null;   status: string;   duration_ms?: number | null;   error_code?: string | null;   created_at: string; }  export interface AgentThreadDetail {   thread_id: string;   status: string;   context: AgentContext;   created_at: string;   updated_at: string;   latest_event_id: number;   messages: AgentMessageHistoryItem[];   tool_invocations: AgentToolInvocationHistoryItem[];   latest_confirmation?: AgentConfirmationHistoryItem | null; }
 
 /** WP-09 约定。专用路由仍待接入，业务编号不可由数据库主键推断。 */
 export type AnomalyType =

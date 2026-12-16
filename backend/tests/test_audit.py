@@ -56,9 +56,11 @@ def _create_and_login(client: TestClient, db_session, username: str, role: UserR
 
 def test_login_audit_and_request_id(client: TestClient, db_session) -> None:
     user, _, response = _create_and_login(client, db_session, "audit_recruiter", UserRole.RECRUITER)
+    trace_id = response.headers.get("x-trace-id")
     request_id = response.headers.get("x-request-id")
-    assert request_id is not None
-    assert request_id.startswith("REQ-")
+    assert trace_id is not None
+    assert trace_id.startswith("TRC-")
+    assert request_id == trace_id
 
     events = list(
         db_session.scalars(
@@ -69,7 +71,8 @@ def test_login_audit_and_request_id(client: TestClient, db_session) -> None:
         )
     )
     assert len(events) == 1
-    assert events[0].request_id == request_id
+    assert events[0].request_id == trace_id
+    assert events[0].detail_json["trace_id"] == trace_id
 
     failed = client.post(
         "/api/v1/auth/login",

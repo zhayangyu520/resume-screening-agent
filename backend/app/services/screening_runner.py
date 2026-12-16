@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from time import perf_counter
 from typing import Any
 
 from pydantic import ValidationError
@@ -11,6 +13,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.request_context import get_trace_id
 from app.core.storage import read_bytes
 from app.models.job import Job, JobVersion
 from app.models.resume import Resume, ResumeBatch, ResumeVersion, StoredFile
@@ -33,6 +36,8 @@ from app.services.jd import parse_jd
 from app.services.parsing import parse_document
 from app.services.rules import rank_candidates
 
+logger = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True)
 class ScreeningRunSummary:
@@ -44,6 +49,9 @@ class ScreeningRunSummary:
     completed: int
     failed: int
     result_count: int
+    duration_ms: int = 0
+    resume_pipeline_ms: int = 0
+    rank_persist_ms: int = 0
 
 
 def _candidate_code(file: StoredFile) -> str:
@@ -332,12 +340,15 @@ def execute_screening_task(
 ) -> ScreeningRunSummary:
     """执行一次筛选任务：解析、抽取、排序、落库，并返回执行摘要。"""
 
+    started_at = perf_counter()
     task = db.get(ScreeningTask, task_id)
+    trace_id = get_trace_id()
     if task is None:
         raise ValueError("筛选任务不存在")
     if task.status in {TaskStatus.COMPLETED.value, TaskStatus.COMPLETED_WITH_ERRORS.value}:
         return _summary_for_existing(task, db)
 
+    logger.info("screening task started task_id=%s trace_id=%s", task_id, trace_id)
     task.status = TaskStatus.RUNNING.value
     task.progress = 0.05
     task.error_message = None
@@ -360,13 +371,17 @@ def execute_screening_task(
         version_by_candidate: dict[str, ResumeVersion] = {}
         manual_results: list[ScreeningResult] = []
         failed_codes: set[str] = set()
+        resume_pipeline_ms = 0
+        rank_persist_ms = 0
 
         for index, file in enumerate(files, start=1):
+            file_started = perf_counter()
             resume, version, parsed, failure = _load_resume(
                 db,
                 file,
                 file_reader=file_reader,
             )
+            resume_pipeline_ms += round((perf_counter() - file_started) * 1000)
             version_by_candidate[resume.candidate_code] = version
             if parsed is None:
                 failed_codes.add(resume.candidate_code)
@@ -376,15 +391,18 @@ def execute_screening_task(
             task.progress = 0.05 + 0.75 * (index / max(total_files, 1))
             db.flush()
 
+        rank_started = perf_counter()
         ranked = rank_candidates(views, parsed_jd, task_id=task.task_code) if views else []
         all_results = sorted([*ranked, *manual_results], key=_sort_key)
         _persist_results(db, task, all_results, version_by_candidate)
+        rank_persist_ms = round((perf_counter() - rank_started) * 1000)
 
         failed_count = len(failed_codes)
         task.status = (
             TaskStatus.COMPLETED_WITH_ERRORS.value if failed_count else TaskStatus.COMPLETED.value
         )
         task.progress = 1.0
+        duration_ms = round((perf_counter() - started_at) * 1000)
         task.error_message = (
             f"{failed_count} 份简历解析失败，已转人工复核" if failed_count else None
         )
@@ -406,6 +424,9 @@ def execute_screening_task(
                 "completed": total_files - failed_count,
                 "failed": failed_count,
                 "results": len(all_results),
+                "duration_ms": duration_ms,
+                "resume_pipeline_ms": resume_pipeline_ms,
+                "rank_persist_ms": rank_persist_ms,
             },
             model_version=task.model_version,
             prompt_version=task.prompt_version,
@@ -413,6 +434,14 @@ def execute_screening_task(
             commit=False,
         )
         db.commit()
+        logger.info(
+            "screening task completed task_code=%s status=%s results=%s duration_ms=%s trace_id=%s",
+            task.task_code,
+            task.status,
+            len(all_results),
+            duration_ms,
+            trace_id,
+        )
         return ScreeningRunSummary(
             task_code=task.task_code,
             status=task.status,
@@ -420,6 +449,9 @@ def execute_screening_task(
             completed=total_files - failed_count,
             failed=failed_count,
             result_count=len(all_results),
+            duration_ms=duration_ms,
+            resume_pipeline_ms=resume_pipeline_ms,
+            rank_persist_ms=rank_persist_ms,
         )
     except Exception as exc:
         db.rollback()

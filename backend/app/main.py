@@ -1,14 +1,20 @@
 """FastAPI 应用入口：负责 CORS、生命周期初始化、MinIO bucket 创建和统一路由挂载。"""
 
 from contextlib import asynccontextmanager
-from uuid import uuid4
+from time import perf_counter
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_router
 from app.core.config import settings
-from app.core.request_context import reset_request_id, set_request_id
+from app.core.request_context import (
+    new_trace_id,
+    reset_request_id,
+    reset_trace_id,
+    set_request_id,
+    set_trace_id,
+)
 from app.core.storage import ensure_bucket
 
 
@@ -26,20 +32,36 @@ app = FastAPI(
 )
 
 
-def _new_request_id() -> str:
-    return f"REQ-{uuid4().hex[:12].upper()}"
+def _resolve_trace_id(request: Request) -> str:
+    """优先取 X-Trace-ID，兼容 X-Request-ID；非法或空值自动生成。"""
+
+    raw = request.headers.get("X-Trace-ID") or request.headers.get("X-Request-ID") or ""
+    candidate = raw.strip()
+    if (
+        candidate
+        and len(candidate) <= 64
+        and all(char.isalnum() or char in "-_." for char in candidate)
+    ):
+        return candidate
+    return new_trace_id()
 
 
 @app.middleware("http")
-async def request_id_middleware(request: Request, call_next):
-    request_id = request.headers.get("X-Request-ID") or _new_request_id()
-    token = set_request_id(request_id)
+async def trace_id_middleware(request: Request, call_next):
+    started_at = perf_counter()
+    trace_id = _resolve_trace_id(request)
+    trace_token = set_trace_id(trace_id)
+    request_token = set_request_id(trace_id)
     try:
         response = await call_next(request)
-        response.headers["X-Request-ID"] = request_id
+        elapsed_ms = max(0.0, (perf_counter() - started_at) * 1000)
+        response.headers["X-Process-Time-Ms"] = f"{elapsed_ms:.2f}"
+        response.headers["X-Trace-ID"] = trace_id
+        response.headers["X-Request-ID"] = trace_id
         return response
     finally:
-        reset_request_id(token)
+        reset_request_id(request_token)
+        reset_trace_id(trace_token)
 
 
 app.add_middleware(

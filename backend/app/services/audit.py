@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.request_context import get_request_id
+from app.core.request_context import get_request_id, get_trace_id
 from app.models.audit import AuditEvent
 from app.models.screening import ScreeningTask
 from app.models.user import User
@@ -42,16 +42,21 @@ def record_audit_event(
 ) -> AuditEvent:
     """写入一条只追加审计事件；敏感信息由调用方先掩码或省略。"""
 
+    resolved_trace_id = request_id or get_trace_id() or get_request_id()
+    detail = dict(detail_json or {})
+    if resolved_trace_id:
+        detail.setdefault("trace_id", resolved_trace_id)
+
     event = AuditEvent(
         actor_id=actor_id,
         action=action,
-        request_id=request_id or get_request_id(),
+        request_id=resolved_trace_id,
         task_id=task_id,
         entity_type=entity_type,
         entity_id=entity_id,
         input_hash=input_hash,
         output_hash=output_hash,
-        detail_json=detail_json,
+        detail_json=detail or None,
         model_version=model_version,
         prompt_version=prompt_version,
         rule_version=rule_version,
@@ -111,6 +116,7 @@ def list_audit_events(
                 actor_username=actor.username if actor is not None else None,
                 action=event.action,
                 request_id=event.request_id,
+                trace_id=event.request_id,
                 task_id=event.task_id,
                 task_code=task.task_code if task is not None else None,
                 entity_type=event.entity_type,

@@ -362,13 +362,14 @@ def _format_number(value: Any, digits: int = 1) -> str:
 def _compose_success_answer(tool_name: str, result: ToolResult) -> str:
     """把结构化 ToolResult 转成可读的中文回答，不暴露完整敏感数据。"""
 
-    data = result.data or {}
+    data: dict[str, Any] = result.data if isinstance(result.data, dict) else {}
     if tool_name == "get_task_status":
         progress_value = data.get("progress")
-        try:
-            progress_text = f"{float(progress_value) * 100:.0f}"
-        except (TypeError, ValueError):
-            progress_text = "未知"
+        progress_text = (
+            f"{float(progress_value) * 100:.0f}"
+            if isinstance(progress_value, (int, float, str))
+            else "未知"
+        )
         return (
             f"任务 {data.get('task_id', '')} 当前状态为 {data.get('status', '未知')}，"
             f"进度 {progress_text}%。"
@@ -387,7 +388,8 @@ def _compose_success_answer(tool_name: str, result: ToolResult) -> str:
             )
         return f"任务 {data.get('task_id', '')} 的结果：" + "；".join(lines) + "。"
     if tool_name in {"get_candidate_detail", "explain_candidate"}:
-        result_data = data.get("result") if isinstance(data.get("result"), dict) else data
+        raw_result = data.get("result")
+        result_data: dict[str, Any] = raw_result if isinstance(raw_result, dict) else data
         code = result_data.get("candidate_code", "未知候选人")
         eligibility = result_data.get("eligibility", "未知状态")
         scores = result_data.get("scores") or {}

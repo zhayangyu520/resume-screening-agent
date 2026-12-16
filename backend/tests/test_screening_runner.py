@@ -9,6 +9,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.config import settings
 from app.models import Base
+from app.models.audit import AuditEvent
 from app.models.job import Job, JobVersion
 from app.models.resume import Resume, ResumeBatch, ResumeVersion, StoredFile
 from app.models.screening import Evidence, ScreeningResult, ScreeningTask
@@ -175,6 +176,9 @@ def test_worker_executes_full_pipeline_and_persists_evidence_text(db_session) ->
     assert summary.result_count == 2
     assert task.status == TaskStatus.COMPLETED.value
     assert task.progress == 1.0
+    assert summary.duration_ms >= 0
+    assert summary.resume_pipeline_ms >= 0
+    assert summary.rank_persist_ms >= 0
 
     resumes = list(db_session.scalars(select(Resume)))
     versions = list(db_session.scalars(select(ResumeVersion)))
@@ -230,15 +234,34 @@ def test_worker_marks_single_resume_failure_and_completes_with_errors(db_session
     assert failed_item.eligibility.value == "review_required"
     assert failed_item.scores is None
     assert "简历解析失败" in failed_item.ranking_reasons[0]
+    completed_audit = db_session.scalar(
+        select(AuditEvent).where(
+            AuditEvent.task_id == task.id,
+            AuditEvent.action == "screening_task.completed_with_errors",
+        )
+    )
+    assert completed_audit is not None
+    assert completed_audit.detail_json["duration_ms"] >= 0
 
 
 def test_create_task_dispatches_to_celery_when_enabled(db_session, monkeypatch) -> None:
-    user, job, _, batch, _ = _seed(db_session)
-    dispatched: list[int] = []
     from app import worker
+    from app.core.request_context import get_trace_id, reset_trace_id, set_trace_id
+
+    user, job, _, batch, _ = _seed(db_session)
+    dispatched: list[dict] = []
+
+    def capture_apply_async(*, args, headers):
+        dispatched.append({"args": args, "headers": headers})
 
     monkeypatch.setattr(settings, "task_dispatch_enabled", True)
-    monkeypatch.setattr(worker.run_screening_task, "delay", dispatched.append)
-    task = _new_task(db_session, user, job, batch)
-    assert dispatched == [task.id]
+    monkeypatch.setattr(worker.run_screening_task, "apply_async", capture_apply_async)
+    trace_id = "TRC-DISPATCH000001"
+    token = set_trace_id(trace_id)
+    try:
+        task = _new_task(db_session, user, job, batch)
+    finally:
+        reset_trace_id(token)
+    assert dispatched == [{"args": [task.id], "headers": {"trace_id": trace_id}}]
+    assert get_trace_id() is None
     assert worker.run_screening_task.name == "screening.run_task"

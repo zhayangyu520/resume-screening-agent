@@ -82,4 +82,9 @@ TL-12 始终保留，随时接管无人认领或无法完成的内容。
 - WP-04 JD 解析与规则编辑：已完成（王鑫钰任务，杨英杰代为实现；`c34f21c`；5/5 演示 JD 解析成功；规则编辑生成新版本并保持旧任务快照不变）。
 - WP-05 规则匹配与排序：已合并（杜旭娜，PR #18，合并提交 `869be99`；技术负责人兼容修复 `8ab5b33`）。
 - TL-07-01 筛选任务 Worker 执行链：阶段完成（`00cd23a`；离线 SQLite + 20 份真实演示数据、真实 Docker Compose API E2E 均通过；真实 Worker 单次筛选约 3.07s）。
-- 下一步：采集真实 Compose 首响/Agent 完整响应/工具耗时并做浏览器 E2E，同时推动 WP-07/WP-08、WP-09、WP-11 产出。
+- TL-10-01 轻量 trace_id 全链路：已完成（`11f0996`；HTTP → 审计 → Agent 事件 → Celery → Worker → LLM 日志贯通；真实 Compose trace_id E2E 通过；`120 passed in 50.66s`）。
+- TL-10-02 真实性能基线：阶段完成（`6f2a3a4`；真实 Compose + mock 20 份简历：首响 228.41ms、Worker 1101ms、Agent 62.40ms、search_jobs 10ms；单次基线，非并发 SLA）。
+- WP-09-B 复核与面试后端 API：已合并并加固（PR #20 合并提交 `3ae1ab9`，加固 `7658f34`；42 项复核/面试定向测试、162 项全量测试通过）。
+- WP-07 岗位/上传/任务页面：已合并（张淑涵，PR #21，合并提交 `9e1ffbe`；前端 lint/build 通过）。
+- WP-08 结果/候选人/证据页面：已合并（张淑涵，PR #22，冲突整合 `0271b20`，合并提交 `ef9dafb`；整合后 lint/build 与 GitHub Actions 通过）。
+- 下一步：Review WP-09 前端 PR #19 并做 WP-09-B 真实联调；连续采样性能、浏览器 E2E；推动 WP-11。
