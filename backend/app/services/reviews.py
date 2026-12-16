@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -25,11 +27,14 @@ from app.schemas.contracts import (
     UserRole,
 )
 from app.schemas.review import (
+    AnomalyType,
+    DraftStatus,
     HumanDispositionRequest,
     HumanDispositionResponse,
     InterviewQuestionCreateRequest,
     InterviewQuestionCreateResponse,
     InterviewQuestionResponse,
+    InterviewQuestionType,
     InterviewQuestionUpdateRequest,
     ResolveUnknownRequest,
     ResolveUnknownResponse,
@@ -38,8 +43,10 @@ from app.schemas.review import (
     ReviewCommentCreateRequest,
     ReviewCommentResponse,
     ReviewCommentUpdateRequest,
+    ReviewPriority,
     ReviewQueueItem,
     ReviewQueuePage,
+    ReviewQueueStatus,
 )
 from app.services.audit import record_audit_event
 
@@ -100,10 +107,34 @@ def _resolve_evidence_ids(db: Session, result_id: int, evidence_ids: list[str]) 
 
 
 # ==================== 复核队列动态推导 ====================
+def _validate_jd_requirement_ids(
+    db: Session,
+    result: ScreeningResultRow,
+    requirement_ids: list[str],
+) -> None:
+    """校验面试题关联的 JD 条件编号确实属于当前任务 JD。"""
+
+    if not requirement_ids:
+        return
+    task = db.get(ScreeningTask, result.task_id)
+    job_version = db.get(JobVersion, task.job_version_id) if task is not None else None
+    parsed = job_version.parsed_jd_json if job_version is not None else None
+    if not isinstance(parsed, dict):
+        raise ReviewServiceError("JD 条件编号无效", 422)
+    allowed: set[str] = set()
+    for item in parsed.get("hard_conditions") or []:
+        if isinstance(item, dict) and isinstance(item.get("rule_id"), str):
+            allowed.add(item["rule_id"])
+    for group in parsed.get("skill_groups") or []:
+        if isinstance(group, dict) and isinstance(group.get("group_id"), str):
+            allowed.add(group["group_id"])
+    if any(requirement_id not in allowed for requirement_id in requirement_ids):
+        raise ReviewServiceError("JD 条件编号无效", 422)
+
 def _classify_result(
     result: ScreeningResultRow,
     resume_version: ResumeVersion | None,
-) -> tuple[str, str] | None:
+) -> tuple[AnomalyType, ReviewPriority] | None:
     """按判断顺序推导队列异常类型和优先级；不进入队列返回 None。"""
 
     if resume_version is None:
@@ -127,7 +158,7 @@ def _classify_result(
     return None
 
 
-def _derive_status(result: ScreeningResultRow, actions: list[ReviewAction]) -> str:
+def _derive_status(result: ScreeningResultRow, actions: list[ReviewAction]) -> ReviewQueueStatus:
     """推导队列项状态：resolved / in_review / open。"""
 
     if result.human_disposition != HumanDisposition.UNREVIEWED.value:
@@ -323,7 +354,7 @@ def resolve_unknown_condition(
             target = item
             break
 
-    if target is None:
+    if target_index is None or target is None:
         raise ReviewServiceError("规则不存在", 404)
     if target.get("result") != "unknown":
         raise ReviewServiceError("条件当前不是 unknown", 409)
@@ -537,13 +568,13 @@ def _question_to_response(
     return InterviewQuestionResponse(
         question_id=f"QUESTION-{question.id}",
         result_id=f"RESULT-{question.result_id}",
-        question_type=question.question_type,
+        question_type=cast(InterviewQuestionType, question.question_type),
         question=question.question,
         assessment_points=question.assessment_points_json or [],
         jd_requirement_ids=question.jd_requirement_ids_json or [],
         evidence_ids=question.evidence_ids_json or [],
         answer_guidance=question.answer_guidance,
-        draft_status=question.draft_status,
+        draft_status=cast(DraftStatus, question.draft_status),
     )
 
 
@@ -687,6 +718,16 @@ def update_interview_question(
     if result is None:
         raise ReviewServiceError("候选人结果不存在", 404)
 
+    if question.draft_status == "approved" and current_user.role not in (
+        UserRole.REVIEWER,
+        UserRole.ADMIN,
+    ):
+        raise ReviewServiceError("已审批的面试题不能由招聘人员修改", 403)
+    if payload.jd_requirement_ids is not None:
+        _validate_jd_requirement_ids(db, result, payload.jd_requirement_ids)
+    if payload.evidence_ids is not None:
+        _resolve_evidence_ids(db, result.id, payload.evidence_ids)
+
     if payload.draft_status in ("approved", "returned") and current_user.role not in (
         UserRole.REVIEWER,
         UserRole.ADMIN,
@@ -747,7 +788,7 @@ def _comment_to_response(
         result_id=f"RESULT-{comment.result_id}",
         draft_text=comment.draft_text,
         evidence_ids=comment.evidence_ids_json or [],
-        status=comment.status,
+        status=cast(DraftStatus, comment.status),
         reviewer=_username_by_id(db, comment.reviewer_id),
         created_at=comment.created_at,
         updated_at=comment.updated_at,
@@ -807,6 +848,12 @@ def update_review_comment(
     result = db.get(ScreeningResultRow, comment.result_id)
     if result is None:
         raise ReviewServiceError("候选人结果不存在", 404)
+
+    if comment.status == "approved" and current_user.role not in (
+        UserRole.REVIEWER,
+        UserRole.ADMIN,
+    ):
+        raise ReviewServiceError("已审批的评语不能由招聘人员修改", 403)
 
     approving = payload.status in ("approved", "returned")
     if approving and current_user.role not in (UserRole.REVIEWER, UserRole.ADMIN):

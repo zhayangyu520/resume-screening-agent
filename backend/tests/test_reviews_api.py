@@ -949,3 +949,110 @@ def test_reviewer_and_admin_can_view_queue(client: TestClient, seeded) -> None:
     for role in ["reviewer", "admin"]:
         response = client.get("/api/v1/review-queue", headers=seeded["headers"][role])
         assert response.status_code == 200
+
+# ==================== 7.8 技术负责人加固回归 ====================
+def test_patch_interview_question_validates_evidence_ids(client: TestClient, seeded) -> None:
+    result = seeded["results"]["eligible"]
+    created = client.post(
+        "/api/v1/interview-questions",
+        headers=seeded["headers"]["recruiter"],
+        json={"result_id": f"RESULT-{result.id}", "mode": "generate_all", "count": 1},
+    ).json()
+    question_id = created["items"][0]["question_id"]
+
+    invalid = client.patch(
+        f"/api/v1/interview-questions/{question_id}",
+        headers=seeded["headers"]["recruiter"],
+        json={"evidence_ids": ["EVID-999999"]},
+    )
+    assert invalid.status_code == 422
+    assert "证据编号无效" in invalid.json()["detail"]
+
+    valid_evidence = f"EVID-{seeded['eligible_evidence_id']}"
+    valid = client.patch(
+        f"/api/v1/interview-questions/{question_id}",
+        headers=seeded["headers"]["recruiter"],
+        json={"evidence_ids": [valid_evidence]},
+    )
+    assert valid.status_code == 200
+    assert valid.json()["evidence_ids"] == [valid_evidence]
+
+
+def test_patch_interview_question_validates_jd_requirement_ids(
+    client: TestClient,
+    seeded,
+) -> None:
+    result = seeded["results"]["eligible"]
+    created = client.post(
+        "/api/v1/interview-questions",
+        headers=seeded["headers"]["recruiter"],
+        json={"result_id": f"RESULT-{result.id}", "mode": "generate_all", "count": 1},
+    ).json()
+    question_id = created["items"][0]["question_id"]
+
+    invalid = client.patch(
+        f"/api/v1/interview-questions/{question_id}",
+        headers=seeded["headers"]["recruiter"],
+        json={"jd_requirement_ids": ["NOPE-001"]},
+    )
+    assert invalid.status_code == 422
+    assert invalid.json()["detail"] == "JD 条件编号无效"
+
+    valid = client.patch(
+        f"/api/v1/interview-questions/{question_id}",
+        headers=seeded["headers"]["recruiter"],
+        json={"jd_requirement_ids": ["edu-001"]},
+    )
+    assert valid.status_code == 200
+    assert valid.json()["jd_requirement_ids"] == ["edu-001"]
+
+
+def test_recruiter_cannot_edit_approved_interview_question(
+    client: TestClient,
+    seeded,
+) -> None:
+    result = seeded["results"]["eligible"]
+    created = client.post(
+        "/api/v1/interview-questions",
+        headers=seeded["headers"]["recruiter"],
+        json={"result_id": f"RESULT-{result.id}", "mode": "generate_all", "count": 1},
+    ).json()
+    question_id = created["items"][0]["question_id"]
+
+    approved = client.patch(
+        f"/api/v1/interview-questions/{question_id}",
+        headers=seeded["headers"]["reviewer"],
+        json={"draft_status": "approved"},
+    )
+    assert approved.status_code == 200
+
+    denied = client.patch(
+        f"/api/v1/interview-questions/{question_id}",
+        headers=seeded["headers"]["recruiter"],
+        json={"question": "招聘人员不应修改已审批题目"},
+    )
+    assert denied.status_code == 403
+
+
+def test_recruiter_cannot_edit_approved_comment(client: TestClient, seeded) -> None:
+    result = seeded["results"]["eligible"]
+    created = client.post(
+        "/api/v1/review-comments",
+        headers=seeded["headers"]["recruiter"],
+        json={"result_id": f"RESULT-{result.id}", "draft_text": "待审批评语"},
+    ).json()
+    comment_id = created["comment_id"]
+
+    approved = client.patch(
+        f"/api/v1/review-comments/{comment_id}",
+        headers=seeded["headers"]["reviewer"],
+        json={"status": "approved"},
+    )
+    assert approved.status_code == 200
+
+    denied = client.patch(
+        f"/api/v1/review-comments/{comment_id}",
+        headers=seeded["headers"]["recruiter"],
+        json={"draft_text": "招聘人员不应修改已审批评语"},
+    )
+    assert denied.status_code == 403
