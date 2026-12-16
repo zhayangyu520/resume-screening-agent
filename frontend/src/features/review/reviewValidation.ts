@@ -52,26 +52,67 @@ export function confirmationGate() {
 }
 export const validCode = (v: unknown): v is string =>
   typeof v === 'string' && /^[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,127}$/.test(v) && !/1[3-9]\d{9}/.test(v);
-export const safeText = (s: unknown): s is string =>
-  typeof s === 'string' &&
-  !!s.trim() &&
-  !/姓名|名字|性别|先生|女士|性取向|几岁|多大年纪|生子|怀胎|户口|老家|家庭情况|政治面貌|通讯|个人信息|简历原文|\b(?:token|bearer|password)\b|年龄|岁数|\d+\s*岁|出生|籍贯|婚|生育|怀孕|孩子|照片|住址|地址|联系|电话|手机|邮箱|微信|身份证|民族|户籍|@|(?:\d[\s-]*){7}|\b(?:gender|age|name|phone|marital|email|sex|address|photo)\b/i.test(
-    s,
-  );
+// 只规范化检测副本。题目、评语、操作原因和证据摘录共用同一条个人信息边界。
+const personalPatterns = [
+  // 姓名和性别。项目名称、技能名称允许出现在正常讨论中。
+  /姓名|贵姓|全名|真名|姓什么|(?:怎么|如何)称呼|(?:你|您|本人|候选人|应聘者)(?:的)?(?:名字|叫什么|叫啥)|(?:^|[,;])名字(?:[:?]|$)|先生|女士/,
+  /性别|性取向|[男女](?:生|性|还是[男女]|是[男女]|或[男女])|(?:^|[\s,;、:])[男女](?:$|[\s,;、:])|(?:你|您)是[男女](?:的|吗)/,
+  // 只在个人语境匹配“多大”和“来自哪”，避免拦截项目规模、数据来源等问题。
+  /年龄|岁数|几岁|多大年[龄纪]|(?:你|您|今年|本人|候选人)(?:今年|现在|已经)?多大(?:了|啊|呢|[?。!]|$)|\d+岁|出生|生日|(?:哪|几|\d{2})年(?:生(?:的|人|于|[?。!]|$)|出世)/,
+  /籍贯|祖籍|户籍|户口|家乡|故乡|老家|民族|政治面貌|(?:哪[里儿]|哪[个座]?(?:省|市|城市|地方))人|(?:你|您|本人|候选人)(?:是)?(?:来自|家在|住在|住|家住|从)哪|(?:你|您)是哪[个座]?(?:省|市|城市|地方)(?:的|人|[?。!]|$)|^来自哪/,
+  /婚|(?:已|未)育|生育|怀孕|怀胎|备孕|生子|孩子|小孩|家庭(?:情况|计划|成员)|照片|证件照|个人信息|简历原文/,
+  // 保留模块间联系、网络地址和进程间通讯。
+  /联系(?:方式|人|信息|号码|电话|地址|邮箱|你|您|本人)|(?:如何|怎么|怎样)联系(?:到|上|[?。!]|$)|住址|(?:你|您|本人|家庭|居住|通讯|通信|收件|邮寄|详细|个人|现居|常住)(?:的)?地址/,
+  /手机号|电话号码|邮箱|微信号|身份证|(?:你的?|您的?|留(?:个|下)?|提供|填写)(?:手机|电话|微信|地址)|(?:手机|电话|微信)(?::|是多少)|(?:^|[,;])地址:|地址是多少|^(?:手机|电话|微信|地址|联系)$/,
+  /\b(?:gender|age|marital|sex|photo|hometown|birth(?:day|place)?|pregnan(?:t|cy)|married|phone|email|token|bearer|password)\b/i,
+  /how\s+old\s+are\s+you|(?:your|full|real|first|last)\s+name|(?:home|residential|your)\s+address|where\s+are\s+you\s+from/i,
+];
+
+export function safeText(s: unknown): s is string {
+  if (typeof s !== 'string') return false;
+  const text = s.normalize('NFKC').replace(/\p{Cf}/gu, '').trim();
+  if (!text || /[\w.+-]@[\w-]|@\s*[\w-]+\s*\./.test(text)) return false;
+  // 保留分词用于英文匹配。数字另行合并，覆盖点、空格、括号和短横线分隔的号码。
+  const compact = text.replace(/\s/g, '');
+  // IPv4 的四段数字不能拼成手机号；仍检查常见的 3-4-4 号码和带区号的电话。
+  const digits = compact
+    .replace(/(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])/g, (ip) =>
+      ip.split('.').every((part) => Number(part) <= 255 && String(Number(part)) === part) ? ' ' : ip,
+    )
+    .replace(/[.。·()‐‑–—_-]/g, '');
+  if (/1[3-9]\d{9}|\d{15}|0\d{9,11}/.test(digits) || /\d{7,}/.test(compact)) return false;
+  return !personalPatterns.some((pattern) => pattern.test(text) || pattern.test(compact));
+}
+
+const unsafeContent = '返回内容可能包含敏感信息，已拦截。';
+function safeReturnedText(value: unknown) {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  if (!safeText(value)) throw Error(unsafeContent);
+  return true;
+}
+
 export const matches = (t: ReviewTarget, r: ReviewDetail['result']) =>
   [t.task_code, t.candidate_code, t.result_id].every(validCode) &&
   r?.task_id === t.task_code &&
   r.candidate_code === t.candidate_code &&
   r.result_id === t.result_id;
+// WP-03 的证据通常指向集合项（如 skills[0]），筛选结果也可能细化到业务字段。
+// 按 ResumeParsed 的字段归属放行，未知层级不回显。name 只属于以下三类业务项。
+const evidenceFields = new Map([
+  ['education', ['school', 'degree', 'major', 'start_date', 'end_date', 'graduation_year']],
+  ['experiences', ['company', 'title', 'employment_type', 'start_date', 'end_date', 'responsibilities', 'achievements']],
+  ['projects', ['name', 'role', 'start_date', 'end_date', 'tech_stack', 'responsibilities', 'achievements']],
+  ['skills', ['name', 'context']],
+  ['certificates', ['name', 'issuer', 'issued_at']],
+]);
 export function safeEvidence(e: ReviewDetail['result']['evidence'][number]) {
-  return (
-    typeof e.field_path === 'string' &&
-    !!e.field_path.trim() &&
-    !/(?:sensitive|phone|email|address|gender|birth|contact|full_?name|real_?name|photo|marital|姓名|年龄|性别|电话|地址|婚育|邮箱|籍贯|联系方式|照片|(?:^|[._])age\b|^(?:resume\.)?name$)/i.test(
-      e.field_path,
-    ) &&
-    safeText(e.quote)
-  );
+  if (typeof e.field_path !== 'string') return false;
+  const path = e.field_path.trim().replace(/^resume\./, '');
+  if (path === 'job_intent' || path === 'preferred_city') return safeText(e.quote);
+  const match = /^([a-z_]+)(?:\[\d+\])?(?:\.([a-z_]+)(?:\[\d+\])?)?$/.exec(path);
+  if (!match) return false;
+  const fields = evidenceFields.get(match[1]);
+  return !!fields && (!match[2] || fields.includes(match[2])) && safeText(e.quote);
 }
 export function checkDetail(t: ReviewTarget, d: ReviewDetail) {
   const r = d?.result;
@@ -151,15 +192,15 @@ export function readQuestions(
         typeof q.draft_status === 'string' &&
         Object.hasOwn(kinds, q.question_type) &&
         Object.hasOwn(drafts, q.draft_status) &&
-        safeText(q.question) &&
+        safeReturnedText(q.question) &&
         Array.isArray(q.assessment_points) &&
-        q.assessment_points.every(safeText) &&
+        q.assessment_points.every(safeReturnedText) &&
         Array.isArray(q.jd_requirement_ids) &&
         q.jd_requirement_ids.every(validCode) &&
         Array.isArray(q.evidence_ids) &&
         q.evidence_ids.length > 0 &&
         q.evidence_ids.every((id) => ids.includes(id)) &&
-        (q.answer_guidance == null || safeText(q.answer_guidance)),
+        (q.answer_guidance == null || safeReturnedText(q.answer_guidance)),
     ) ||
     new Set(rows.map((q) => q.question_id)).size !== count
   )
@@ -179,7 +220,7 @@ export function readComment(
     (id && c.comment_id !== id) ||
     c.result_id !== result ||
     c.status !== status ||
-    !safeText(c.draft_text) ||
+    !safeReturnedText(c.draft_text) ||
     !Array.isArray(c.evidence_ids) ||
     !c.evidence_ids.length ||
     !c.evidence_ids.every((e) => ids.includes(e))
@@ -210,7 +251,7 @@ export function failure(error: unknown, area: 'detail' | 'audit' | 'tasks' | 'sp
     case 422:
       return '字段校验失败，请检查编号、内容和必填项。';
     default:
-      return error instanceof Error && [invalid, mismatch].includes(error.message)
+      return error instanceof Error && [invalid, mismatch, unsafeContent].includes(error.message)
         ? error.message
         : '请求失败，请检查网络并核对最新数据。';
   }

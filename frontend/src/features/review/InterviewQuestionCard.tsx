@@ -54,7 +54,7 @@ export default function InterviewQuestionCard({
               onChange={(e) => setText(e.target.value)}
             />
             <Typography.Text type={safeText(text) ? 'secondary' : 'danger'}>
-              仅引用下方证据支持的经历，不填写敏感问题。
+              {safeText(text) ? '仅引用下方证据支持的经历，不填写敏感问题。' : '请删除敏感内容并填写有效题目。'}
             </Typography.Text>
           </>
         )}

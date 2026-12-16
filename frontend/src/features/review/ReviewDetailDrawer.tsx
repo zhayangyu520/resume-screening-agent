@@ -84,9 +84,9 @@ function Audit({ task }: { task: string }) {
   );
 }
 const full = { width: '100%' };
-function display(value: unknown) {
+function display(value: unknown, hidden: string[] = []) {
   const text = Array.isArray(value) ? value.join('、') : String(value ?? '');
-  return safeText(text) ? text : '未提供可展示内容';
+  return safeText(text) && !hidden.some((quote) => text.includes(quote)) ? text : '未提供可展示内容';
 }
 
 function ReviewActions({
@@ -242,6 +242,11 @@ function Details({ target, refresh }: { target: ReviewQueueItem; refresh: (notic
   if (q.isError) return <ErrorState message={failure(q.error, 'detail')} onRetry={() => void q.refetch()} />;
   if (!q.data || q.isFetching) return <LoadingState />;
   const { result: r, resume } = q.data;
+  // 规则说明可能重复引用不可展示的原始摘录。
+  const hidden = r.evidence
+    .filter((e) => !safeEvidence(e) && typeof e.quote === 'string')
+    .map((e) => e.quote.trim())
+    .filter(Boolean);
   return (
     <Space direction="vertical" size={16} style={full}>
       <Descriptions
@@ -272,13 +277,13 @@ function Details({ target, refresh }: { target: ReviewQueueItem; refresh: (notic
             title={h.rule_id}
             extra={{ pass: '满足', fail: '不满足', unknown: '待核验' }[h.result]}
           >
-            <p>{display(h.reason)}</p>
+            <p>{display(h.reason, hidden)}</p>
             <Descriptions
               column={2}
               size="small"
               items={[
-                { label: '岗位要求', children: display(h.expected) },
-                { label: '实际记录', children: display(h.actual) },
+                { label: '岗位要求', children: display(h.expected, hidden) },
+                { label: '实际记录', children: display(h.actual, hidden) },
               ]}
             />
             <Typography.Text type="secondary">
