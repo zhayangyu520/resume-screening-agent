@@ -1,22 +1,248 @@
-/**
- * 面试工作台骨架：按项目深挖、技能验证和场景题展示题目分组。
- */
+import { Alert, Button, Card, Collapse, Input, Space, Table, Tabs } from 'antd';
+import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { createInterviewQuestions, getReviewDetail, getTaskResults } from '../api/review';
+import type { InterviewQuestion, ReviewDetail, ReviewTarget, ScreeningResult } from '../api/types';
+import PageHeader from '../components/PageHeader';
+import EmptyState from '../components/EmptyState';
+import ErrorState from '../components/ErrorState';
+import LoadingState from '../components/LoadingState';
+import Action from '../features/review/ReviewActionModal';
+import InterviewQuestionCard from '../features/review/InterviewQuestionCard';
+import ReviewCommentEditor from '../features/review/ReviewCommentEditor';
+import { generation } from '../features/review/reviewPayload';
+import {
+  checkDetail,
+  checkPage,
+  failure,
+  groupQuestions,
+  invalid,
+  kinds,
+  options,
+  readQuestions,
+  safeEvidence,
+  validCode,
+} from '../features/review/reviewValidation';
 
-import { Card, Space, Tabs, Typography } from 'antd';
-
-export default function InterviewPage() {
+function Picker() {
+  const [input, setInput] = useState('');
+  const [task, setTask] = useState('');
+  const [page, setPage] = useState(1);
+  const q = useQuery({
+    queryKey: ['wp09-results', task, page],
+    enabled: !!task,
+    retry: false,
+    gcTime: 0,
+    queryFn: async () => {
+      const data = await getTaskResults(task, page);
+      if (data?.task_id !== task) throw Error(invalid);
+      return checkPage(
+        data,
+        page,
+        (r) => r?.task_id === task && validCode(r.candidate_code) && validCode(r.result_id),
+      );
+    },
+  });
   return (
-    <Space direction="vertical" size={20} style={{ width: '100%' }}>
-      <Typography.Title level={2}>面试工作台</Typography.Title>
-      <Card>
+    <Card title="选择任务与候选人">
+      <Space direction="vertical" size={16} style={{ width: '100%' }}>
+        <Alert type="info" message="请从复核队列进入，或输入任务编号查询对应的筛选结果。" />
+        <Space.Compact>
+          <Input placeholder="任务编号" value={input} onChange={(e) => setInput(e.target.value)} />
+          <Button
+            type="primary"
+            disabled={!validCode(input.trim())}
+            onClick={() => {
+              if (task === input.trim() && page === 1) void q.refetch();
+              setTask(input.trim());
+              setPage(1);
+            }}
+          >
+            查询结果
+          </Button>
+        </Space.Compact>
+        {task &&
+          task === input.trim() &&
+          (q.isError ? (
+            <ErrorState message={failure(q.error, 'tasks')} onRetry={() => void q.refetch()} />
+          ) : !q.data ? (
+            <LoadingState />
+          ) : (
+            <Table<ScreeningResult>
+              rowKey="result_id"
+              dataSource={q.data.items}
+              pagination={{
+                current: page,
+                total: q.data.total,
+                pageSize: q.data.page_size,
+                showSizeChanger: false,
+                onChange: setPage,
+              }}
+              columns={[
+                { title: '候选人', dataIndex: 'candidate_code' },
+                { title: '筛选结果', dataIndex: 'result_id' },
+                {
+                  title: '操作',
+                  render: (_, r) => (
+                    <Link
+                      to={
+                        '/interview?' +
+                        new URLSearchParams({
+                          task_code: task,
+                          candidate_code: r.candidate_code,
+                          result_id: r.result_id,
+                        })
+                      }
+                    >
+                      选择
+                    </Link>
+                  ),
+                },
+              ]}
+            />
+          ))}
+      </Space>
+    </Card>
+  );
+}
+
+function Drafts({ target, result }: { target: ReviewTarget; result: ReviewDetail['result'] }) {
+  const [rows, setRows] = useState<InterviewQuestion[]>([]);
+  const [blocked, block] = useState(false);
+  const [generated, setGenerated] = useState(false);
+  const ids = result.evidence.filter(safeEvidence).map((e) => e.evidence_id);
+  const conflict = () => block(true);
+  async function generate() {
+    const response = await createInterviewQuestions(generation(target.result_id));
+    const batch = readQuestions(response, target.result_id, ids, 6);
+    if (batch.some((q) => q.draft_status !== 'draft')) throw Error(invalid);
+    setRows(batch);
+    setGenerated(true);
+  }
+  if (blocked)
+    return (
+      <Alert
+        type="warning"
+        message="状态冲突，请核对服务端最新草稿后重新选择对象。当前接口无法读取已有草稿。"
+      />
+    );
+  if (!ids.length) return <EmptyState description="暂无可核验的证据编号，无法关联面试题或评语。" />;
+  return (
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+      <Alert
+        type="info"
+        showIcon
+        message="仅展示本次接口返回的草稿。切换对象或刷新后无法读取已有草稿，内容不会对外发送。"
+      />
+      <Collapse
+        items={[
+          {
+            key: 'proof',
+            label: '核对简历证据（' + ids.length + '）',
+            children: result.evidence.map((e) => (
+              <p key={e.evidence_id}>
+                {e.evidence_id}　{safeEvidence(e) ? e.quote : '摘录不可展示'}
+              </p>
+            )),
+          },
+        ]}
+      />
+      <Card
+        title={'面试题 · ' + rows.length + ' 道'}
+        extra={
+          <Action
+            target={target}
+            primary
+            label="生成 6 道题"
+            disabled={generated}
+            summary="为此结果生成六道面试题草稿，请先核实服务端是否已有草稿"
+            execute={generate}
+            onConflict={conflict}
+          />
+        }
+      >
         <Tabs
-          items={[
-            { key: 'project', label: '项目深挖题', children: <Typography.Paragraph>请介绍订单系统中你负责的接口设计、数据一致性和性能优化。</Typography.Paragraph> },
-            { key: 'skill', label: '技能验证题', children: <Typography.Paragraph>Spring Boot 中事务失效的常见场景有哪些？</Typography.Paragraph> },
-            { key: 'scenario', label: '场景题', children: <Typography.Paragraph>如果订单峰值流量增长 10 倍，你会如何排查和优化？</Typography.Paragraph> },
-          ]}
+          items={options(kinds).map(({ value: key, label }) => {
+            const group = groupQuestions(rows, key);
+            return {
+              key,
+              label: label + ' (' + group.length + ')',
+              children: group.length ? (
+                <Space direction="vertical" size={14} style={{ width: '100%' }}>
+                  {group.map((q) => (
+                    <InterviewQuestionCard
+                      key={q.question_id}
+                      q={q}
+                      ids={ids}
+                      target={target}
+                      conflict={conflict}
+                      replace={(row) => {
+                        if (row && rows.some((x) => x !== q && x.question_id === row.question_id))
+                          throw Error(invalid);
+                        setRows((old) => old.flatMap((x) => (x !== q ? [x] : row ? [row] : [])));
+                      }}
+                    />
+                  ))}
+                </Space>
+              ) : (
+                <EmptyState description="本次暂无此类题目" />
+              ),
+            };
+          })}
         />
       </Card>
+      <ReviewCommentEditor target={target} ids={ids} conflict={conflict} />
+    </Space>
+  );
+}
+function Workspace({ target }: { target: ReviewTarget }) {
+  const q = useQuery({
+    queryKey: ['wp09-interview', target],
+    retry: false,
+    gcTime: 0,
+    refetchOnReconnect: false,
+    queryFn: async () => checkDetail(target, await getReviewDetail(target.task_code, target.candidate_code)),
+  });
+  return (
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+      <Card size="small" extra={<Link to="/interview">重新选择对象</Link>} title="当前对象">
+        <Space wrap size={24}>
+          <span>任务　{target.task_code}</span>
+          <span>候选人　{target.candidate_code}</span>
+          <span>结果　{target.result_id}</span>
+        </Space>
+      </Card>
+      {q.isError ? (
+        <ErrorState message={failure(q.error, 'detail')} onRetry={() => void q.refetch()} />
+      ) : !q.data || q.isFetching ? (
+        <LoadingState />
+      ) : (
+        <Drafts target={target} result={q.data.result} />
+      )}
+    </Space>
+  );
+}
+export default function InterviewPage() {
+  const [params] = useSearchParams();
+  const read = (key: string) => (params.getAll(key).length === 1 ? params.get(key)! : '');
+  const target = {
+    task_code: read('task_code'),
+    candidate_code: read('candidate_code'),
+    result_id: read('result_id'),
+  };
+  return (
+    <Space direction="vertical" size={20} style={{ width: '100%' }}>
+      <PageHeader
+        title="面试工作台"
+        subtitle="依据岗位要求与简历证据准备面试题，人工审核评语。"
+        extra={<Link to="/review">返回人工复核</Link>}
+      />
+      {Object.values(target).every(validCode) ? (
+        <Workspace key={params.toString()} target={target} />
+      ) : (
+        <Picker />
+      )}
     </Space>
   );
 }

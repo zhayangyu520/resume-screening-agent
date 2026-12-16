@@ -161,3 +161,113 @@ export interface AgentThreadDetail {
   tool_invocations: AgentToolInvocationHistoryItem[];
   latest_confirmation?: AgentConfirmationHistoryItem | null;
 }
+
+/** WP-09 约定。专用路由仍待接入，业务编号不可由数据库主键推断。 */
+export type AnomalyType =
+  | 'parse_failed'
+  | 'missing_field'
+  | 'hard_condition_unknown'
+  | 'evidence_conflict'
+  | 'llm_schema_failed'
+  | 'unsupported_file'
+  | 'manual_override_review';
+export interface ReviewTarget {
+  task_code: string;
+  candidate_code: string;
+  result_id: string;
+}
+export interface ReviewQueueItem extends ReviewTarget {
+  review_item_id: string;
+  job_code: string;
+  anomaly_type: AnomalyType;
+  priority: 'high' | 'medium' | 'low';
+  waiting_since: string;
+  owner: string | null;
+  status: 'open' | 'in_review' | 'resolved';
+}
+export interface ReviewPageData<T> {
+  total: number;
+  items: T[];
+  page: number;
+  page_size: number;
+}
+export type ReviewQueuePage = ReviewPageData<ReviewQueueItem>;
+export type QueueQuery = Partial<Pick<ReviewQueueItem, 'task_code' | 'status' | 'priority'>> & {
+  page: number;
+  page_size: number;
+};
+export interface ReviewActionRequest {
+  result_id: string;
+  action_type: string;
+  old_value: Record<string, unknown>;
+  new_value: Record<string, unknown>;
+  reason: string;
+}
+export interface ReviewActionResponse extends Pick<
+  ReviewActionRequest,
+  'result_id' | 'action_type' | 'reason'
+> {
+  action_id: string;
+  actor: string;
+  created_at: string;
+}
+export interface ResolveUnknownRequest {
+  rule_id: string;
+  decision: 'pass' | 'fail';
+  reason: string;
+}
+export interface HumanDispositionRequest {
+  disposition: HumanDisposition;
+  reason: string;
+}
+export type DraftStatus = 'draft' | 'approved' | 'returned';
+export interface InterviewQuestion {
+  question_id: string;
+  result_id: string;
+  question_type: 'project' | 'skill' | 'scenario';
+  question: string;
+  assessment_points: string[];
+  jd_requirement_ids: string[];
+  evidence_ids: string[];
+  answer_guidance: string | null;
+  draft_status: DraftStatus;
+}
+export type InterviewQuestionCreateRequest = { result_id: string } & (
+  { mode: 'generate_all'; count: 6 } | { mode: 'regenerate_one'; replace_question_id: string }
+);
+export type InterviewQuestionUpdateRequest = Pick<InterviewQuestion, 'question'>;
+export interface ReviewCommentCreateRequest {
+  result_id: string;
+  draft_text: string;
+  evidence_ids: string[];
+}
+export interface ReviewComment extends ReviewCommentCreateRequest {
+  comment_id: string;
+  status: DraftStatus;
+}
+export interface ReviewCommentUpdateRequest {
+  status: 'approved' | 'returned';
+}
+
+export interface ReviewDetail {
+  result: ScreeningResult & {
+    hard_conditions: {
+      rule_id: string;
+      result: string;
+      reason: string;
+      evidence_ids: string[];
+      expected?: string | number | string[] | null;
+      actual?: string | number | string[] | null;
+    }[];
+    evidence: { evidence_id: string; field_path: string; quote: string }[];
+  };
+  resume: { parse_status: string; missing_fields: string[] };
+}
+export interface ReviewAuditEvent {
+  id: number;
+  task_code?: string | null;
+  action: string;
+  actor_id?: number | null;
+  entity_type?: string | null;
+  created_at: string;
+}
