@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 from app.schemas.contracts import (
     HardConditionResult,
@@ -21,23 +22,26 @@ from app.schemas.contracts import (
     RankingCandidateView,
     RuleCondition,
     ScreeningEligibility,
+    SkillMatchItem,
+    SkillMatchStatus,
+    SkillRuleGroup,
 )
 from app.services.rules.skill_aliases import classify_alias, normalize_skill
+from app.services.rules.skill_matcher import match_skills
 
 # 三态结果字面量（契约中 HardConditionResult.result 为 str 字段）。
 PASS = "pass"
 FAIL = "fail"
 UNKNOWN = "unknown"
 
-# 受控学历等级（任务书 5.2）：由低到高，高中/中专=1 ... 博士=5。
-# 使用"长词优先"顺序，避免"硕士研究生"被"硕士"提前截短后误判（此处两者同为 4，
-# 但保持长词优先可兼容未来新增更精细等级）。
+# 受控学历等级（项目统一口径，见 WP-01 标注规范）：大专=1、本科=2、硕士=3、博士=4。
+# 高中/中专/职高使用 0，保证它们低于大专要求；长词优先，避免“硕士研究生”被提前截短。
 _EDUCATION_LEVELS: tuple[tuple[tuple[str, ...], int], ...] = (
-    (("博士", "phd", "doctor", "博士后"), 5),
-    (("硕士", "研究生", "master", "mba"), 4),
-    (("本科", "学士", "bachelor", "大学"), 3),
-    (("大专", "专科", "技校", "associate", "college"), 2),
-    (("高中", "中专", "中职", "职高", "high school"), 1),
+    (("博士", "phd", "doctor", "博士后"), 4),
+    (("硕士", "研究生", "master", "mba"), 3),
+    (("本科", "学士", "bachelor", "大学"), 2),
+    (("大专", "专科", "技校", "associate", "college"), 1),
+    (("高中", "中专", "中职", "职高", "high school"), 0),
 )
 
 # 不计入工作年限的雇佣类型（实习等）。None/空值视为全职，除非显式声明为实习。
@@ -74,7 +78,7 @@ class HardFilterResult:
 
 
 def education_level(degree: str | None) -> int | None:
-    """把学历文本映射到受控等级 1-5；无法映射返回 None。"""
+    """把学历文本映射到项目统一等级 0-4；无法映射返回 None。"""
     if not degree:
         return None
     text = degree.strip().lower()
@@ -177,12 +181,27 @@ def _compare_number(actual: float, expected: float, operator: str) -> bool | Non
     return None
 
 
+def _required_education_level(value: str | int | list[str] | None) -> int | None:
+    """兼容 WP-04 的整数等级和人工规则的学历文本。"""
+
+    if isinstance(value, int):
+        return value
+    if isinstance(value, list):
+        value = value[0] if value else None
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.isdigit():
+            return int(stripped)
+        return education_level(stripped)
+    return None
+
+
 def _education_result(
     candidate: RankingCandidateView, rule: RuleCondition
 ) -> tuple[str, str | int | list[str] | None, str | int | list[str] | None, list[str], str]:
     """学历条件判定，返回 (result, expected, actual, evidence_ids, reason)。"""
-    required = education_level(_as_text(rule.value))
-    evidence_ids = [e.evidence_id for e in rule.evidence]
+    required = _required_education_level(rule.value)
+    evidence_ids: list[str] = []
     if required is None:
         return (
             UNKNOWN,
@@ -224,7 +243,7 @@ def _experience_result(
     candidate: RankingCandidateView, rule: RuleCondition
 ) -> tuple[str, str | int | list[str] | None, str | int | list[str] | None, list[str], str]:
     """工作年限条件判定（单位：年，只计全职、重叠去重）。"""
-    evidence_ids = [e.evidence_id for e in rule.evidence]
+    evidence_ids: list[str] = []
     months, has_missing = merged_fulltime_months(candidate)
     if has_missing:
         return (
@@ -272,7 +291,7 @@ def _certificate_result(
     candidate: RankingCandidateView, rule: RuleCondition
 ) -> tuple[str, str | int | list[str] | None, str | int | list[str] | None, list[str], str]:
     """证书条件判定：空列表 unknown，明确不匹配 fail，命中 pass。"""
-    evidence_ids = [e.evidence_id for e in rule.evidence]
+    evidence_ids: list[str] = []
     required_names = rule.value if isinstance(rule.value, list) else [_as_text(rule.value)]
     required_names = [n for n in (normalize_skill(x) for x in required_names) if n]
     if not required_names:
@@ -317,7 +336,14 @@ def _learning_intent(text: str | None) -> bool:
     if not text:
         return False
     keywords = (
-        "了解过", "学过", "学习过", "接触过", "希望学习", "正在学习", "learning", "familiar with"
+        "了解过",
+        "学过",
+        "学习过",
+        "接触过",
+        "希望学习",
+        "正在学习",
+        "learning",
+        "familiar with",
     )
     return any(kw in text for kw in keywords)
 
@@ -330,7 +356,7 @@ def _skill_result(
     证据充分性优先于名称命中：仅声明无证据 -> unknown；有结构化能力但缺失该技能 -> fail；
     全部能力列表为空（疑似解析不完整）-> unknown。
     """
-    evidence_ids = [e.evidence_id for e in rule.evidence]
+    evidence_ids: list[str] = []
     required_names = rule.value if isinstance(rule.value, list) else [_as_text(rule.value)]
     required_names = [n for n in (x.strip() for x in required_names if isinstance(x, str)) if n]
     if not required_names:
@@ -348,11 +374,9 @@ def _skill_result(
             "候选人能力信息全部为空，疑似解析不完整，待人工确认。",
         )
 
-    declared = [(s.name, s) for s in candidate.skills]
+    declared: list[tuple[str, Any]] = [(s.name, s) for s in candidate.skills]
     declared.extend(
-        (tech, project)
-        for project in candidate.projects
-        for tech in project.tech_stack
+        (tech, project) for project in candidate.projects for tech in project.tech_stack
     )
     # 经历中的职责文本不视为"技能声明"，只作为上下文，避免把一句话当成掌握证据。
 
@@ -365,8 +389,9 @@ def _skill_result(
             item for name, item in declared if normalize_skill(name) == normalize_skill(req)
         ]
         adjacent_hits = [
-            item for name, item in declared if classify_alias(req, name)
-            and normalize_skill(name) != normalize_skill(req)
+            item
+            for name, item in declared
+            if classify_alias(req, name) and normalize_skill(name) != normalize_skill(req)
         ]
         hits = direct_hits or adjacent_hits
         credible = [
@@ -411,6 +436,124 @@ def _condition_kind(rule_type: str) -> str:
     if "skill" in kind or "技能" in kind:
         return "skill"
     return "other"
+
+
+def _declared_skill_names(candidate: RankingCandidateView) -> set[str]:
+    """收集候选人显式声明的技能名（只用于区分“没写”与“写了但无证据”）。"""
+
+    names = {normalize_skill(skill.name) for skill in candidate.skills if skill.name}
+    because = {
+        normalize_skill(tech)
+        for project in candidate.projects
+        for tech in project.tech_stack
+        if tech
+    }
+    experience_texts = {
+        normalize_skill(text)
+        for exp in candidate.experiences
+        for text in [*exp.responsibilities, *exp.achievements]
+        if text
+    }
+    return {name for name in names | because | experience_texts if name}
+
+
+def _skill_group_result(
+    candidate: RankingCandidateView,
+    group: SkillRuleGroup,
+    matches_by_skill: dict[str, SkillMatchItem],
+    declared_names: set[str],
+) -> HardConditionResult:
+    """把 WP-04 的必备技能组 G* 转成一条可审计的硬性条件结果。"""
+
+    required_skills = [skill for skill in group.skills if skill.strip()]
+    required_keys = [normalize_skill(skill) for skill in required_skills]
+    matches = [matches_by_skill[key] for key in required_keys if key in matches_by_skill]
+    evidence_ids = list(
+        dict.fromkeys(
+            evidence_id
+            for match in matches
+            if match.status in {SkillMatchStatus.DIRECT, SkillMatchStatus.ADJACENT}
+            for evidence_id in match.evidence_ids
+        )
+    )
+
+    has_any_ability = bool(
+        candidate.skills or candidate.projects or candidate.experiences or candidate.education
+    )
+    if not has_any_ability:
+        return HardConditionResult(
+            rule_id=f"SKILL-GROUP-{group.group_id}",
+            type="skill_group",
+            result=UNKNOWN,
+            expected=required_skills,
+            actual=[],
+            evidence_ids=evidence_ids,
+            reason="候选人能力信息为空，必备技能组无法判定，待人工复核。",
+        )
+
+    direct_keys = {
+        normalize_skill(match.skill) for match in matches if match.status == SkillMatchStatus.DIRECT
+    }
+    adjacent_keys = {
+        normalize_skill(match.skill)
+        for match in matches
+        if match.status == SkillMatchStatus.ADJACENT
+    }
+    direct_names = [
+        skill
+        for skill, key in zip(required_skills, required_keys, strict=False)
+        if key in direct_keys
+    ]
+    adjacent_names = [
+        skill
+        for skill, key in zip(required_skills, required_keys, strict=False)
+        if key in adjacent_keys
+    ]
+    unverified = [
+        skill
+        for skill, key in zip(required_skills, required_keys, strict=False)
+        if key in declared_names and key not in direct_keys and key not in adjacent_keys
+    ]
+    absent = [
+        skill
+        for skill, key in zip(required_skills, required_keys, strict=False)
+        if key not in declared_names and key not in direct_keys and key not in adjacent_keys
+    ]
+
+    is_all_of = str(group.operator).strip().lower() != "any_of"
+    if is_all_of:
+        if len(direct_names) == len(required_skills):
+            result = PASS
+            reason = f"技能组 {group.group_id} 全部必备技能直接命中且有证据。"
+        elif absent:
+            result = FAIL
+            reason = f"技能组 {group.group_id} 缺少必备技能：{'、'.join(absent)}。"
+        elif adjacent_names or unverified:
+            result = UNKNOWN
+            reason = f"技能组 {group.group_id} 存在相近技能或缺少证据，待人工复核。"
+        else:
+            result = FAIL
+            reason = f"技能组 {group.group_id} 未满足全部必备技能。"
+    else:
+        if direct_names:
+            result = PASS
+            reason = f"技能组 {group.group_id} 至少一项直接命中且有证据。"
+        elif adjacent_names or unverified:
+            result = UNKNOWN
+            reason = f"技能组 {group.group_id} 仅相近命中或缺少证据，待人工复核。"
+        else:
+            result = FAIL
+            reason = f"技能组 {group.group_id} 未命中任何必备技能。"
+
+    return HardConditionResult(
+        rule_id=f"SKILL-GROUP-{group.group_id}",
+        type="skill_group",
+        result=result,
+        expected=required_skills,
+        actual=[*direct_names, *adjacent_names],
+        evidence_ids=evidence_ids,
+        reason=reason,
+    )
 
 
 def evaluate_hard_conditions(
@@ -460,6 +603,29 @@ def evaluate_hard_conditions(
                 reason=reason,
             )
         )
+
+    required_groups = [
+        group
+        for group in job.skill_groups
+        if group.weight > 0 and not group.group_id.upper().startswith("PREF-")
+    ]
+    if required_groups:
+        matches_by_skill = {
+            normalize_skill(match.skill): match for match in match_skills(candidate, job)
+        }
+        declared_names = _declared_skill_names(candidate)
+        for group in required_groups:
+            group_result = _skill_group_result(
+                candidate,
+                group,
+                matches_by_skill,
+                declared_names,
+            )
+            results.append(group_result)
+            if group_result.result == FAIL:
+                mandatory_states.append(FAIL)
+            elif group_result.result == UNKNOWN:
+                mandatory_states.append(UNKNOWN)
 
     if FAIL in mandatory_states:
         eligibility = ScreeningEligibility.REJECTED

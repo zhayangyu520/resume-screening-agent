@@ -45,7 +45,7 @@ def _collect_evidence(candidate: RankingCandidateView) -> list[EvidenceRef]:
         *candidate.certificates,
     ]
     for item in items_with_evidence:
-        for evidence in item.evidence:
+        for evidence in getattr(item, "evidence", []):
             if evidence.evidence_id not in seen:
                 seen.add(evidence.evidence_id)
                 unique.append(evidence)
@@ -60,8 +60,14 @@ def _ranking_reasons(
     """生成简短、确定性的中文排序理由，不含任何敏感属性。"""
     reasons: list[str] = []
     for condition in hard_conditions:
-        if condition.type and "学历" in str(condition.type):
-            reasons.append("学历" + ("满足要求" if condition.result == "pass" else "待核验"))
+        condition_type = str(condition.type).lower()
+        if "education" in condition_type or "学历" in condition_type:
+            if condition.result == "pass":
+                reasons.append("学历满足要求")
+            elif condition.result == "unknown":
+                reasons.append("学历待核验")
+            else:
+                reasons.append("学历不满足要求")
         if condition.result == "fail":
             reasons.append(f"{condition.rule_id}未达标")
     direct = [m.skill for m in skill_matches if m.status == "direct"]
@@ -72,9 +78,7 @@ def _ranking_reasons(
         reasons.append(f"{'、'.join(adjacent[:3])}相近命中")
     if not reasons:
         verdict = (
-            "硬性条件全部通过"
-            if eligibility == ScreeningEligibility.ELIGIBLE
-            else "需人工复核"
+            "硬性条件全部通过" if eligibility == ScreeningEligibility.ELIGIBLE else "需人工复核"
         )
         reasons.append(verdict)
     return reasons[:5]

@@ -27,7 +27,7 @@ from app.services.llm_gateway import (
 from .jd_prompt import SYSTEM_PROMPT, build_jd_user_prompt
 from .jd_validator import validate_jd_staging, validate_parsed_jd
 
-DEGREE_LEVELS = {"高中": 1, "大专": 1, "本科": 2, "硕士": 3, "博士": 4}
+DEGREE_LEVELS = {"高中": 0, "大专": 1, "本科": 2, "硕士": 3, "博士": 4}
 GROUP_PATTERN = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*)\s*[（(]([^）)]+)[）)]\s*[：:]\s*(.+)$")
 
 

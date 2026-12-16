@@ -28,12 +28,12 @@ def _only(result, rule_id):
 
 def test_education_pass_fail_unknown():
     jd = job(hard=[rule("edu", "education", "gte", "本科")])
-    # pass：本科(3) >= 本科(3)
+    # pass：本科(2) >= 本科(2)
     passed = evaluate_hard_conditions(
         candidate("C1", education_items=[education("本科")]), jd
     )
     assert _only(passed, "edu").result == PASS
-    # fail：大专(2) < 本科(3)
+    # fail：大专(1) < 本科(2)
     failed = evaluate_hard_conditions(
         candidate("C2", education_items=[education("大专")]), jd
     )
