@@ -1,0 +1,67 @@
+import { apiClient } from './client';
+import type {
+  QueueQuery,
+  ReviewQueuePage,
+  ReviewActionRequest,
+  ReviewActionResponse,
+  ResolveUnknownRequest,
+  HumanDispositionRequest,
+  InterviewQuestionCreateRequest,
+  InterviewQuestionUpdateRequest,
+  ReviewCommentCreateRequest,
+  ReviewCommentUpdateRequest,
+  ReviewPageData,
+  ReviewDetail,
+  ReviewAuditEvent,
+  ScreeningResult,
+} from './types';
+
+const code = encodeURIComponent;
+export async function getReviewQueue(params: QueueQuery) {
+  return (await apiClient.get<ReviewQueuePage>('/review-queue', { params })).data;
+}
+export async function resolveUnknown(resultId: string, payload: ResolveUnknownRequest) {
+  return (await apiClient.post<unknown>('/screening-results/' + code(resultId) + '/resolve-unknown', payload))
+    .data;
+}
+export async function submitReviewAction(payload: ReviewActionRequest) {
+  return (await apiClient.post<ReviewActionResponse>('/review-actions', payload)).data;
+}
+export async function setHumanDisposition(resultId: string, payload: HumanDispositionRequest) {
+  return (
+    await apiClient.post<unknown>('/screening-results/' + code(resultId) + '/human-disposition', payload)
+  ).data;
+}
+// 批量、更新及评语响应尚未冻结。校验后才能进入页面状态。
+export async function createInterviewQuestions(payload: InterviewQuestionCreateRequest) {
+  return (await apiClient.post<unknown>('/interview-questions', payload)).data;
+}
+export async function updateInterviewQuestion(questionId: string, payload: InterviewQuestionUpdateRequest) {
+  return (await apiClient.patch<unknown>('/interview-questions/' + code(questionId), payload)).data;
+}
+export async function createReviewComment(payload: ReviewCommentCreateRequest) {
+  return (await apiClient.post<unknown>('/review-comments', payload)).data;
+}
+export async function updateReviewComment(commentId: string, payload: ReviewCommentUpdateRequest) {
+  return (await apiClient.patch<unknown>('/review-comments/' + code(commentId), payload)).data;
+}
+
+export async function getReviewDetail(task_code: string, candidate: string) {
+  return (await apiClient.get<ReviewDetail>('/candidates/' + code(candidate), { params: { task_code } }))
+    .data;
+}
+export async function getTaskAudit(task_code: string, page: number) {
+  return (
+    await apiClient.get<ReviewPageData<ReviewAuditEvent>>('/audit-logs', {
+      params: { task_code, page, page_size: 20 },
+    })
+  ).data;
+}
+export async function getTaskResults(task: string, page: number) {
+  return (
+    await apiClient.get<ReviewPageData<ScreeningResult> & { task_id: string }>(
+      '/screening-tasks/' + code(task) + '/results',
+      { params: { page, page_size: 20 } },
+    )
+  ).data;
+}
