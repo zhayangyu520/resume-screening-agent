@@ -139,3 +139,17 @@ $ .venv/Scripts/python.exe -m pytest -q
 - [x] 未提交密钥或真实个人信息；
 - [x] 共享契约变更已获得批准（未变更共享契约）；
 - [x] 完成记录与代码一致。
+## 13. 技术负责人合并后补记（2026-12-16）
+
+- PR #20 已合并，合并提交为 `3ae1ab9`。
+- 合并后技术负责人提交加固补丁 `7658f34`：
+  - PATCH 面试题校验 `evidence_ids` 必须属于当前结果；
+  - PATCH 面试题校验 `jd_requirement_ids` 必须属于当前 JD；
+  - recruiter 不得修改已审批的面试题和评语；
+  - 修复 `services/reviews.py` 的 7 个 mypy 类型问题。
+- 加固后验证：
+  - `ruff check` 通过；
+  - `mypy app/services/reviews.py app/api/v1/routes/reviews.py app/schemas/review.py`：`Success: no issues found in 3 source files`；
+  - 定向复核/面试测试：`42 passed in 9.27s`；
+  - 合并后完整后端回归：`162 passed in 63.61s (0:01:03)`。
+- 测试全过程已追加到 `docs/project/测试记录/测试执行总表.md`（T-20261216-26 至 T-20261216-29）。

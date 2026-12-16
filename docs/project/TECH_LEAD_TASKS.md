@@ -84,4 +84,5 @@ TL-12 始终保留，随时接管无人认领或无法完成的内容。
 - TL-07-01 筛选任务 Worker 执行链：阶段完成（`00cd23a`；离线 SQLite + 20 份真实演示数据、真实 Docker Compose API E2E 均通过；真实 Worker 单次筛选约 3.07s）。
 - TL-10-01 轻量 trace_id 全链路：已完成（`11f0996`；HTTP → 审计 → Agent 事件 → Celery → Worker → LLM 日志贯通；真实 Compose trace_id E2E 通过；`120 passed in 50.66s`）。
 - TL-10-02 真实性能基线：阶段完成（`6f2a3a4`；真实 Compose + mock 20 份简历：首响 228.41ms、Worker 1101ms、Agent 62.40ms、search_jobs 10ms；单次基线，非并发 SLA）。
-- 下一步：连续采样 3–5 次求中位数/P95，用测试 Key 做一次 LLM_MODE=real 对照；推动 WP-07/WP-08、WP-09-B/WP-09、WP-11，并做浏览器 E2E。
+- WP-09-B 复核与面试后端 API：已合并并加固（PR #20 合并提交 `3ae1ab9`，加固 `7658f34`；42 项复核/面试定向测试、162 项全量测试通过）。
+- 下一步：Review/合并 WP-07 #21、WP-08 #22、WP-09 #19；连续采样性能并做浏览器 E2E；推动 WP-11。
