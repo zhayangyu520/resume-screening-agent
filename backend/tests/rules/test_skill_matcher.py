@@ -64,3 +64,15 @@ def test_dedup_across_groups_and_coefficients():
 def test_normalize_skill_is_stable():
     assert normalize_skill("  Spring_Boot ") == "spring boot"
     assert normalize_skill("spring-boot") == normalize_skill("Spring Boot")
+
+
+def test_explicit_adjacent_context_is_not_treated_as_direct():
+    """抽取器标为“相近技能”的同名技能只能判 adjacent，不能误判 direct。"""
+    jd = job(groups=[group("g1", ["TypeScript"])])
+    cand = candidate(
+        "C1",
+        skills=[skill("TypeScript", context="相近技能", ev=evidence("E1"))],
+    )
+    item = _first(match_skills(cand, jd), "TypeScript")
+    assert item.status == SkillMatchStatus.ADJACENT
+    assert item.evidence_ids == ["E1"]

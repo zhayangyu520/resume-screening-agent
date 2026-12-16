@@ -349,3 +349,15 @@ def test_validate_resume_parsed_rejects_nonexistent_evidence() -> None:
         assert any("引用的原文不存在" in issue for issue in exc.issues)
     else:
         raise AssertionError("不存在的证据引用必须被拒绝")
+
+
+def test_missing_experience_start_date_is_partial_not_success() -> None:
+    """工作经历缺少开始日期时应保留其他字段，但解析状态降为 partial。"""
+    text = MARKDOWN_RESUME.replace("2021-07 至 2024-06", "日期缺失")
+    document = parse_document("resume-missing-date.md", text.encode("utf-8"))
+
+    resume = extract_resume(document, "RV-MISSING-DATE")
+
+    assert resume.experiences[0].company == "云岚科技（虚构）"
+    assert "experiences[0].start_date" in resume.missing_fields
+    assert resume.parse_status == ParseStatus.PARTIAL

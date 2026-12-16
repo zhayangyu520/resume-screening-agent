@@ -226,6 +226,10 @@ def _compute_missing_fields(resume: ResumeParsed) -> list[str]:
             missing.append(f"experiences[{index}].company")
         if _is_blank(exp_item.title):
             missing.append(f"experiences[{index}].title")
+        # 工作开始日期是计算全职年限的必要字段；缺失时保留可抽取内容，
+        # 但把解析状态降为 partial，避免把“日期没抽出来”误报为完整成功。
+        if _is_blank(exp_item.start_date):
+            missing.append(f"experiences[{index}].start_date")
     if not resume.projects:
         missing.append("projects")
     for index, proj_item in enumerate(resume.projects):
@@ -239,9 +243,18 @@ def _compute_missing_fields(resume: ResumeParsed) -> list[str]:
 
 
 def _compute_parse_status(resume: ResumeParsed, missing_fields: list[str]) -> ParseStatus:
+    """根据关键能力字段完整性计算解析状态。
+
+    `partial` 不仅代表教育/技能为空，也代表工作开始日期缺失：这类记录仍可保留
+    用于人工补录，但不能在年限判断中被当作完整数据直接得出“不满足”。
+    """
     if not resume.education and not resume.skills:
         return ParseStatus.FAILED
-    if "education" in missing_fields or "skills" in missing_fields:
+    has_missing_experience_date = any(
+        field.startswith("experiences[") and field.endswith(".start_date")
+        for field in missing_fields
+    )
+    if "education" in missing_fields or "skills" in missing_fields or has_missing_experience_date:
         return ParseStatus.PARTIAL
     return ParseStatus.SUCCESS
 

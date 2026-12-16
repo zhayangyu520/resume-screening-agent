@@ -27,7 +27,7 @@ from app.schemas.contracts import (
     SkillRuleGroup,
 )
 from app.services.rules.skill_aliases import classify_alias, normalize_skill
-from app.services.rules.skill_matcher import match_skills
+from app.services.rules.skill_matcher import is_adjacent_context, match_skills
 
 # 三态结果字面量（契约中 HardConditionResult.result 为 str 字段）。
 PASS = "pass"
@@ -121,16 +121,20 @@ def fulltime_intervals(
 
     Returns:
         (合并后的 [(start, end), ...] 区间列表, 是否存在日期缺失标志)。
-        区间端点均为含端点的月份序号。存在无法解析起止日期的全职经历时，
-        第二个返回值为 True，调用方应据此返回 unknown。
+        区间端点均为含端点的月份序号。全职日期缺失，或非全职经历开始日期缺失时，
+        第二个返回值为 True，调用方应据此保守返回 unknown。
     """
     raw: list[tuple[int, int]] = []
     has_missing = False
     for exp in candidate.experiences:
-        if not _is_fulltime(exp.employment_type):
-            continue
         start = parse_month(exp.start_date)
         end = parse_month(exp.end_date)
+        if not _is_fulltime(exp.employment_type):
+            # 实习/兼职虽不计入全职年限，但开始日期也缺失时属于解析不完整；
+            # 此时不能把 0 年当作确定事实，应保守返回 unknown 交人工确认。
+            if start is None:
+                has_missing = True
+            continue
         if start is None or end is None:
             has_missing = True
             continue
@@ -386,12 +390,21 @@ def _skill_result(
 
     for req in required_names:
         direct_hits = [
-            item for name, item in declared if normalize_skill(name) == normalize_skill(req)
+            item
+            for name, item in declared
+            if normalize_skill(name) == normalize_skill(req)
+            and not is_adjacent_context(getattr(item, "context", None))
         ]
         adjacent_hits = [
             item
             for name, item in declared
-            if classify_alias(req, name) and normalize_skill(name) != normalize_skill(req)
+            if (
+                (
+                    normalize_skill(name) == normalize_skill(req)
+                    and is_adjacent_context(getattr(item, "context", None))
+                )
+                or (classify_alias(req, name) and normalize_skill(name) != normalize_skill(req))
+            )
         ]
         hits = direct_hits or adjacent_hits
         credible = [

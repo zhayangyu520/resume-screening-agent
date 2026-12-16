@@ -1,0 +1,8 @@
+system_version: "0.1.0"
+rule_version: "rules-v1"
+weight_version: "weights-v1"
+prompt_version: "resume-extract-v1+jd-parse-v1"
+
+data_dir: "data"
+labels_file: "data/evaluations/labels.jsonl"
+reports_dir: "evaluation/reports"

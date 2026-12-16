@@ -16,6 +16,7 @@ from tests.rules.fixtures import (
     education,
     evidence,
     experience,
+    group,
     job,
     rule,
     skill,
@@ -147,3 +148,26 @@ def test_learning_intent_not_treated_as_skill_pass():
     jd = job(hard=[rule("skill", "skill", "any_of", "Java")])
     weak = candidate("C1", skills=[skill("Java", context="了解过", ev=evidence("E1"))])
     assert _only(evaluate_hard_conditions(weak, jd), "skill").result == UNKNOWN
+
+
+def test_explicit_adjacent_context_makes_all_of_group_unknown():
+    """G1 全部必备技能中有一项仅标为相近技能时，all_of 结果应为 unknown。"""
+    jd = job(groups=[group("g1", ["React", "TypeScript"])])
+    cand = candidate(
+        "C1",
+        skills=[
+            skill("React", context="直接证据技能", ev=evidence("E1")),
+            skill("TypeScript", context="相近技能", ev=evidence("E2")),
+        ],
+    )
+    result = evaluate_hard_conditions(cand, jd)
+    condition = next(c for c in result.conditions if c.rule_id == "SKILL-GROUP-g1")
+    assert condition.result == UNKNOWN
+
+
+def test_missing_date_on_internship_stays_unknown_not_fail():
+    """实习不计全职，但日期缺失时仍应保守返回 unknown，避免误淘汰。"""
+    jd = job(hard=[rule("exp", "experience_years", "gte", 1)])
+    incomplete_intern = experience("实习", None, None, employment_type="internship")
+    result = evaluate_hard_conditions(candidate("C1", experiences=[incomplete_intern]), jd)
+    assert _only(result, "exp").result == UNKNOWN

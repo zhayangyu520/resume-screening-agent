@@ -37,6 +37,17 @@ _LEARNING_INTENT_KEYWORDS = (
     "familiar with",
 )
 
+# 抽取器会把简历原文中的“相近技能”分区保留到 SkillItem.context。
+# 如果只看技能名，TypeScript 等与 JD 同名的词会被误当成直接掌握；
+# 因此规则层必须同时尊重这个来源标记。
+_ADJACENT_CONTEXT_MARKERS = ("相近技能", "同族技能", "adjacent")
+
+
+def is_adjacent_context(context: str | None) -> bool:
+    """判断技能声明的上下文是否明确来自“相近技能”分区。"""
+    text = (context or "").lower()
+    return any(marker in text for marker in _ADJACENT_CONTEXT_MARKERS)
+
 
 def _has_credible_evidence(item: object) -> bool:
     """判断一个技能声明是否带有可信证据（非空 evidence 且非纯学习意愿）。"""
@@ -77,12 +88,16 @@ def _match_one_skill(required: str, candidate: RankingCandidateView) -> SkillMat
     direct_hits = [
         (name, ctx, obj, src)
         for name, ctx, obj, src in declarations
-        if req and normalize_skill(name) == req
+        if req and normalize_skill(name) == req and not is_adjacent_context(ctx)
     ]
     adjacent_hits = [
         (name, ctx, obj, src)
         for name, ctx, obj, src in declarations
-        if req and classify_alias(required, name) and normalize_skill(name) != req
+        if req
+        and (
+            (normalize_skill(name) == req and is_adjacent_context(ctx))
+            or (normalize_skill(name) != req and classify_alias(required, name))
+        )
     ]
 
     # 证据充分的正向命中才算 direct/adjacent。
