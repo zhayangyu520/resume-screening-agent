@@ -13,6 +13,136 @@ export interface JobSummary {
   updated_at: string;
 }
 
+/** 创建岗位请求体，对应 POST /jobs。 */
+export interface JobCreateRequest {
+  title: string;
+  jd_raw: string;
+}
+
+/** JD 结构化结果中的单条硬性规则（WP-07 只展示后端已解析的字段，不自行构造）。 */
+export interface RuleConditionView {
+  rule_id: string;
+  type: string;
+  value?: unknown;
+  description?: string | null;
+}
+
+/** JD 技能规则组。 */
+export interface SkillRuleGroupView {
+  group_name?: string | null;
+  all_of: string[];
+  any_of: string[];
+}
+
+/** 岗位详情，对应 GET /jobs/{job_id}；parsed_jd 可能为 null（WP-04 未接入）。 */
+export interface JobDetail extends JobSummary {
+  parsed_jd?: {
+    job_id: string;
+    version_no: number;
+    title?: string | null;
+    hard_conditions: RuleConditionView[];
+    skill_groups: SkillRuleGroupView[];
+    soft_requirements: string[];
+    missing_fields?: string[];
+    parse_status?: string;
+    evidence?: EvidenceRef[];
+  } | null;
+}
+
+/** JD 版本，对应 GET/POST /jobs/{job_id}/versions。 */
+export interface JobVersion {
+  job_code: string;
+  version_no: number;
+  jd_raw: string;
+  parsed_jd?: JobDetail['parsed_jd'];
+  rule_version: string;
+  is_active: boolean;
+  created_by: string;
+  created_at: string;
+}
+
+/** 创建简历批次响应，对应 POST /resume-batches（当前请求体传 {}）。 */
+export interface ResumeBatch {
+  id: number;
+  batch_code: string;
+  job_id: number | null;
+  created_by: number;
+  status: string;
+}
+
+/** 筛选任务版本快照，对应 TaskStatusResponse.snapshot。 */
+export interface TaskSnapshot {
+  job_version_id: string;
+  resume_batch_id: string;
+  model_version: string;
+  prompt_version: string;
+  rule_version: string;
+  weight_version: string;
+  input_hash: string;
+}
+
+/** 筛选任务状态，对应 GET /screening-tasks/{task_id}。 */
+export type TaskStatus =
+  | 'queued'
+  | 'running'
+  | 'waiting_review'
+  | 'completed'
+  | 'completed_with_errors'
+  | 'failed'
+  | 'cancelled';
+
+export interface TaskStatusResponse {
+  task_id: string;
+  status: TaskStatus;
+  /** 后端为 0–1 小数，页面展示百分比时乘以 100。 */
+  progress: number;
+  snapshot: TaskSnapshot;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** 创建筛选任务请求体，对应 POST /screening-tasks。 */
+export interface ScreeningTaskCreate {
+  job_code: string;
+  job_version_no: number;
+  batch_code: string;
+  weight_profile_id: string;
+  idempotency_key: string;
+}
+
+/** 原文证据引用，对应后端 EvidenceRef。 */
+export interface EvidenceRef {
+  evidence_id: string;
+  field_path: string;
+  quote: string;
+  page_no?: number | null;
+  paragraph_no?: number | null;
+  char_start?: number | null;
+  char_end?: number | null;
+  source_file_hash?: string | null;
+  source_type?: string;
+}
+
+/** 从后端错误响应中提取 detail；不读取请求头或令牌，避免敏感信息进入 UI。 */
+export function apiErrorMessage(error: unknown, fallback = '请求失败，请稍后重试'): string {
+  if (typeof error === 'object' && error !== null && 'response' in error) {
+    const detail = (error as { response?: { data?: { detail?: unknown } } }).response?.data?.detail;
+    if (typeof detail === 'string' && detail.length > 0) return detail;
+  }
+  return fallback;
+}
+
+/** 判断是否为 403 无权限错误。 */
+export function isForbidden(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'response' in error &&
+    (error as { response?: { status?: number } }).response?.status === 403
+  );
+}
+
 export interface ScreeningResult {
   result_id: string;
   task_id: string;
