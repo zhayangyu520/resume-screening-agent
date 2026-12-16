@@ -66,6 +66,8 @@ class ScreeningResult(IdMixin, TimestampMixin, Base):
     project_score: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
     evidence_coverage: Mapped[float] = mapped_column(Numeric(4, 3), default=0.0, nullable=False)
     ranking_reasons_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    skill_matches_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    hard_conditions_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
     profile_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 

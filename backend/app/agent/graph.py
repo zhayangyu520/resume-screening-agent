@@ -1,64 +1,491 @@
-"""招聘 Copilot Agent 的 LangGraph 流程骨架：当前使用规则进行意图分类，后续接入真实模型。"""
+"""招聘 Copilot Agent 的 LangGraph：意图识别、参数抽取、权限校验、工具执行和回答组织。"""
 
 from __future__ import annotations
 
+import re
+from time import perf_counter
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from app.schemas.contracts import AgentIntent
+from app.agent.executors import execute_read_tool
+from app.agent.tools import TOOLS_BY_NAME
+from app.schemas.contracts import AgentIntent, ToolResult, ToolStatus
+
+MAX_DECISION_STEPS = 8
+MAX_TOOL_CALLS = 12
+
+JOB_CODE_PATTERN = re.compile(r"JOB-[A-Za-z0-9-]+")
+BATCH_CODE_PATTERN = re.compile(r"BATCH-[A-Za-z0-9-]+")
+TASK_CODE_PATTERN = re.compile(r"TASK-[A-Za-z0-9-]+")
+CANDIDATE_CODE_PATTERN = re.compile(r"CAND-[A-Za-z0-9-]+")
 
 
 class AgentGraphState(TypedDict, total=False):
+    """Agent 单轮请求状态；数据库会话和当前用户只在进程内传递，不进入响应。"""
+
     message: str
     context: dict[str, Any]
     intent: str
     tool_name: str | None
-    step_count: int
+    arguments: dict[str, Any]
+    validation_error: str | None
+    tool_result: dict[str, Any] | None
     answer: str
+    evidence_ids: list[str]
+    requires_confirmation: bool
+    step_count: int
+    tool_call_count: int
+    tool_duration_ms: int | None
+    db: Any
+    user: Any
+    on_tool_start: Any
+    on_tool_complete: Any
+    tool_invocation_id: int | None
+
+
+def _codes(pattern: re.Pattern[str], message: str) -> list[str]:
+    """提取消息中的业务编码并保序去重。"""
+
+    codes: list[str] = []
+    for match in pattern.findall(message):
+        code = match.upper()
+        if code not in codes:
+            codes.append(code)
+    return codes
+
+
+def _extract_limit(message: str) -> int | None:
+    """从“前 3 名 / 3 条 / limit=3”等表达中提取返回数量。"""
+
+    for pattern in (r"前\s*(\d+)", r"(\d+)\s*(?:名|个|条|位)", r"limit\s*[=:]\s*(\d+)"):
+        match = re.search(pattern, message, flags=re.IGNORECASE)
+        if match:
+            return max(1, min(50, int(match.group(1))))
+    return None
+
+
+def _extract_keyword(message: str) -> str | None:
+    """从“搜索 Java 岗位”等短语中提取岗位搜索关键词。"""
+
+    patterns = (
+        r"(?:搜索|查找|查|找)(?:一下)?\s*([A-Za-z0-9\u4e00-\u9fff+#._ -]{1,40}?)(?:岗位|职位)",
+        r"(?:岗位|职位)(?:搜索|查找)?[：:]\s*([^\s，。]{1,40})",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, message)
+        if match:
+            keyword = match.group(1).strip()
+            if keyword:
+                return keyword
+    return None
 
 
 def classify_intent(state: AgentGraphState) -> dict[str, Any]:
-    """根据用户消息识别 Agent 意图并选择候选工具；当前为无模型依赖的规则骨架。"""
-    message = state.get("message", "")
-    if "筛选" in message or "简历" in message:
-        intent = AgentIntent.START_SCREENING
-        tool = "start_screening"
-    elif "排名" in message or "前几" in message:
-        intent = AgentIntent.QUERY_RANKINGS
-        tool = "get_rankings"
-    elif "为什么" in message or "解释" in message:
-        intent = AgentIntent.EXPLAIN_CANDIDATE
-        tool = "explain_candidate"
-    elif "面试题" in message:
-        intent = AgentIntent.GENERATE_INTERVIEW_QUESTIONS
-        tool = "generate_interview_questions"
-    elif "审计" in message:
-        intent = AgentIntent.GET_AUDIT_LOG
-        tool = "get_audit_log"
+    """根据自然语言和线程上下文识别业务意图并选择候选工具。"""
+
+    message = str(state.get("message") or "").strip()
+    context = state.get("context") or {}
+    lower = message.lower()
+
+    if any(keyword in message for keyword in ("面试题", "面试问题")):
+        intent, tool = AgentIntent.GENERATE_INTERVIEW_QUESTIONS, "generate_interview_questions"
+    elif any(keyword in message for keyword in ("评语", "评价草稿")):
+        intent, tool = AgentIntent.GENERATE_COMMENT_DRAFT, "generate_comment_draft"
+    elif any(keyword in message for keyword in ("调整顺序", "重新排序", "手动排序")):
+        intent, tool = AgentIntent.MANUAL_REORDER, "manual_reorder"
+    elif any(keyword in message for keyword in ("审计", "操作记录")):
+        intent, tool = AgentIntent.GET_AUDIT_LOG, "get_audit_log"
+    elif any(keyword in message for keyword in ("对比", "比较")):
+        intent, tool = AgentIntent.COMPARE_CANDIDATES, "compare_candidates"
+    elif any(keyword in message for keyword in ("为什么", "解释", "原因")):
+        intent, tool = AgentIntent.EXPLAIN_CANDIDATE, "explain_candidate"
+    elif any(
+        keyword in message for keyword in ("排名", "排序结果", "前几", "候选人列表")
+    ) or re.search(r"前\s*\d+", message):
+        intent, tool = AgentIntent.QUERY_RANKINGS, "get_rankings"
+    elif any(keyword in message for keyword in ("候选人详情", "候选人信息", "查看候选人")):
+        intent, tool = AgentIntent.GET_CANDIDATE_DETAIL, "get_candidate_detail"
+    elif any(keyword in message for keyword in ("任务状态", "筛选进度", "任务进度", "跑完")):
+        intent, tool = AgentIntent.GET_TASK_STATUS, "get_task_status"
+    elif any(keyword in message for keyword in ("岗位详情", "职位详情", "JD详情")):
+        intent, tool = AgentIntent.GET_JOB, "get_job"
+    elif any(
+        keyword in lower for keyword in ("搜索岗位", "查找岗位", "查岗位", "有哪些岗位", "岗位列表")
+    ):
+        intent, tool = AgentIntent.SEARCH_JOBS, "search_jobs"
+    elif "岗位" in message or "职位" in message:
+        if context.get("job_id") and any(
+            keyword in message for keyword in ("详情", "信息", "介绍")
+        ):
+            intent, tool = AgentIntent.GET_JOB, "get_job"
+        elif any(keyword in message for keyword in ("搜索", "查找", "查", "找", "列表")):
+            intent, tool = AgentIntent.SEARCH_JOBS, "search_jobs"
+        elif context.get("job_id"):
+            intent, tool = AgentIntent.GET_JOB, "get_job"
+        else:
+            intent, tool = AgentIntent.SEARCH_JOBS, "search_jobs"
+    elif "筛选" in message:
+        intent, tool = AgentIntent.START_SCREENING, "start_screening"
+    elif any(keyword in message for keyword in ("继续", "然后呢", "刚才", "这个")) and context:
+        if context.get("task_id"):
+            intent, tool = AgentIntent.GET_TASK_STATUS, "get_task_status"
+        elif context.get("candidate_code"):
+            intent, tool = AgentIntent.GET_CANDIDATE_DETAIL, "get_candidate_detail"
+        elif context.get("job_id"):
+            intent, tool = AgentIntent.GET_JOB, "get_job"
+        else:
+            intent, tool = AgentIntent.UNKNOWN, None
     else:
-        intent = AgentIntent.UNKNOWN
-        tool = None
-    return {"intent": intent.value, "tool_name": tool, "step_count": state.get("step_count", 0) + 1}
+        intent, tool = AgentIntent.UNKNOWN, None
+
+    return {
+        "intent": intent.value,
+        "tool_name": tool,
+        "step_count": int(state.get("step_count") or 0) + 1,
+    }
+
+
+def extract_arguments(state: AgentGraphState) -> dict[str, Any]:
+    """从当前消息和线程上下文中抽取工具参数。"""
+
+    tool_name = state.get("tool_name")
+    message = str(state.get("message") or "")
+    context = state.get("context") or {}
+
+    job_codes = _codes(JOB_CODE_PATTERN, message)
+    task_codes = _codes(TASK_CODE_PATTERN, message)
+    candidate_codes = _codes(CANDIDATE_CODE_PATTERN, message)
+    batch_codes = _codes(BATCH_CODE_PATTERN, message)
+
+    job_id = (job_codes[0] if job_codes else None) or context.get("job_id")
+    task_id = (task_codes[0] if task_codes else None) or context.get("task_id")
+    candidate_code = (candidate_codes[0] if candidate_codes else None) or context.get(
+        "candidate_code"
+    )
+    batch_code = (batch_codes[0] if batch_codes else None) or context.get("batch_code")
+    job_version_no = context.get("job_version_no")
+    if job_version_no is None:
+        version_match = re.search(r"(?:v|第)\s*(\d+)\s*版?", message, flags=re.IGNORECASE)
+        if version_match:
+            job_version_no = int(version_match.group(1))
+    weight_profile_id = context.get("weight_profile_id")
+
+    arguments: dict[str, Any] = {}
+    if tool_name == "search_jobs":
+        limit = _extract_limit(message)
+        keyword = _extract_keyword(message)
+        if keyword:
+            arguments["keyword"] = keyword
+        if limit is not None:
+            arguments["limit"] = min(limit, 20)
+    elif tool_name == "get_job":
+        if job_id:
+            arguments["job_id"] = job_id
+    elif tool_name in {"get_task_status", "get_rankings"}:
+        if task_id:
+            arguments["task_id"] = task_id
+        if tool_name == "get_rankings":
+            arguments["limit"] = _extract_limit(message) or 10
+    elif tool_name in {"get_candidate_detail", "explain_candidate"}:
+        if candidate_code:
+            arguments["candidate_code"] = candidate_code
+        if task_id:
+            arguments["task_id"] = task_id
+    elif tool_name == "compare_candidates":
+        if candidate_codes:
+            arguments["candidate_codes"] = candidate_codes[:5]
+        if task_id:
+            arguments["task_id"] = task_id
+    elif tool_name == "get_audit_log":
+        if task_id:
+            arguments["task_id"] = task_id
+        limit = _extract_limit(message)
+        if limit is not None:
+            arguments["page_size"] = min(limit, 50)
+    elif tool_name == "start_screening":
+        if job_id:
+            arguments["job_code"] = job_id
+        if batch_code:
+            arguments["batch_code"] = str(batch_code).upper()
+        if job_version_no is not None:
+            arguments["job_version_no"] = int(job_version_no)
+        if weight_profile_id:
+            arguments["weight_profile_id"] = str(weight_profile_id)
+    elif tool_name in {
+        "resolve_unknown",
+        "manual_reorder",
+        "generate_interview_questions",
+        "generate_comment_draft",
+    }:
+        if job_id:
+            arguments["job_id"] = job_id
+        if task_id:
+            arguments["task_id"] = task_id
+        if candidate_code:
+            arguments["candidate_code"] = candidate_code
+
+    return {
+        "arguments": arguments,
+        "step_count": int(state.get("step_count") or 0) + 1,
+    }
+
+
+def validate_arguments(state: AgentGraphState) -> dict[str, Any]:
+    """校验工具是否存在、必填参数、权限和循环预算。"""
+
+    tool_name = state.get("tool_name")
+    if not tool_name:
+        return {"validation_error": None}
+
+    tool = TOOLS_BY_NAME.get(tool_name)
+    if tool is None:
+        return {"validation_error": f"未知工具：{tool_name}"}
+
+    step_count = int(state.get("step_count") or 0)
+    if step_count > MAX_DECISION_STEPS:
+        return {"validation_error": "Agent 决策步数超过上限，请缩小问题范围。"}
+
+    tool_call_count = int(state.get("tool_call_count") or 0)
+    if tool_call_count >= MAX_TOOL_CALLS:
+        return {"validation_error": "单会话工具调用次数超过上限。"}
+
+    arguments = state.get("arguments") or {}
+    required = tool.input_schema.get("required") or []
+    missing = [field for field in required if not arguments.get(field)]
+    if missing:
+        return {"validation_error": f"缺少必要参数：{', '.join(missing)}。"}
+
+    if tool_name == "get_audit_log":
+        user = state.get("user")
+        role = getattr(user, "role", None)
+        role_value = getattr(role, "value", role)
+        if role_value not in {"reviewer", "admin"}:
+            return {"validation_error": "当前角色无权查询审计日志。"}
+
+    return {"validation_error": None}
+
+
+def execute_tool(state: AgentGraphState) -> dict[str, Any]:
+    """执行只读工具；写工具只返回人工确认要求，并通过回调记录真实轨迹。"""
+
+    tool_name = state.get("tool_name")
+    if not tool_name:
+        return {}
+
+    arguments = state.get("arguments") or {}
+    task_id = str(arguments.get("task_id") or "") or None
+    tool_call_count = int(state.get("tool_call_count") or 0) + 1
+    on_start = state.get("on_tool_start")
+    on_complete = state.get("on_tool_complete")
+
+    def start_invocation() -> int | None:
+        if callable(on_start):
+            return on_start(tool_name, arguments)
+        return None
+
+    def finish_invocation(
+        invocation_id: int | None,
+        result: ToolResult,
+        duration_ms: int,
+    ) -> None:
+        if invocation_id is not None and callable(on_complete):
+            on_complete(invocation_id, result, duration_ms)
+
+    def build_response(
+        result: ToolResult,
+        duration_ms: int,
+        invocation_id: int | None,
+    ) -> dict[str, Any]:
+        return {
+            "tool_result": result.model_dump(mode="json"),
+            "tool_call_count": tool_call_count,
+            "tool_duration_ms": duration_ms,
+            "tool_invocation_id": invocation_id,
+        }
+
+    validation_error = state.get("validation_error")
+    if validation_error:
+        result = ToolResult(
+            success=False,
+            task_id=task_id,
+            status=ToolStatus.FAILED,
+            message=validation_error,
+        )
+        invocation_id = start_invocation()
+        finish_invocation(invocation_id, result, 0)
+        return build_response(result, 0, invocation_id)
+
+    tool = TOOLS_BY_NAME.get(tool_name)
+    if tool is not None and not tool.read_only:
+        result = ToolResult(
+            success=False,
+            task_id=task_id,
+            status=ToolStatus.WAITING_CONFIRMATION,
+            requires_human_confirmation=True,
+            message="该操作属于写操作，需要人工明确确认后才会执行；当前没有修改任何数据。",
+        )
+        invocation_id = start_invocation()
+        finish_invocation(invocation_id, result, 0)
+        return build_response(result, 0, invocation_id)
+
+    db = state.get("db")
+    user = state.get("user")
+    if db is None or user is None:
+        result = ToolResult(
+            success=False,
+            task_id=task_id,
+            status=ToolStatus.FAILED,
+            message="当前 Agent 未连接业务数据库，无法执行查询工具。",
+        )
+        invocation_id = start_invocation()
+        finish_invocation(invocation_id, result, 0)
+        return build_response(result, 0, invocation_id)
+
+    invocation_id = start_invocation()
+    started = perf_counter()
+    result = execute_read_tool(db, user, tool_name, arguments)
+    duration_ms = int((perf_counter() - started) * 1000)
+    finish_invocation(invocation_id, result, duration_ms)
+    return build_response(result, duration_ms, invocation_id)
+
+
+def _format_number(value: Any, digits: int = 1) -> str:
+    """格式化分数或进度，避免回答中出现 None。"""
+
+    try:
+        return f"{float(value):.{digits}f}"
+    except (TypeError, ValueError):
+        return "未知"
+
+
+def _compose_success_answer(tool_name: str, result: ToolResult) -> str:
+    """把结构化 ToolResult 转成可读的中文回答，不暴露完整敏感数据。"""
+
+    data = result.data or {}
+    if tool_name == "get_task_status":
+        progress_value = data.get("progress")
+        try:
+            progress_text = f"{float(progress_value) * 100:.0f}"
+        except (TypeError, ValueError):
+            progress_text = "未知"
+        return (
+            f"任务 {data.get('task_id', '')} 当前状态为 {data.get('status', '未知')}，"
+            f"进度 {progress_text}%。"
+        )
+    if tool_name == "get_rankings":
+        items = data.get("items") or []
+        if not items:
+            return f"任务 {data.get('task_id', '')} 暂无筛选结果。"
+        lines = []
+        for index, item in enumerate(items[:5], start=1):
+            scores = item.get("scores") or {}
+            lines.append(
+                f"{index}. {item.get('candidate_code', '未知候选人')}"
+                f"（{_format_number(scores.get('total_score'))} 分，"
+                f"{item.get('eligibility', '未知状态')}）"
+            )
+        return f"任务 {data.get('task_id', '')} 的结果：" + "；".join(lines) + "。"
+    if tool_name in {"get_candidate_detail", "explain_candidate"}:
+        result_data = data.get("result") if isinstance(data.get("result"), dict) else data
+        code = result_data.get("candidate_code", "未知候选人")
+        eligibility = result_data.get("eligibility", "未知状态")
+        scores = result_data.get("scores") or {}
+        total = _format_number(scores.get("total_score"))
+        if tool_name == "explain_candidate":
+            reasons = "；".join(result_data.get("ranking_reasons") or [])
+            if reasons:
+                return (
+                    f"候选人 {code} 当前状态为 {eligibility}，总分 {total}。主要依据：{reasons}。"
+                )
+        return f"候选人 {code} 当前状态为 {eligibility}，总分 {total}。"
+    if tool_name == "compare_candidates":
+        items = data.get("items") or []
+        lines = []
+        for item in items[:5]:
+            result_data = item.get("result") if isinstance(item.get("result"), dict) else item
+            scores = result_data.get("scores") or {}
+            lines.append(
+                f"{result_data.get('candidate_code', '未知候选人')}"
+                f"（{_format_number(scores.get('total_score'))} 分，"
+                f"{result_data.get('eligibility', '未知状态')}）"
+            )
+        return "候选人对比结果：" + "；".join(lines) + "。"
+    if tool_name == "search_jobs":
+        items = data.get("items") or []
+        if not items:
+            return "当前没有找到匹配岗位。"
+        return (
+            "岗位列表："
+            + "；".join(
+                f"{item.get('job_id', '')}《{item.get('title', '')}》" for item in items[:5]
+            )
+            + "。"
+        )
+    if tool_name == "get_job":
+        return (
+            f"岗位 {data.get('job_id', '')}《{data.get('title', '')}》"
+            f"当前最新版本为 v{data.get('latest_version', 0)}。"
+        )
+    if tool_name == "get_audit_log":
+        items = data.get("items") or []
+        actions = "、".join(str(item.get("action", "")) for item in items[:5])
+        suffix = f"，最近动作：{actions}。" if actions else "。"
+        return f"共查到 {data.get('total', 0)} 条审计记录{suffix}"
+    return result.message
 
 
 def compose_answer(state: AgentGraphState) -> dict[str, Any]:
-    """根据意图生成占位回答；真实业务服务接入后由工具结果组织答案。"""
-    intent = state.get("intent", AgentIntent.UNKNOWN.value)
-    if intent == AgentIntent.UNKNOWN.value:
-        answer = "当前没有识别出可执行意图，请补充岗位、任务或候选人信息。"
+    """根据工具结果生成面向用户的回答。"""
+
+    intent_value = state.get("intent", AgentIntent.UNKNOWN.value)
+    tool_name = state.get("tool_name")
+    tool_result_data = state.get("tool_result")
+    if not tool_name or tool_result_data is None:
+        if intent_value == AgentIntent.UNKNOWN.value:
+            answer = "当前没有识别出可执行意图，请补充岗位、任务或候选人编号。"
+        else:
+            answer = "当前没有生成有效工具结果，请补充必要参数后重试。"
+        return {
+            "answer": answer,
+            "evidence_ids": [],
+            "requires_confirmation": False,
+        }
+
+    result = ToolResult.model_validate(tool_result_data)
+    if result.requires_human_confirmation:
+        answer = (
+            f"工具 {tool_name} 属于写操作，需要人工明确确认后才会执行；"
+            "当前没有创建任务、调整排序或保存任何草稿。"
+        )
+    elif result.success:
+        answer = _compose_success_answer(tool_name, result)
+        if result.evidence_ids and "证据" not in answer:
+            answer += f" 已关联 {len(result.evidence_ids)} 条原文证据。"
     else:
-        answer = f"已识别意图：{intent}；当前骨架未调用真实业务服务。"
-    return {"answer": answer}
+        answer = result.message
+
+    return {
+        "answer": answer,
+        "evidence_ids": result.evidence_ids,
+        "requires_confirmation": result.requires_human_confirmation,
+    }
 
 
 def build_agent_graph():
-    """构建并编译 Agent 状态图，明确 classify_intent 到 compose_answer 的固定流向。"""
+    """构建并编译 Agent 主图，保持固定节点顺序和可解释的边界。"""
+
     graph = StateGraph(AgentGraphState)
     graph.add_node("classify_intent", classify_intent)
+    graph.add_node("extract_arguments", extract_arguments)
+    graph.add_node("validate_arguments", validate_arguments)
+    graph.add_node("execute_tool", execute_tool)
     graph.add_node("compose_answer", compose_answer)
     graph.add_edge(START, "classify_intent")
-    graph.add_edge("classify_intent", "compose_answer")
+    graph.add_edge("classify_intent", "extract_arguments")
+    graph.add_edge("extract_arguments", "validate_arguments")
+    graph.add_edge("validate_arguments", "execute_tool")
+    graph.add_edge("execute_tool", "compose_answer")
     graph.add_edge("compose_answer", END)
     return graph.compile()
 

@@ -1,6 +1,12 @@
 """ORM 模型统一导出，导入本模块即可注册所有表到 Base.metadata。"""
 
-from app.models.agent import AgentMessage, AgentThread, ConfirmationToken, ToolInvocation
+from app.models.agent import (
+    AgentEvent,
+    AgentMessage,
+    AgentThread,
+    ConfirmationToken,
+    ToolInvocation,
+)
 from app.models.audit import AuditEvent
 from app.models.base import Base
 from app.models.job import Job, JobVersion
@@ -17,6 +23,7 @@ from app.models.screening import Evidence, ScreeningResult, ScreeningTask
 from app.models.user import User
 
 __all__ = [
+    "AgentEvent",
     "AgentMessage",
     "AgentThread",
     "AuditEvent",

@@ -90,3 +90,19 @@ class ConfirmationToken(IdMixin, Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class AgentEvent(IdMixin, Base):
+    """Agent 线程事件日志：用于 SSE 顺序推送、断线重连和事件回放。"""
+
+    __tablename__ = "agent_events"
+    __table_args__ = (Index("ix_agent_events_thread_id_id", "thread_id", "id"),)
+
+    thread_id: Mapped[int] = mapped_column(
+        ForeignKey("agent_threads.id", ondelete="CASCADE"), nullable=False
+    )
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )

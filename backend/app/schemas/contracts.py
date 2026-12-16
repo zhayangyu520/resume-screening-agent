@@ -98,9 +98,12 @@ class UserRole(StrEnum):
 class AgentIntent(StrEnum):
     """招聘 Copilot Agent 支持的业务意图。"""
 
+    SEARCH_JOBS = "search_jobs"
+    GET_JOB = "get_job"
     START_SCREENING = "start_screening"
     GET_TASK_STATUS = "get_task_status"
     QUERY_RANKINGS = "query_rankings"
+    GET_CANDIDATE_DETAIL = "get_candidate_detail"
     EXPLAIN_CANDIDATE = "explain_candidate"
     COMPARE_CANDIDATES = "compare_candidates"
     GENERATE_INTERVIEW_QUESTIONS = "generate_interview_questions"
@@ -490,11 +493,26 @@ class ToolDefinition(APIModel):
 
 
 class AgentContext(APIModel):
-    """Agent 当前页面上下文，只允许岗位、任务和候选人编号。"""
+    """Agent 当前页面上下文；只允许业务编码和确认筛选所需参数。"""
 
     job_id: str | None = None
     task_id: str | None = None
     candidate_code: str | None = None
+    batch_code: str | None = None
+    job_version_no: int | None = Field(default=None, ge=1)
+    weight_profile_id: str | None = Field(default=None, min_length=1, max_length=32)
+
+
+class PendingConfirmation(APIModel):
+    """写操作确认卡片信息；confirmation_token 只通过当前响应返回。"""
+
+    action: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    summary: str
+    impact: str
+    reversible: bool = False
+    confirmation_token: str | None = None
+    expires_at: datetime | None = None
 
 
 class AgentMessageRequest(APIModel):
@@ -513,6 +531,103 @@ class AgentMessageResponse(APIModel):
     tool_name: str | None = None
     requires_confirmation: bool = False
     evidence_ids: list[str] = Field(default_factory=list)
+    pending_confirmation: PendingConfirmation | None = None
+
+
+class ConfirmationCreateRequest(APIModel):
+    """为已预览的写操作创建一次性确认令牌。"""
+
+    thread_id: str = Field(min_length=1, max_length=64)
+    action: str = Field(min_length=1, max_length=64)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class ConfirmationIssueResponse(APIModel):
+    """确认令牌响应，包含服务端规范化后的参数和过期时间。"""
+
+    confirmation_token: str
+    action: str
+    arguments: dict[str, Any]
+    summary: str
+    impact: str
+    reversible: bool
+    expires_at: datetime
+
+
+class ConfirmationExecuteRequest(APIModel):
+    """确认执行请求；arguments 必须与创建令牌时的参数完全一致。"""
+
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class ConfirmationExecuteResponse(APIModel):
+    """确认执行结果。"""
+
+    success: bool
+    action: str
+    task_id: str | None = None
+    status: ToolStatus
+    message: str
+    data: dict[str, Any] | None = None
+
+
+class AgentThreadContext(APIModel):
+    """Agent 线程当前业务上下文。"""
+
+    job_id: str | None = None
+    task_id: str | None = None
+    candidate_code: str | None = None
+
+
+class AgentMessageHistoryItem(APIModel):
+    """会话历史中的一条脱敏消息。"""
+
+    message_code: str
+    role: str
+    content: str
+    intent: str | None = None
+    tool_name: str | None = None
+    created_at: datetime
+
+
+class AgentToolInvocationHistoryItem(APIModel):
+    """会话历史中的一次脱敏工具调用轨迹。"""
+
+    invocation_code: str
+    tool_name: str
+    arguments_masked: dict[str, Any] | None = None
+    result_masked: dict[str, Any] | None = None
+    status: str
+    duration_ms: int | None = None
+    error_code: str | None = None
+    created_at: datetime
+
+
+class AgentConfirmationHistoryItem(APIModel):
+    """最近一次写操作确认状态；不包含原始确认令牌。"""
+
+    confirmation_id: str
+    action: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    summary: str
+    impact: str
+    reversible: bool = False
+    expires_at: datetime | None = None
+    status: str
+
+
+class AgentThreadDetail(APIModel):
+    """页面刷新后恢复 Agent 抽屉所需的线程、消息、工具和确认历史。"""
+
+    thread_id: str
+    status: str
+    context: AgentThreadContext
+    created_at: datetime
+    updated_at: datetime
+    latest_event_id: int = 0
+    messages: list[AgentMessageHistoryItem] = Field(default_factory=list)
+    tool_invocations: list[AgentToolInvocationHistoryItem] = Field(default_factory=list)
+    latest_confirmation: AgentConfirmationHistoryItem | None = None
 
 
 class ErrorDetail(APIModel):
