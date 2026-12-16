@@ -1,0 +1,431 @@
+"""筛选任务执行器：串起 WP-02 解析、WP-03 抽取、WP-04 JD 和 WP-05 排序并落库。"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from pydantic import ValidationError
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.storage import read_bytes
+from app.models.job import Job, JobVersion
+from app.models.resume import Resume, ResumeBatch, ResumeVersion, StoredFile
+from app.models.screening import Evidence, ScreeningTask
+from app.models.screening import ScreeningResult as ScreeningResultRow
+from app.schemas.contracts import (
+    HumanDisposition,
+    ParsedJD,
+    ParseStatus,
+    RankingCandidateView,
+    ResumeParsed,
+    ScreeningEligibility,
+    ScreeningResult,
+    TaskStatus,
+)
+from app.services.audit import record_audit_event
+from app.services.extraction import extract_resume
+from app.services.extraction.resume_prompt import PROMPT_VERSION as RESUME_PROMPT_VERSION
+from app.services.jd import parse_jd
+from app.services.parsing import parse_document
+from app.services.rules import rank_candidates
+
+
+@dataclass(frozen=True)
+class ScreeningRunSummary:
+    """Worker 执行摘要，不包含简历原文或敏感信息。"""
+
+    task_code: str
+    status: str
+    total: int
+    completed: int
+    failed: int
+    result_count: int
+
+
+def _candidate_code(file: StoredFile) -> str:
+    """由文件业务编号生成稳定的候选人编码，保证 Worker 重试不重复建人。"""
+
+    return f"CAND-{file.file_code}"
+
+
+def _get_or_create_resume_version(
+    db: Session,
+    file: StoredFile,
+) -> tuple[Resume, ResumeVersion]:
+    """按文件找到或创建候选人和版本 1，支持任务重试复用已解析结果。"""
+
+    if file.batch_id is None:
+        raise ValueError("文件未关联简历批次")
+    candidate_code = _candidate_code(file)
+    resume = db.scalar(select(Resume).where(Resume.candidate_code == candidate_code))
+    if resume is None:
+        resume = Resume(
+            candidate_code=candidate_code,
+            batch_id=file.batch_id,
+            current_version_no=1,
+        )
+        db.add(resume)
+        db.flush()
+    version = db.scalar(
+        select(ResumeVersion).where(
+            ResumeVersion.resume_id == resume.id,
+            ResumeVersion.version_no == resume.current_version_no,
+        )
+    )
+    if version is None:
+        version = ResumeVersion(
+            resume_id=resume.id,
+            version_no=resume.current_version_no,
+            source_file_id=file.id,
+            parsed_json=None,
+            parse_status="pending",
+            missing_fields_json=None,
+            model_version=settings.llm_model,
+            prompt_version=RESUME_PROMPT_VERSION,
+        )
+        db.add(version)
+        db.flush()
+    return resume, version
+
+
+def _existing_parsed(version: ResumeVersion) -> ResumeParsed | None:
+    """只有已经完成解析的版本才复用，失败版本允许 Worker 重试。"""
+
+    if not isinstance(version.parsed_json, dict):
+        return None
+    if version.parse_status not in {
+        ParseStatus.SUCCESS.value,
+        ParseStatus.PARTIAL.value,
+        ParseStatus.NEEDS_MANUAL_REVIEW.value,
+    }:
+        return None
+    try:
+        return ResumeParsed.model_validate(version.parsed_json)
+    except ValidationError:
+        return None
+
+
+def _mark_resume_failed(db: Session, version: ResumeVersion, reason: str) -> None:
+    """记录单份简历解析失败；不把底层异常文本或简历正文写入数据库。"""
+
+    version.parsed_json = None
+    version.parse_status = ParseStatus.FAILED.value
+    version.missing_fields_json = ["parse_failed"]
+    version.model_version = settings.llm_model
+    version.prompt_version = RESUME_PROMPT_VERSION
+    db.flush()
+
+
+def _load_resume(
+    db: Session,
+    file: StoredFile,
+    *,
+    file_reader: Callable[[str], bytes],
+) -> tuple[Resume, ResumeVersion, ResumeParsed | None, str | None]:
+    """读取 MinIO 文件并执行 WP-02/WP-03；已有版本则直接复用。"""
+
+    resume, version = _get_or_create_resume_version(db, file)
+    existing = _existing_parsed(version)
+    if existing is not None:
+        return resume, version, existing, None
+
+    try:
+        content = file_reader(file.object_key)
+    except Exception as exc:  # 对象存储失败应在单候选人级别降级为人工复核
+        _mark_resume_failed(db, version, f"file_read_failed:{type(exc).__name__}")
+        return resume, version, None, "file_read_failed"
+
+    try:
+        document = parse_document(file.original_name, content)
+        parsed = extract_resume(document, f"{resume.candidate_code}:v{version.version_no}")
+    except Exception as exc:
+        _mark_resume_failed(db, version, f"parse_failed:{type(exc).__name__}")
+        return resume, version, None, "parse_failed"
+
+    version.parsed_json = parsed.model_dump(mode="json")
+    version.parse_status = parsed.parse_status.value
+    version.missing_fields_json = parsed.missing_fields
+    version.model_version = settings.llm_model
+    version.prompt_version = RESUME_PROMPT_VERSION
+    db.flush()
+    if parsed.parse_status == ParseStatus.FAILED:
+        return resume, version, None, "parse_failed"
+    return resume, version, parsed, None
+
+
+def _candidate_view(
+    resume: Resume,
+    version: ResumeVersion,
+    parsed: ResumeParsed,
+) -> RankingCandidateView:
+    """把 ResumeParsed 投影为只含能力字段的 RankingCandidateView。"""
+
+    return RankingCandidateView(
+        candidate_code=resume.candidate_code,
+        resume_version_id=f"{resume.candidate_code}:v{version.version_no}",
+        education=parsed.education,
+        experiences=parsed.experiences,
+        projects=parsed.projects,
+        skills=parsed.skills,
+        certificates=parsed.certificates,
+    )
+
+
+def _manual_review_result(task: ScreeningTask, candidate_code: str) -> ScreeningResult:
+    """解析失败的候选人进入人工复核，不参与正常打分和排序。"""
+
+    return ScreeningResult(
+        result_id=f"RESULT-MANUAL-{candidate_code}-{task.task_code}",
+        task_id=task.task_code,
+        candidate_code=candidate_code,
+        eligibility=ScreeningEligibility.REVIEW_REQUIRED,
+        human_disposition=HumanDisposition.UNREVIEWED,
+        scores=None,
+        evidence_coverage=0.0,
+        skill_matches=[],
+        hard_conditions=[],
+        ranking_reasons=["简历解析失败，需人工复核"],
+        profile_summary=None,
+        evidence=[],
+    )
+
+
+def _sort_key(result: ScreeningResult) -> tuple[float, float, float, str]:
+    total = result.scores.total_score if result.scores else -1.0
+    experience = result.scores.experience_score if result.scores else -1.0
+    return (-total, -result.evidence_coverage, -experience, result.candidate_code)
+
+
+def _safe_job(job_version: JobVersion, db: Session) -> ParsedJD:
+    """读取任务冻结的 ParsedJD；旧数据没有 JSON 时按原文重新解析但只用于本次执行。"""
+
+    job = db.get(Job, job_version.job_id)
+    if job is None:
+        raise ValueError("岗位不存在")
+    if isinstance(job_version.parsed_jd_json, dict):
+        try:
+            return ParsedJD.model_validate(job_version.parsed_jd_json)
+        except ValidationError:
+            pass
+    return parse_jd(
+        job_version.jd_raw,
+        job_id=job.job_code,
+        version_no=job_version.version_no,
+    )
+
+
+def _remap_result_items(
+    items: list[Any],
+    evidence_id_map: dict[str, str],
+) -> list[dict[str, Any]]:
+    """把结果明细中的原始 EV 编号替换为数据库证据编号。"""
+
+    output: list[dict[str, Any]] = []
+    for item in items:
+        data = item.model_dump(mode="json")
+        data["evidence_ids"] = [
+            evidence_id_map.get(evidence_id, evidence_id)
+            for evidence_id in data.get("evidence_ids", [])
+        ]
+        output.append(data)
+    return output
+
+
+def _persist_results(
+    db: Session,
+    task: ScreeningTask,
+    results: list[ScreeningResult],
+    version_by_candidate: dict[str, ResumeVersion],
+) -> None:
+    """重写任务结果和证据，保证 Worker 重试幂等且证据编号可回查。"""
+
+    db.execute(delete(Evidence).where(Evidence.task_id == task.id))
+    db.execute(delete(ScreeningResultRow).where(ScreeningResultRow.task_id == task.id))
+    db.flush()
+
+    for result in results:
+        version = version_by_candidate[result.candidate_code]
+        scores = result.scores
+        row = ScreeningResultRow(
+            task_id=task.id,
+            resume_version_id=version.id,
+            candidate_code=result.candidate_code,
+            eligibility=result.eligibility.value,
+            human_disposition=result.human_disposition.value,
+            total_score=scores.total_score if scores else None,
+            skill_score=scores.skill_score if scores else None,
+            experience_score=scores.experience_score if scores else None,
+            project_score=scores.project_score if scores else None,
+            evidence_coverage=result.evidence_coverage,
+            ranking_reasons_json=result.ranking_reasons,
+            skill_matches_json=[],
+            hard_conditions_json=[],
+            profile_summary=result.profile_summary,
+        )
+        db.add(row)
+        db.flush()
+
+        evidence_id_map: dict[str, str] = {}
+        for ref in result.evidence:
+            evidence_row = Evidence(
+                task_id=task.id,
+                result_id=row.id,
+                field_key=ref.field_path,
+                quote=ref.quote,
+                page_no=ref.page_no,
+                paragraph_no=ref.paragraph_no,
+                char_start=ref.char_start,
+                char_end=ref.char_end,
+                source_file_id=version.source_file_id,
+                source_file_hash=ref.source_file_hash,
+                source_type=ref.source_type.value,
+            )
+            db.add(evidence_row)
+            db.flush()
+            evidence_id_map[ref.evidence_id] = f"EVID-{evidence_row.id}"
+
+        row.skill_matches_json = _remap_result_items(result.skill_matches, evidence_id_map)
+        row.hard_conditions_json = _remap_result_items(result.hard_conditions, evidence_id_map)
+        db.flush()
+
+
+def _summary_for_existing(task: ScreeningTask, db: Session) -> ScreeningRunSummary:
+    count = int(
+        db.scalar(
+            select(func.count())
+            .select_from(ScreeningResultRow)
+            .where(ScreeningResultRow.task_id == task.id)
+        )
+        or 0
+    )
+    failed = int(
+        db.scalar(
+            select(func.count())
+            .select_from(ScreeningResultRow)
+            .where(
+                ScreeningResultRow.task_id == task.id,
+                ScreeningResultRow.eligibility == ScreeningEligibility.REVIEW_REQUIRED.value,
+                ScreeningResultRow.total_score.is_(None),
+            )
+        )
+        or 0
+    )
+    return ScreeningRunSummary(
+        task_code=task.task_code,
+        status=task.status,
+        total=count,
+        completed=count - failed,
+        failed=failed,
+        result_count=count,
+    )
+
+
+def execute_screening_task(
+    db: Session,
+    task_id: int,
+    *,
+    file_reader: Callable[[str], bytes] = read_bytes,
+) -> ScreeningRunSummary:
+    """执行一次筛选任务：解析、抽取、排序、落库，并返回执行摘要。"""
+
+    task = db.get(ScreeningTask, task_id)
+    if task is None:
+        raise ValueError("筛选任务不存在")
+    if task.status in {TaskStatus.COMPLETED.value, TaskStatus.COMPLETED_WITH_ERRORS.value}:
+        return _summary_for_existing(task, db)
+
+    task.status = TaskStatus.RUNNING.value
+    task.progress = 0.05
+    task.error_message = None
+    db.commit()
+
+    try:
+        job_version = db.get(JobVersion, task.job_version_id)
+        batch = db.get(ResumeBatch, task.resume_batch_id)
+        if job_version is None or batch is None:
+            raise ValueError("任务关联的岗位版本或简历批次不存在")
+
+        parsed_jd = _safe_job(job_version, db)
+        files = list(
+            db.scalars(
+                select(StoredFile).where(StoredFile.batch_id == batch.id).order_by(StoredFile.id)
+            )
+        )
+        total_files = len(files)
+        views: list[RankingCandidateView] = []
+        version_by_candidate: dict[str, ResumeVersion] = {}
+        manual_results: list[ScreeningResult] = []
+        failed_codes: set[str] = set()
+
+        for index, file in enumerate(files, start=1):
+            resume, version, parsed, failure = _load_resume(
+                db,
+                file,
+                file_reader=file_reader,
+            )
+            version_by_candidate[resume.candidate_code] = version
+            if parsed is None:
+                failed_codes.add(resume.candidate_code)
+                manual_results.append(_manual_review_result(task, resume.candidate_code))
+            else:
+                views.append(_candidate_view(resume, version, parsed))
+            task.progress = 0.05 + 0.75 * (index / max(total_files, 1))
+            db.flush()
+
+        ranked = rank_candidates(views, parsed_jd, task_id=task.task_code) if views else []
+        all_results = sorted([*ranked, *manual_results], key=_sort_key)
+        _persist_results(db, task, all_results, version_by_candidate)
+
+        failed_count = len(failed_codes)
+        task.status = (
+            TaskStatus.COMPLETED_WITH_ERRORS.value if failed_count else TaskStatus.COMPLETED.value
+        )
+        task.progress = 1.0
+        task.error_message = (
+            f"{failed_count} 份简历解析失败，已转人工复核" if failed_count else None
+        )
+        db.flush()
+        record_audit_event(
+            db,
+            actor_id=task.created_by,
+            action=(
+                "screening_task.completed_with_errors"
+                if failed_count
+                else "screening_task.completed"
+            ),
+            entity_type="screening_task",
+            entity_id=task.task_code,
+            task_id=task.id,
+            input_hash=task.input_hash,
+            detail_json={
+                "total": total_files,
+                "completed": total_files - failed_count,
+                "failed": failed_count,
+                "results": len(all_results),
+            },
+            model_version=task.model_version,
+            prompt_version=task.prompt_version,
+            rule_version=task.rule_version,
+            commit=False,
+        )
+        db.commit()
+        return ScreeningRunSummary(
+            task_code=task.task_code,
+            status=task.status,
+            total=total_files,
+            completed=total_files - failed_count,
+            failed=failed_count,
+            result_count=len(all_results),
+        )
+    except Exception as exc:
+        db.rollback()
+        failed_task = db.get(ScreeningTask, task_id)
+        if failed_task is not None:
+            failed_task.status = TaskStatus.FAILED.value
+            failed_task.error_message = f"筛选任务执行失败：{type(exc).__name__}"
+            db.commit()
+        raise

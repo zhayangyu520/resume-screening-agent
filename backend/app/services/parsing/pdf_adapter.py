@@ -7,7 +7,7 @@ from io import BytesIO
 import pdfplumber
 import pymupdf
 
-from app.schemas.contracts import ParsedDocument, ParsedTable
+from app.schemas.contracts import DocumentBlock, ParsedDocument, ParsedTable
 
 from .base import DocumentAdapter, DocumentParseError, append_block, normalize_text
 
@@ -77,11 +77,12 @@ class PdfDocumentAdapter(DocumentAdapter):
             document.close()
             raise DocumentParseError("corrupted_file", "PDF 文件没有可用页面")
 
-        blocks = []
+        blocks: list[DocumentBlock] = []
         cursor = 0
         image_count = 0
         try:
-            for page_index, page in enumerate(document, start=1):
+            for page_index in range(1, page_count + 1):
+                page = document.load_page(page_index - 1)
                 image_count += len(page.get_images(full=True))
                 raw_blocks = []
                 for raw in page.get_text("blocks", sort=False):

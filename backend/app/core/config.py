@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     jwt_access_ttl_minutes: int = 30
     jwt_refresh_ttl_days: int = 7
 
+    task_dispatch_enabled: bool = True
     llm_mode: Literal["mock", "real"] = "mock"
     llm_base_url: str = "https://api.deepseek.com"
     llm_api_key: str = ""
