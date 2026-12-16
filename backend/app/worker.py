@@ -67,6 +67,9 @@ def run_screening_task(self, task_id: int) -> dict:
             "completed": summary.completed,
             "failed": summary.failed,
             "result_count": summary.result_count,
+            "duration_ms": summary.duration_ms,
+            "resume_pipeline_ms": summary.resume_pipeline_ms,
+            "rank_persist_ms": summary.rank_persist_ms,
             "trace_id": trace_id,
         }
     except Exception:

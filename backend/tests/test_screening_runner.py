@@ -9,6 +9,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.config import settings
 from app.models import Base
+from app.models.audit import AuditEvent
 from app.models.job import Job, JobVersion
 from app.models.resume import Resume, ResumeBatch, ResumeVersion, StoredFile
 from app.models.screening import Evidence, ScreeningResult, ScreeningTask
@@ -175,6 +176,9 @@ def test_worker_executes_full_pipeline_and_persists_evidence_text(db_session) ->
     assert summary.result_count == 2
     assert task.status == TaskStatus.COMPLETED.value
     assert task.progress == 1.0
+    assert summary.duration_ms >= 0
+    assert summary.resume_pipeline_ms >= 0
+    assert summary.rank_persist_ms >= 0
 
     resumes = list(db_session.scalars(select(Resume)))
     versions = list(db_session.scalars(select(ResumeVersion)))
@@ -230,6 +234,14 @@ def test_worker_marks_single_resume_failure_and_completes_with_errors(db_session
     assert failed_item.eligibility.value == "review_required"
     assert failed_item.scores is None
     assert "简历解析失败" in failed_item.ranking_reasons[0]
+    completed_audit = db_session.scalar(
+        select(AuditEvent).where(
+            AuditEvent.task_id == task.id,
+            AuditEvent.action == "screening_task.completed_with_errors",
+        )
+    )
+    assert completed_audit is not None
+    assert completed_audit.detail_json["duration_ms"] >= 0
 
 
 def test_create_task_dispatches_to_celery_when_enabled(db_session, monkeypatch) -> None:

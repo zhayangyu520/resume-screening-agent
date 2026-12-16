@@ -106,6 +106,7 @@ def test_x_request_id_is_backward_compatible_and_missing_header_generates_trace(
     assert trace_id.startswith("TRC-")
     assert len(trace_id) == 20
     assert generated.headers["x-request-id"] == trace_id
+    assert float(generated.headers["x-process-time-ms"]) >= 0
 
 
 def test_audit_and_agent_events_use_current_trace_id(db_session) -> None:
@@ -198,5 +199,6 @@ def test_worker_task_reads_trace_id_from_celery_headers(monkeypatch) -> None:
         "closed": True,
     }
     assert result["trace_id"] == trace_id
+    assert result["duration_ms"] == 0
     assert get_trace_id() is None
     assert get_request_id() is None

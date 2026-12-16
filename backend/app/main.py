@@ -1,6 +1,7 @@
 """FastAPI 应用入口：负责 CORS、生命周期初始化、MinIO bucket 创建和统一路由挂载。"""
 
 from contextlib import asynccontextmanager
+from time import perf_counter
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -47,11 +48,14 @@ def _resolve_trace_id(request: Request) -> str:
 
 @app.middleware("http")
 async def trace_id_middleware(request: Request, call_next):
+    started_at = perf_counter()
     trace_id = _resolve_trace_id(request)
     trace_token = set_trace_id(trace_id)
     request_token = set_request_id(trace_id)
     try:
         response = await call_next(request)
+        elapsed_ms = max(0.0, (perf_counter() - started_at) * 1000)
+        response.headers["X-Process-Time-Ms"] = f"{elapsed_ms:.2f}"
         response.headers["X-Trace-ID"] = trace_id
         response.headers["X-Request-ID"] = trace_id
         return response
