@@ -1,4 +1,4 @@
-"""岗位与 JD 版本接口：全部基于 MySQL 持久化。"""
+"""岗位与 JD 版本接口：全部基于 MySQL 持久化，规则修改创建新版本。"""
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -16,10 +16,12 @@ from app.schemas.contracts import (
     ParsedJD,
     UserRole,
 )
+from app.schemas.jd import JobRulesUpdateRequest, JobRulesVersionResponse
 from app.services.jobs import (
     JobServiceError,
     create_job,
     create_job_version,
+    create_rule_version,
     get_job_by_code,
     get_latest_version,
     get_latest_version_no,
@@ -89,7 +91,7 @@ def create_job_record(
     current_user: CurrentUser = Depends(write_roles),
     db: Session = Depends(get_db),
 ) -> JobDetail:
-    """创建岗位并生成版本 1 的 JD。"""
+    """创建岗位并生成、解析版本 1 的 JD。"""
 
     job, _ = create_job(db, title=payload.title, jd_raw=payload.jd_raw, created_by=current_user.id)
     return _job_detail(db, job)
@@ -132,7 +134,7 @@ def create_job_version_record(
     current_user: CurrentUser = Depends(write_roles),
     db: Session = Depends(get_db),
 ) -> JobVersionResponse:
-    """创建新的 JD 版本；旧版本和历史任务保持不变。"""
+    """创建并解析新的 JD 版本；旧版本和历史任务保持不变。"""
 
     try:
         job, version = create_job_version(
@@ -141,3 +143,31 @@ def create_job_version_record(
     except JobServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     return _job_version_response(db, job, version)
+
+
+@router.post(
+    "/{job_id}/versions/{version_no}/rules",
+    response_model=JobRulesVersionResponse,
+    status_code=201,
+)
+def update_job_rules_record(
+    job_id: str,
+    version_no: int,
+    payload: JobRulesUpdateRequest,
+    current_user: CurrentUser = Depends(write_roles),
+    db: Session = Depends(get_db),
+) -> JobRulesVersionResponse:
+    """修改规则配置并生成新版本；旧版本、旧任务快照不变。"""
+
+    try:
+        job, version, change_summary = create_rule_version(
+            db,
+            job_code=job_id,
+            source_version_no=version_no,
+            payload=payload,
+            created_by=current_user.id,
+        )
+    except JobServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    response = _job_version_response(db, job, version)
+    return JobRulesVersionResponse(**response.model_dump(), change_summary=change_summary)
