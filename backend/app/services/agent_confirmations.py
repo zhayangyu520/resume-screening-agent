@@ -158,6 +158,8 @@ def _normalize_start_screening_arguments(
     if raw_version in (None, ""):
         job_version_no = get_latest_version_no(db, job.id)
     else:
+        if isinstance(raw_version, bool) or not isinstance(raw_version, (int, str)):
+            raise AgentConfirmationError("job_version_no 必须是正整数。", 422)
         try:
             job_version_no = int(raw_version)
         except (TypeError, ValueError) as exc:

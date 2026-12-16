@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.request_context import get_trace_id, new_trace_id
 from app.models.job import Job, JobVersion
 from app.models.resume import ResumeBatch
 from app.models.screening import Evidence, ScreeningTask
@@ -81,7 +82,11 @@ def _dispatch_screening_task(task_id: int) -> None:
     try:
         from app.worker import run_screening_task
 
-        run_screening_task.delay(task_id)
+        trace_id = get_trace_id() or new_trace_id()
+        run_screening_task.apply_async(
+            args=[task_id],
+            headers={"trace_id": trace_id},
+        )
     except Exception as exc:
         raise TaskServiceError(
             "任务已创建但派发 Worker 失败，请稍后使用相同幂等键重试",

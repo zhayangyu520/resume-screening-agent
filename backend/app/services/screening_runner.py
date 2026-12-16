@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -11,6 +12,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.request_context import get_trace_id
 from app.core.storage import read_bytes
 from app.models.job import Job, JobVersion
 from app.models.resume import Resume, ResumeBatch, ResumeVersion, StoredFile
@@ -32,6 +34,8 @@ from app.services.extraction.resume_prompt import PROMPT_VERSION as RESUME_PROMP
 from app.services.jd import parse_jd
 from app.services.parsing import parse_document
 from app.services.rules import rank_candidates
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -333,11 +337,13 @@ def execute_screening_task(
     """执行一次筛选任务：解析、抽取、排序、落库，并返回执行摘要。"""
 
     task = db.get(ScreeningTask, task_id)
+    trace_id = get_trace_id()
     if task is None:
         raise ValueError("筛选任务不存在")
     if task.status in {TaskStatus.COMPLETED.value, TaskStatus.COMPLETED_WITH_ERRORS.value}:
         return _summary_for_existing(task, db)
 
+    logger.info("screening task started task_id=%s trace_id=%s", task_id, trace_id)
     task.status = TaskStatus.RUNNING.value
     task.progress = 0.05
     task.error_message = None
@@ -413,6 +419,13 @@ def execute_screening_task(
             commit=False,
         )
         db.commit()
+        logger.info(
+            "screening task completed task_code=%s status=%s results=%s trace_id=%s",
+            task.task_code,
+            task.status,
+            len(all_results),
+            trace_id,
+        )
         return ScreeningRunSummary(
             task_code=task.task_code,
             status=task.status,

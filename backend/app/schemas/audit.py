@@ -13,6 +13,7 @@ class AuditEventResponse(APIModel):
     actor_username: str | None = None
     action: str
     request_id: str | None = None
+    trace_id: str | None = None
     task_id: int | None = None
     task_code: str | None = None
     entity_type: str | None = None

@@ -12,6 +12,7 @@ from openai import OpenAI
 from pydantic import ValidationError
 
 from app.core.config import Settings, settings
+from app.core.request_context import get_trace_id
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -158,7 +159,8 @@ def generate_validated_json(
             message = str(exc) or type(exc).__name__
             errors.append(message)
             logger.warning(
-                "结构化输出校验失败 attempt=%s error=%s raw_length=%s",
+                "结构化输出校验失败 trace_id=%s attempt=%s error=%s raw_length=%s",
+                get_trace_id(),
                 attempt + 1,
                 message,
                 len(last_raw or ""),

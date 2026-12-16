@@ -1,8 +1,22 @@
 """Celery Worker 入口：健康检查和筛选任务执行。"""
 
+from __future__ import annotations
+
+import logging
+
 from celery import Celery
 
 from app.core.config import settings
+from app.core.request_context import (
+    get_trace_id,
+    new_trace_id,
+    reset_request_id,
+    reset_trace_id,
+    set_request_id,
+    set_trace_id,
+)
+
+logger = logging.getLogger(__name__)
 
 celery_app = Celery("resume_screening", broker=settings.redis_url, backend=settings.redis_url)
 celery_app.conf.update(
@@ -23,16 +37,29 @@ def ping() -> str:
     return "pong"
 
 
-@celery_app.task(name="screening.run_task")
-def run_screening_task(task_id: int) -> dict:
+@celery_app.task(bind=True, name="screening.run_task")
+def run_screening_task(self, task_id: int) -> dict:
     """Celery 入口：执行筛选任务并在独立数据库会话中落库。"""
 
     from app.db.session import SessionLocal
     from app.services.screening_runner import execute_screening_task
 
+    headers = getattr(self.request, "headers", None) or {}
+    raw_trace_id = headers.get("trace_id") or get_trace_id() or new_trace_id()
+    trace_id = str(raw_trace_id).strip() or new_trace_id()
+    trace_token = set_trace_id(trace_id)
+    request_token = set_request_id(trace_id)
+
     db = SessionLocal()
     try:
+        logger.info("screening.run_task started task_id=%s trace_id=%s", task_id, trace_id)
         summary = execute_screening_task(db, task_id)
+        logger.info(
+            "screening.run_task finished task_id=%s status=%s trace_id=%s",
+            task_id,
+            summary.status,
+            trace_id,
+        )
         return {
             "task_code": summary.task_code,
             "status": summary.status,
@@ -40,6 +67,12 @@ def run_screening_task(task_id: int) -> dict:
             "completed": summary.completed,
             "failed": summary.failed,
             "result_count": summary.result_count,
+            "trace_id": trace_id,
         }
+    except Exception:
+        logger.exception("screening.run_task failed task_id=%s trace_id=%s", task_id, trace_id)
+        raise
     finally:
         db.close()
+        reset_request_id(request_token)
+        reset_trace_id(trace_token)

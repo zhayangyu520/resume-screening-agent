@@ -233,12 +233,23 @@ def test_worker_marks_single_resume_failure_and_completes_with_errors(db_session
 
 
 def test_create_task_dispatches_to_celery_when_enabled(db_session, monkeypatch) -> None:
-    user, job, _, batch, _ = _seed(db_session)
-    dispatched: list[int] = []
     from app import worker
+    from app.core.request_context import get_trace_id, reset_trace_id, set_trace_id
+
+    user, job, _, batch, _ = _seed(db_session)
+    dispatched: list[dict] = []
+
+    def capture_apply_async(*, args, headers):
+        dispatched.append({"args": args, "headers": headers})
 
     monkeypatch.setattr(settings, "task_dispatch_enabled", True)
-    monkeypatch.setattr(worker.run_screening_task, "delay", dispatched.append)
-    task = _new_task(db_session, user, job, batch)
-    assert dispatched == [task.id]
+    monkeypatch.setattr(worker.run_screening_task, "apply_async", capture_apply_async)
+    trace_id = "TRC-DISPATCH000001"
+    token = set_trace_id(trace_id)
+    try:
+        task = _new_task(db_session, user, job, batch)
+    finally:
+        reset_trace_id(token)
+    assert dispatched == [{"args": [task.id], "headers": {"trace_id": trace_id}}]
+    assert get_trace_id() is None
     assert worker.run_screening_task.name == "screening.run_task"
