@@ -13,6 +13,49 @@ export interface JobSummary {
   updated_at: string;
 }
 
+/** 分数拆解，直接来自后端，不在前端重算。 */
+export interface ScoreBreakdown {
+  skill_score: number;
+  experience_score: number;
+  project_score: number;
+  skill_weight: number;
+  experience_weight: number;
+  project_weight: number;
+  total_score: number;
+}
+
+/** 原文证据引用，对应后端 EvidenceRef。 */
+export interface EvidenceRef {
+  evidence_id: string;
+  field_path: string;
+  quote: string;
+  page_no?: number | null;
+  paragraph_no?: number | null;
+  char_start?: number | null;
+  char_end?: number | null;
+  source_file_hash?: string | null;
+  source_type?: string;
+}
+
+/** 单个技能匹配结论，来自后端。 */
+export interface SkillMatch {
+  skill: string;
+  status: string;
+  evidence_ids: string[];
+  explanation: string;
+}
+
+/** 单条硬性条件结果，来自后端。 */
+export interface HardConditionResult {
+  rule_id: string;
+  type: string;
+  result: string;
+  expected?: string | number | string[] | null;
+  actual?: string | number | string[] | null;
+  evidence_ids: string[];
+  reason: string;
+}
+
 export interface ScreeningResult {
   result_id: string;
   task_id: string;
@@ -20,18 +63,62 @@ export interface ScreeningResult {
   eligibility: Eligibility;
   human_disposition: HumanDisposition;
   evidence_coverage: number;
-  scores?: {
-    total_score: number;
-    skill_score: number;
-    experience_score: number;
-    project_score: number;
-  };
+  scores?: ScoreBreakdown | null;
+  skill_matches?: SkillMatch[];
+  hard_conditions?: HardConditionResult[];
+  ranking_reasons?: string[];
+  profile_summary?: string | null;
+  evidence?: EvidenceRef[];
 }
 
 export interface ResultsResponse {
   task_id: string;
   total: number;
   items: ScreeningResult[];
+  page?: number;
+  page_size?: number;
+}
+
+/** 结构化简历中的通用条目（教育/经历/项目/技能/证书的共同可选字段）。 */
+export interface ResumeItem {
+  [key: string]: unknown;
+  evidence?: EvidenceRef[];
+}
+
+/** 候选人详情响应，对应 GET /candidates/{candidate_code}?task_code=...。 */
+export interface CandidateDetail {
+  result: ScreeningResult;
+  resume: {
+    resume_version_id: string;
+    preferred_city?: string | null;
+    job_intent?: string | null;
+    education: ResumeItem[];
+    experiences: ResumeItem[];
+    projects: ResumeItem[];
+    skills: ResumeItem[];
+    certificates: ResumeItem[];
+    missing_fields?: string[];
+    parse_status?: string;
+  };
+}
+
+/** 从后端错误响应中提取 detail；不读取请求头或令牌，避免敏感信息进入 UI。 */
+export function apiErrorMessage(error: unknown, fallback = '请求失败，请稍后重试'): string {
+  if (typeof error === 'object' && error !== null && 'response' in error) {
+    const detail = (error as { response?: { data?: { detail?: unknown } } }).response?.data?.detail;
+    if (typeof detail === 'string' && detail.length > 0) return detail;
+  }
+  return fallback;
+}
+
+/** 判断是否为 403 无权限错误。 */
+export function isForbidden(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'response' in error &&
+    (error as { response?: { status?: number } }).response?.status === 403
+  );
 }
 
 export interface AgentResponse {

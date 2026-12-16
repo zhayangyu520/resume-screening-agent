@@ -1,37 +1,315 @@
 /**
- * 候选人详情页骨架：展示状态、分数拆解、匹配亮点和待核验项。
+ * 候选人详情页：真实调用 GET /candidates/{candidate_code}?task_code={taskId}。
+ * 只展示安全简历字段与原文证据，不展示/请求姓名、手机、邮箱、性别、年龄、籍贯；
+ * 分数直接取后端 scores，不重算；面试题/评语/复核接口未实现，显示待接入空状态。
  */
 
-import { Card, Descriptions, Progress, Space, Tag, Typography } from 'antd';
-import { useParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import {
+  Alert,
+  Card,
+  Collapse,
+  Descriptions,
+  Empty,
+  List,
+  Progress,
+  Space,
+  Tabs,
+  Tag,
+  Typography,
+} from 'antd';
+import type { ReactNode } from 'react';
+import { useSearchParams, useParams } from 'react-router-dom';
+import { apiClient } from '../api/client';
+import { apiErrorMessage } from '../api/types';
+import type { CandidateDetail, EvidenceRef, ResumeItem, ScreeningResult } from '../api/types';
+import EmptyState from '../components/EmptyState';
+import ErrorState from '../components/ErrorState';
+import LoadingState from '../components/LoadingState';
+import PageHeader from '../components/PageHeader';
+import StatusTag from '../components/StatusTag';
+
+/** 将后端简历条目渲染为可读键值，跳过证据字段（证据在原文证据 Tab 统一展示）。 */
+function renderItem(item: ResumeItem, index: number): ReactNode {
+  const entries = Object.entries(item).filter(
+    ([key, value]) => key !== 'evidence' && value !== null && value !== undefined && value !== '',
+  );
+  return (
+    <Card size="small" key={index} title={`#${index + 1}`}>
+      <Descriptions column={1} size="small" bordered>
+        {entries.map(([key, value]) => (
+          <Descriptions.Item key={key} label={key}>
+            {Array.isArray(value) ? value.join('、') : String(value)}
+          </Descriptions.Item>
+        ))}
+      </Descriptions>
+    </Card>
+  );
+}
+
+function renderItemList(items: ResumeItem[], emptyText: string): ReactNode {
+  return items.length ? (
+    <Space direction="vertical" size={12} style={{ width: '100%' }}>
+      {items.map((item, index) => renderItem(item, index))}
+    </Space>
+  ) : (
+    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyText} />
+  );
+}
+
+/** 原文证据卡片：展示 quote、字段路径、页码、段落、字符范围、来源类型与来源文件哈希。 */
+function EvidenceCard({ evidence }: { evidence: EvidenceRef }) {
+  return (
+    <Card size="small" type="inner" title={<Typography.Text code>{evidence.field_path}</Typography.Text>}>
+      <Space direction="vertical" size={6} style={{ width: '100%' }}>
+        <Typography.Paragraph style={{ marginBottom: 0, whiteSpace: 'pre-wrap' }}>
+          「{evidence.quote}」
+        </Typography.Paragraph>
+        <Space wrap>
+          {evidence.page_no != null && <Tag>第 {evidence.page_no} 页</Tag>}
+          {evidence.paragraph_no != null && <Tag>第 {evidence.paragraph_no} 段</Tag>}
+          {evidence.char_start != null && evidence.char_end != null && (
+            <Tag>字符 {evidence.char_start}–{evidence.char_end}</Tag>
+          )}
+          <Tag color={evidence.source_type === 'human' ? 'blue' : 'default'}>
+            来源：{evidence.source_type ?? 'model'}
+          </Tag>
+        </Space>
+        {evidence.source_file_hash && (
+          <Typography.Text type="secondary" style={{ wordBreak: 'break-all' }}>
+            来源文件哈希：{evidence.source_file_hash}
+          </Typography.Text>
+        )}
+      </Space>
+    </Card>
+  );
+}
 
 export default function CandidatePage() {
-  const { candidateCode } = useParams();
+  const { candidateCode } = useParams<{ candidateCode: string }>();
+  const [searchParams] = useSearchParams();
+  const taskCode = searchParams.get('task_code') ?? '';
+
+  const query = useQuery({
+    queryKey: ['candidate', candidateCode, taskCode],
+    queryFn: async () => {
+      const params = new URLSearchParams();
+      if (taskCode) params.set('task_code', taskCode);
+      const suffix = params.toString() ? `?${params.toString()}` : '';
+      return (await apiClient.get<CandidateDetail>(`/candidates/${candidateCode}${suffix}`)).data;
+    },
+    enabled: Boolean(candidateCode),
+  });
+
+  if (query.isLoading) return <LoadingState tip="正在加载候选人详情…" />;
+  if (query.isError || !query.data) {
+    return (
+      <ErrorState
+        message={apiErrorMessage(query.error, '候选人详情加载失败，请确认任务是否已完成或稍后重试。')}
+        onRetry={() => void query.refetch()}
+      />
+    );
+  }
+
+  const result: ScreeningResult = query.data.result;
+  const resume = query.data.resume;
+  const scores = result.scores;
+  const evidence = result.evidence ?? [];
+
+  const tabItems = [
+    {
+      key: 'overview',
+      label: '总览',
+      children: (
+        <Space direction="vertical" size={16} style={{ width: '100%' }}>
+          <Descriptions column={2} bordered size="small">
+            <Descriptions.Item label="候选人编号">{result.candidate_code}</Descriptions.Item>
+            <Descriptions.Item label="系统状态"><StatusTag status={result.eligibility} /></Descriptions.Item>
+            <Descriptions.Item label="人工处置"><StatusTag status={result.human_disposition} /></Descriptions.Item>
+            <Descriptions.Item label="证据覆盖率">
+              {Math.round((result.evidence_coverage ?? 0) * 100)}%
+            </Descriptions.Item>
+            <Descriptions.Item label="总分">{scores?.total_score?.toFixed(1) ?? '-'}</Descriptions.Item>
+            <Descriptions.Item label="简历版本">{resume.resume_version_id}</Descriptions.Item>
+            <Descriptions.Item label="意向岗位">{resume.job_intent ?? '-'}</Descriptions.Item>
+            <Descriptions.Item label="偏好城市">{resume.preferred_city ?? '-'}</Descriptions.Item>
+          </Descriptions>
+
+          <Card size="small" title="匹配亮点 / 排名理由">
+            {result.ranking_reasons?.length ? (
+              <List
+                size="small"
+                dataSource={result.ranking_reasons}
+                renderItem={(reason) => <List.Item>{reason}</List.Item>}
+              />
+            ) : (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无排名理由" />
+            )}
+          </Card>
+          <Card size="small" title="画像摘要">
+            <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+              {result.profile_summary ?? '暂无画像摘要'}
+            </Typography.Paragraph>
+          </Card>
+          <Card size="small" title="技能匹配">
+            {result.skill_matches?.length ? (
+              <List
+                size="small"
+                dataSource={result.skill_matches}
+                renderItem={(match) => (
+                  <List.Item>
+                    <Space direction="vertical" size={2}>
+                      <Space wrap>
+                        <Typography.Text strong>{match.skill}</Typography.Text>
+                        <Tag>{match.status}</Tag>
+                      </Space>
+                      <Typography.Text type="secondary">{match.explanation}</Typography.Text>
+                    </Space>
+                  </List.Item>
+                )}
+              />
+            ) : (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无技能匹配结论" />
+            )}
+          </Card>
+          <Card size="small" title="硬性条件">
+            {result.hard_conditions?.length ? (
+              <List
+                size="small"
+                dataSource={result.hard_conditions}
+                renderItem={(condition) => (
+                  <List.Item>
+                    <Space direction="vertical" size={2}>
+                      <Space wrap>
+                        <Typography.Text code>{condition.rule_id}</Typography.Text>
+                        <Tag>{condition.result}</Tag>
+                        <Typography.Text type="secondary">{condition.type}</Typography.Text>
+                      </Space>
+                      <Typography.Text>{condition.reason}</Typography.Text>
+                    </Space>
+                  </List.Item>
+                )}
+              />
+            ) : (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无硬性条件结果" />
+            )}
+          </Card>
+        </Space>
+      ),
+    },
+    {
+      key: 'scores',
+      label: '分数拆解',
+      children: scores ? (
+        <Space direction="vertical" size={16} style={{ width: '100%' }}>
+          <Alert
+            type="info"
+            showIcon
+            message="以下分数与权重直接来自后端结果，页面不重新计算。"
+          />
+          {([
+            ['技能分', scores.skill_score, scores.skill_weight],
+            ['经验分', scores.experience_score, scores.experience_weight],
+            ['项目分', scores.project_score, scores.project_weight],
+          ] as [string, number, number][]).map(([label, score, weight]) => (
+            <Card size="small" key={label} title={`${label}（权重 ${weight}）`}>
+              <Progress percent={score} />
+            </Card>
+          ))}
+          <Card size="small" title="总分">
+            <Progress percent={scores.total_score} status="active" />
+          </Card>
+        </Space>
+      ) : (
+        <EmptyState description="当前结果无分数拆解数据" />
+      ),
+    },
+    {
+      key: 'background',
+      label: '教育与经历',
+      children: (
+        <Collapse
+          items={[
+            { key: 'education', label: `教育（${resume.education.length}）`, children: renderItemList(resume.education, '暂无教育经历') },
+            { key: 'experience', label: `工作/实习（${resume.experiences.length}）`, children: renderItemList(resume.experiences, '暂无工作经历') },
+            { key: 'projects', label: `项目（${resume.projects.length}）`, children: renderItemList(resume.projects, '暂无项目经历') },
+            { key: 'certificates', label: `证书（${resume.certificates.length}）`, children: renderItemList(resume.certificates, '暂无证书') },
+            {
+              key: 'missing',
+              label: `缺失字段（${resume.missing_fields?.length ?? 0}）`,
+              children: resume.missing_fields?.length ? (
+                <List
+                  size="small"
+                  dataSource={resume.missing_fields}
+                  renderItem={(field) => <List.Item>{field}</List.Item>}
+                />
+              ) : (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="无缺失字段" />
+              ),
+            },
+          ]}
+        />
+      ),
+    },
+    {
+      key: 'skills',
+      label: '技能和项目',
+      children: (
+        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          <Typography.Text strong>技能（{resume.skills.length}）</Typography.Text>
+          {renderItemList(resume.skills, '暂无技能')}
+          <Typography.Text strong>项目（{resume.projects.length}）</Typography.Text>
+          {renderItemList(resume.projects, '暂无项目')}
+        </Space>
+      ),
+    },
+    {
+      key: 'evidence',
+      label: '原文证据',
+      children: evidence.length ? (
+        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          <Alert
+            type="info"
+            showIcon
+            message="证据来自简历原文引用；当前没有原始文件下载接口，仅展示文本与位置信息。"
+          />
+          <List
+            dataSource={evidence}
+            renderItem={(item, index) => (
+              <List.Item key={item.evidence_id ?? index}>
+                <EvidenceCard evidence={item} />
+              </List.Item>
+            )}
+          />
+        </Space>
+      ) : (
+        <EmptyState description="当前结果暂无原文证据" />
+      ),
+    },
+    {
+      key: 'interview',
+      label: '面试题',
+      children: <EmptyState description="面试题接口待后端接入" />,
+    },
+    {
+      key: 'comments',
+      label: '评语',
+      children: <EmptyState description="评语接口待后端接入" />,
+    },
+    {
+      key: 'audit',
+      label: '复核与审计历史',
+      children: <EmptyState description="复核与审计历史接口待后端接入" />,
+    },
+  ];
+
   return (
     <Space direction="vertical" size={20} style={{ width: '100%' }}>
-      <div>
-        <Typography.Title level={2}>候选人详情</Typography.Title>
-        <Typography.Text type="secondary">{candidateCode} · 掩码姓名 · 原文证据优先展示</Typography.Text>
-      </div>
-      <Card title="总览">
-        <Descriptions column={2} bordered>
-          <Descriptions.Item label="系统状态"><Tag color="green">主排序</Tag></Descriptions.Item>
-          <Descriptions.Item label="人工处置"><Tag>未处理</Tag></Descriptions.Item>
-          <Descriptions.Item label="总分">82.4</Descriptions.Item>
-          <Descriptions.Item label="证据覆盖率">90%</Descriptions.Item>
-        </Descriptions>
-      </Card>
-      <Card title="分数拆解">
-        <Space direction="vertical" style={{ width: '100%' }}>
-          <span>技能匹配 82</span><Progress percent={82} />
-          <span>经验相关性 76</span><Progress percent={76} />
-          <span>项目相关性 88</span><Progress percent={88} />
-        </Space>
-      </Card>
-      <Card title="匹配亮点与待核验项">
-        <Typography.Paragraph>亮点：Java、Spring Boot 直接命中，订单系统项目与岗位方向相关。</Typography.Paragraph>
-        <Typography.Paragraph type="warning">待核验：MySQL 有技能声明，但项目证据不足。</Typography.Paragraph>
-      </Card>
+      <PageHeader
+        title="候选人详情"
+        subtitle={`${result.candidate_code} · 任务 ${result.task_id} · 仅展示安全字段与原文证据`}
+      />
+      <Tabs items={tabItems} />
     </Space>
   );
 }
