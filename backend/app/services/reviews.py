@@ -655,6 +655,7 @@ def _remaining_missing_fields(
     )
     if match is not None:
         collection, _, field_name = match.groups()
+        keys.add(collection)
         keys.add(f"{collection}.{field_name}")
         if collection == "experiences":
             keys.add(f"employment.{field_name}")

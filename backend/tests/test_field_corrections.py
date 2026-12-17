@@ -391,3 +391,40 @@ def test_field_correction_collection_and_error_guards(client: TestClient, db_ses
     )
     assert stale.status_code == 409
     assert stale.json()["detail"] == "简历已有更新版本，请刷新后再提交"
+
+def test_subfield_correction_clears_bare_collection_missing_marker(
+    client: TestClient, db_session
+) -> None:
+    """真实缺失字段包含整项 education 时，补录 education.degree 应清除该标记。"""
+
+    seeded = _seed(db_session)
+    old_version = db_session.get(ResumeVersion, seeded["old_version"].id)
+    assert old_version is not None
+    parsed = dict(old_version.parsed_json or {})
+    parsed["education"] = []
+    old_version.parsed_json = parsed
+    old_version.missing_fields_json = ["education", "certificates"]
+    db_session.commit()
+
+    result_id = f"RESULT-{seeded['result'].id}"
+    response = client.post(
+        f"/api/v1/screening-results/{result_id}/field-corrections",
+        headers=seeded["headers"],
+        json={
+            "field_path": "education.degree",
+            "new_value": "本科",
+            "reason": "补录空教育经历中的学历",
+            "expected_version_no": 1,
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["new_version_no"] == 2
+    new_version = db_session.scalar(
+        select(ResumeVersion).where(
+            ResumeVersion.resume_id == seeded["resume"].id,
+            ResumeVersion.version_no == 2,
+        )
+    )
+    assert new_version is not None
+    assert new_version.missing_fields_json == ["certificates"]
+    assert new_version.parsed_json["education"][0]["degree"] == "本科"

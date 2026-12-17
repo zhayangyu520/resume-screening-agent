@@ -307,6 +307,7 @@ function ReviewActions({
             <Action
               target={target}
               label="确认字段补录"
+              sendsReason
               disabled={staleCurrentTask || !fieldPath || !safeText(value) || !expectedVersionNo}
               summary={
                 fieldPath
@@ -318,6 +319,7 @@ function ReviewActions({
             <Action
               target={target}
               label="添加备注"
+              sendsReason
               disabled={staleCurrentTask || !safeText(value)}
               summary="补充当前筛选结果的核验依据"
               execute={(reason) =>
@@ -330,6 +332,7 @@ function ReviewActions({
             <Action
               target={target}
               label="请求复审"
+              sendsReason
               disabled={staleCurrentTask}
               summary="请求其他审核人员协助核实，不修改条件结论"
               execute={(reason) =>
