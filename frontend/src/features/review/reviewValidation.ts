@@ -263,3 +263,56 @@ export function failure(error: unknown, area: 'detail' | 'audit' | 'tasks' | 'sp
         : '请求失败，请检查网络并核对最新数据。';
   }
 }
+
+/** 校验服务端已保存的面试题草稿；允许 0 条或任意条数，但每条都必须属于当前结果且证据来自当前结果。 */
+export function readStoredQuestions(
+  data: unknown,
+  result: string,
+  ids: string[],
+): InterviewQuestion[] {
+  if (!Array.isArray(data)) throw Error(invalid);
+  if (data.length === 0) return [];
+  const rows = data as InterviewQuestion[];
+  if (
+    !rows.every(
+      (q) =>
+        validCode(q?.question_id) &&
+        q.result_id === result &&
+        typeof q.question_type === 'string' &&
+        Object.hasOwn(kinds, q.question_type) &&
+        typeof q.draft_status === 'string' &&
+        Object.hasOwn(drafts, q.draft_status) &&
+        safeReturnedText(q.question) &&
+        Array.isArray(q.assessment_points) &&
+        q.assessment_points.every(safeReturnedText) &&
+        Array.isArray(q.jd_requirement_ids) &&
+        q.jd_requirement_ids.every(validCode) &&
+        Array.isArray(q.evidence_ids) &&
+        q.evidence_ids.every((id) => ids.includes(id)) &&
+        (q.answer_guidance == null || safeReturnedText(q.answer_guidance)),
+    ) ||
+    new Set(rows.map((q) => q.question_id)).size !== rows.length
+  )
+    throw Error(invalid);
+  return rows;
+}
+
+/** 校验服务端已保存的评语草稿；null 表示该结果尚无评语。 */
+export function readStoredComment(
+  data: unknown,
+  result: string,
+  ids: string[],
+): ReviewComment | undefined {
+  if (data == null) return undefined;
+  const c = data as ReviewComment;
+  if (
+    !validCode(c?.comment_id) ||
+    c.result_id !== result ||
+    !safeReturnedText(c.draft_text) ||
+    !Array.isArray(c.evidence_ids) ||
+    !c.evidence_ids.every((id) => ids.includes(id)) ||
+    !['draft', 'approved', 'returned'].includes(c.status)
+  )
+    throw Error(invalid);
+  return c;
+}

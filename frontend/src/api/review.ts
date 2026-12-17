@@ -6,8 +6,10 @@ import type {
   ReviewActionResponse,
   ResolveUnknownRequest,
   HumanDispositionRequest,
+  InterviewQuestion,
   InterviewQuestionCreateRequest,
   InterviewQuestionUpdateRequest,
+  ReviewComment,
   ReviewCommentCreateRequest,
   ReviewCommentUpdateRequest,
   ReviewPageData,
@@ -44,6 +46,22 @@ export async function createReviewComment(payload: ReviewCommentCreateRequest) {
 }
 export async function updateReviewComment(commentId: string, payload: ReviewCommentUpdateRequest) {
   return (await apiClient.patch<unknown>('/review-comments/' + code(commentId), payload)).data;
+}
+
+
+export async function getInterviewQuestions(resultId: string) {
+  return (
+    await apiClient.get<InterviewQuestion[]>(
+      '/screening-results/' + code(resultId) + '/interview-questions',
+    )
+  ).data;
+}
+export async function getReviewComment(resultId: string) {
+  return (
+    await apiClient.get<ReviewComment | null>(
+      '/screening-results/' + code(resultId) + '/review-comment',
+    )
+  ).data;
 }
 
 export async function getReviewDetail(task_code: string, candidate: string) {

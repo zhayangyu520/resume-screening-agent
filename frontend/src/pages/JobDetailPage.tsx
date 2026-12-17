@@ -137,7 +137,7 @@ export default function JobDetailPage() {
                         <Tag>{rule.rule_id}</Tag>
                         <Typography.Text>{rule.type}</Typography.Text>
                         <Typography.Text type="secondary">
-                          {rule.description ?? JSON.stringify(rule.value ?? '')}
+                          {rule.operator} {Array.isArray(rule.value) ? rule.value.join('、') : String(rule.value ?? '-')}
                         </Typography.Text>
                       </Space>
                     </List.Item>
@@ -155,13 +155,14 @@ export default function JobDetailPage() {
                   renderItem={(group) => (
                     <List.Item>
                       <Space direction="vertical" size={2}>
-                        <Typography.Text strong>{group.group_name ?? '技能组'}</Typography.Text>
-                        <Typography.Text type="secondary">
-                          必备(all_of)：{group.all_of?.join('、') || '无'}
+                        <Typography.Text strong>
+                          {group.group_id}
+                          {group.group_id.startsWith('PREF-') ? '（加分技能）' : ''}
                         </Typography.Text>
                         <Typography.Text type="secondary">
-                          任一(any_of)：{group.any_of?.join('、') || '无'}
+                          {group.operator === 'any_of' ? '任一(any_of)' : '必备(all_of)'}：{group.skills?.join('、') || '无'}
                         </Typography.Text>
+                        <Typography.Text type="secondary">权重：{group.weight}</Typography.Text>
                       </Space>
                     </List.Item>
                   )}

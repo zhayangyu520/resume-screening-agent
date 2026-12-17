@@ -9,6 +9,8 @@ import {
   groupQuestions,
   readQuestions,
   readComment,
+  readStoredQuestions,
+  readStoredComment,
   safeText,
   safeEvidence,
   mayResolve,
@@ -187,4 +189,27 @@ test('错误提示不泄露服务端详情', () => {
     assert.match(msg, pattern);
     assert.doesNotMatch(msg, /private/);
   }
+});
+
+
+test('已保存草稿恢复：空列表合法，错绑、非法证据和非法状态拒绝', () => {
+  assert.deepEqual(readStoredQuestions([], 'R-1', ['E1']), []);
+  assert.equal(readStoredQuestions([q], 'R-1', ['E1']).length, 1);
+  for (const change of [
+    { result_id: 'R-2' },
+    { question_type: 'other' },
+    { evidence_ids: ['bad'] },
+    { question: '年龄' },
+    { draft_status: 'sent' },
+  ])
+    assert.throws(() => readStoredQuestions([{ ...q, ...change }], 'R-1', ['E1']));
+
+  assert.equal(readStoredComment(null, 'R-1', ['E1']), undefined);
+  assert.equal(readStoredComment(comment, 'R-1', ['E1'])?.comment_id, 'M1');
+  for (const change of [
+    { result_id: 'R-2' },
+    { evidence_ids: ['E2'] },
+    { status: 'sent' },
+  ])
+    assert.throws(() => readStoredComment({ ...comment, ...change }, 'R-1', ['E1']));
 });

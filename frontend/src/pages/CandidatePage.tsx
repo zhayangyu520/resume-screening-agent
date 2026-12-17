@@ -19,15 +19,17 @@ import {
   Typography,
 } from 'antd';
 import type { ReactNode } from 'react';
-import { useSearchParams, useParams } from 'react-router-dom';
+import { Link, useSearchParams, useParams } from 'react-router-dom';
 import { apiClient } from '../api/client';
+import { getInterviewQuestions, getReviewComment, getTaskAudit } from '../api/review';
 import { apiErrorMessage } from '../api/types';
-import type { CandidateDetail, EvidenceRef, ResumeItem, ScreeningResult } from '../api/types';
+import type { CandidateDetail, EvidenceRef, InterviewQuestion, ResumeItem, ReviewComment, ScreeningResult } from '../api/types';
 import EmptyState from '../components/EmptyState';
 import ErrorState from '../components/ErrorState';
 import LoadingState from '../components/LoadingState';
 import PageHeader from '../components/PageHeader';
 import StatusTag from '../components/StatusTag';
+import { drafts, failure, kinds, readStoredComment, readStoredQuestions } from '../features/review/reviewValidation';
 
 /** 将后端简历条目渲染为可读键值，跳过证据字段（证据在原文证据 Tab 统一展示）。 */
 function renderItem(item: ResumeItem, index: number): ReactNode {
@@ -85,6 +87,137 @@ function EvidenceCard({ evidence }: { evidence: EvidenceRef }) {
   );
 }
 
+function CandidateInterviewTab({
+  resultId,
+  ids,
+  interviewUrl,
+}: {
+  resultId: string;
+  ids: string[];
+  interviewUrl: string;
+}) {
+  const query = useQuery({
+    queryKey: ['candidate-interview', resultId],
+    retry: false,
+    queryFn: async () =>
+      readStoredQuestions(await getInterviewQuestions(resultId), resultId, ids),
+  });
+  if (query.isLoading) return <LoadingState tip="正在加载面试题草稿…" />;
+  if (query.isError) {
+    return <ErrorState message={failure(query.error, 'detail')} onRetry={() => void query.refetch()} />;
+  }
+  if (!query.data?.length) {
+    return (
+      <Space direction="vertical">
+        <EmptyState description="该候选人暂无面试题草稿" />
+        <Link to={interviewUrl}>进入面试工作台生成面试题 →</Link>
+      </Space>
+    );
+  }
+  return (
+    <Space direction="vertical" size={12} style={{ width: '100%' }}>
+      <Alert type="info" showIcon message="以下为服务端已保存的面试题草稿，不对外发送。" />
+      <List<InterviewQuestion>
+        dataSource={query.data}
+        renderItem={(item) => (
+          <List.Item key={item.question_id}>
+            <Card size="small" style={{ width: '100%' }} title={`${kinds[item.question_type]} · ${item.question_id}`} extra={<Tag>{drafts[item.draft_status]}</Tag>}>
+              <Space direction="vertical" size={6}>
+                <Typography.Text strong>{item.question}</Typography.Text>
+                <Typography.Text type="secondary">考察点：{item.assessment_points.join('、') || '—'}</Typography.Text>
+                <Typography.Text type="secondary">关联证据：{item.evidence_ids.join('、') || '—'}</Typography.Text>
+              </Space>
+            </Card>
+          </List.Item>
+        )}
+      />
+      <Link to={interviewUrl}>进入面试工作台继续处理 →</Link>
+    </Space>
+  );
+}
+
+function CandidateCommentTab({
+  resultId,
+  ids,
+  interviewUrl,
+}: {
+  resultId: string;
+  ids: string[];
+  interviewUrl: string;
+}) {
+  const query = useQuery({
+    queryKey: ['candidate-comment', resultId],
+    retry: false,
+    queryFn: async () =>
+      readStoredComment(await getReviewComment(resultId), resultId, ids),
+  });
+  if (query.isLoading) return <LoadingState tip="正在加载评语草稿…" />;
+  if (query.isError) {
+    return <ErrorState message={failure(query.error, 'detail')} onRetry={() => void query.refetch()} />;
+  }
+  const comment: ReviewComment | undefined = query.data;
+  if (!comment) {
+    return (
+      <Space direction="vertical">
+        <EmptyState description="该候选人暂无评语草稿" />
+        <Link to={interviewUrl}>进入面试工作台创建评语 →</Link>
+      </Space>
+    );
+  }
+  return (
+    <Space direction="vertical" size={12} style={{ width: '100%' }}>
+      <Alert type="info" showIcon message="评语仅保存为草稿或审核状态，不会自动发送给候选人。" />
+      <Card
+        size="small"
+        title={`评语 ${comment.comment_id}`}
+        extra={<Tag>{drafts[comment.status]}</Tag>}
+      >
+        <Space direction="vertical" size={6}>
+          <Typography.Paragraph style={{ marginBottom: 0, whiteSpace: 'pre-wrap' }}>
+            {comment.draft_text}
+          </Typography.Paragraph>
+          <Typography.Text type="secondary">关联证据：{comment.evidence_ids.join('、') || '—'}</Typography.Text>
+          {comment.reviewer && <Typography.Text type="secondary">审核人：{comment.reviewer}</Typography.Text>}
+        </Space>
+      </Card>
+      <Link to={interviewUrl}>进入面试工作台继续审核 →</Link>
+    </Space>
+  );
+}
+
+function CandidateAuditTab({ taskCode }: { taskCode: string }) {
+  const query = useQuery({
+    queryKey: ['candidate-task-audit', taskCode],
+    retry: false,
+    queryFn: async () => getTaskAudit(taskCode, 1),
+  });
+  if (query.isLoading) return <LoadingState tip="正在加载任务审计历史…" />;
+  if (query.isError) {
+    return <ErrorState message={failure(query.error, 'audit')} onRetry={() => void query.refetch()} />;
+  }
+  if (!query.data?.items.length) return <EmptyState description="暂无任务审计记录" />;
+  return (
+    <Space direction="vertical" size={12} style={{ width: '100%' }}>
+      <Alert
+        type="info"
+        showIcon
+        message={`任务 ${taskCode} 的审计事件可能包含其他候选人；此处展示最新 ${query.data.items.length} 条。`}
+      />
+      <List
+        dataSource={query.data.items}
+        renderItem={(item) => (
+          <List.Item key={item.id}>
+            <List.Item.Meta
+              title={item.action}
+              description={new Date(item.created_at).toLocaleString() + (item.entity_type ? ` · ${item.entity_type}` : '')}
+            />
+          </List.Item>
+        )}
+      />
+    </Space>
+  );
+}
+
 export default function CandidatePage() {
   const { candidateCode } = useParams<{ candidateCode: string }>();
   const [searchParams] = useSearchParams();
@@ -115,6 +248,8 @@ export default function CandidatePage() {
   const resume = query.data.resume;
   const scores = result.scores;
   const evidence = result.evidence ?? [];
+  const evidenceIds = evidence.map((e) => e.evidence_id);
+  const interviewUrl = '/interview?' + new URLSearchParams({ task_code: taskCode || result.task_id, candidate_code: result.candidate_code, result_id: result.result_id }).toString();
 
   const tabItems = [
     {
@@ -289,17 +424,29 @@ export default function CandidatePage() {
     {
       key: 'interview',
       label: '面试题',
-      children: <EmptyState description="面试题接口待后端接入" />,
+      children: (
+        <CandidateInterviewTab
+          resultId={result.result_id}
+          ids={evidenceIds}
+          interviewUrl={interviewUrl}
+        />
+      ),
     },
     {
       key: 'comments',
       label: '评语',
-      children: <EmptyState description="评语接口待后端接入" />,
+      children: (
+        <CandidateCommentTab
+          resultId={result.result_id}
+          ids={evidenceIds}
+          interviewUrl={interviewUrl}
+        />
+      ),
     },
     {
       key: 'audit',
       label: '复核与审计历史',
-      children: <EmptyState description="复核与审计历史接口待后端接入" />,
+      children: <CandidateAuditTab taskCode={taskCode || result.task_id} />,
     },
   ];
 

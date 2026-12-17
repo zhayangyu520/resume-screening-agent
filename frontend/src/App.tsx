@@ -13,6 +13,7 @@ import JobsPage from './pages/JobsPage';
 import JobDetailPage from './pages/JobDetailPage';
 import UploadPage from './pages/UploadPage';
 import TaskPage from './pages/TaskPage';
+import ResultsIndexPage from './pages/ResultsIndexPage';
 import ResultsPage from './pages/ResultsPage';
 import CandidatePage from './pages/CandidatePage';
 import ReviewPage from './pages/ReviewPage';
@@ -42,6 +43,7 @@ export default function App() {
           <Route path="/jobs/:jobId" element={<JobDetailPage />} />
           <Route path="/uploads" element={<UploadPage />} />
           <Route path="/tasks/:taskId" element={<TaskPage />} />
+          <Route path="/results" element={<ResultsIndexPage />} />
           <Route path="/results/:taskId" element={<ResultsPage />} />
           <Route path="/candidates/:candidateCode" element={<CandidatePage />} />
           <Route path="/review" element={<ReviewPage />} />

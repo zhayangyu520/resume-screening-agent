@@ -578,6 +578,23 @@ def _question_to_response(
     )
 
 
+
+def list_interview_questions(
+    db: Session,
+    result_code: str,
+) -> list[InterviewQuestionResponse]:
+    """读取某候选人结果已保存的面试题草稿，按创建顺序返回。"""
+
+    result = _get_result_by_code(db, result_code)
+    rows = list(
+        db.scalars(
+            select(InterviewQuestion)
+            .where(InterviewQuestion.result_id == result.id)
+            .order_by(InterviewQuestion.id.asc())
+        )
+    )
+    return [_question_to_response(row, result) for row in rows]
+
 def _load_generation_inputs(
     resume_version: ResumeVersion | None,
     job_version: JobVersion | None,
@@ -794,6 +811,17 @@ def _comment_to_response(
         updated_at=comment.updated_at,
     )
 
+
+
+def get_review_comment(
+    db: Session,
+    result_code: str,
+) -> ReviewCommentResponse | None:
+    """读取某候选人结果的评语草稿；不存在时返回 None。"""
+
+    result = _get_result_by_code(db, result_code)
+    comment = db.scalar(select(ReviewComment).where(ReviewComment.result_id == result.id))
+    return _comment_to_response(db, comment, result) if comment is not None else None
 
 def create_review_comment(
     db: Session,

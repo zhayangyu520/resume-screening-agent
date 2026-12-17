@@ -20,7 +20,9 @@ import { Badge, Button, Layout, Menu, Space, Tag, Typography } from 'antd';
 import type { MenuProps } from 'antd';
 import { useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { logout } from '../api/auth';
+import { getReviewQueue } from '../api/review';
 import { useAuth } from '../api/session';
 import type { UserRole } from '../api/types';
 import AgentDrawer from './AgentDrawer';
@@ -61,6 +63,10 @@ export default function AppLayout() {
   const location = useLocation();
   const { currentUser } = useAuth();
   const [agentOpen, setAgentOpen] = useState(false);
+  const reviewCountQuery = useQuery({
+    queryKey: ['review-queue-count'],
+    queryFn: async () => (await getReviewQueue({ page: 1, page_size: 1 })).total,
+  });
 
   const role: UserRole = currentUser?.role ?? 'reviewer';
   const items: MenuItem[] = useMemo(() => {
@@ -96,8 +102,7 @@ export default function AppLayout() {
           selectedKeys={[String(selected ?? '/dashboard')]}
           items={items}
           onClick={({ key }) => {
-            // 结果菜单沿用既有 mock 任务路径，保持骨架行为不变。
-            navigate(key === '/results' ? '/results/TASK-20261214-001' : key);
+            navigate(key);
           }}
         />
       </Sider>
@@ -111,7 +116,7 @@ export default function AppLayout() {
                 <Tag color="blue">{ROLE_LABELS[currentUser.role] ?? currentUser.role}</Tag>
               </Space>
             )}
-            <Badge count={2} size="small">
+            <Badge count={reviewCountQuery.data ?? 0} size="small">
               <Button>待办</Button>
             </Badge>
             <Button type="primary" icon={<RobotOutlined />} onClick={() => setAgentOpen(true)}>

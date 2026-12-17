@@ -1056,3 +1056,51 @@ def test_recruiter_cannot_edit_approved_comment(client: TestClient, seeded) -> N
         json={"draft_text": "招聘人员不应修改已审批评语"},
     )
     assert denied.status_code == 403
+
+
+def test_get_interview_questions_returns_saved_drafts(client: TestClient, seeded) -> None:
+    """刷新/切换账号后应能读取已落库的面试题草稿。"""
+
+    result_id = f"RESULT-{seeded['results']['eligible'].id}"
+    created = client.post(
+        "/api/v1/interview-questions",
+        headers=seeded["headers"]["recruiter"],
+        json={"result_id": result_id, "mode": "generate_all", "count": 2},
+    )
+    assert created.status_code == 200
+
+    response = client.get(
+        f"/api/v1/screening-results/{result_id}/interview-questions",
+        headers=seeded["headers"]["reviewer"],
+    )
+    assert response.status_code == 200
+    assert [item["question_id"] for item in response.json()] == [
+        item["question_id"] for item in created.json()["items"]
+    ]
+    assert all(item["draft_status"] == "draft" for item in response.json())
+
+
+def test_get_review_comment_returns_saved_draft_or_null(client: TestClient, seeded) -> None:
+    """评语接口应支持空结果和已保存草稿恢复。"""
+
+    result_id = f"RESULT-{seeded['results']['eligible'].id}"
+    empty = client.get(
+        f"/api/v1/screening-results/{result_id}/review-comment",
+        headers=seeded["headers"]["reviewer"],
+    )
+    assert empty.status_code == 200
+    assert empty.json() is None
+
+    created = client.post(
+        "/api/v1/review-comments",
+        headers=seeded["headers"]["recruiter"],
+        json={"result_id": result_id, "draft_text": "待审核评语", "evidence_ids": []},
+    )
+    assert created.status_code == 200
+    restored = client.get(
+        f"/api/v1/screening-results/{result_id}/review-comment",
+        headers=seeded["headers"]["reviewer"],
+    )
+    assert restored.status_code == 200
+    assert restored.json()["comment_id"] == created.json()["comment_id"]
+    assert restored.json()["draft_text"] == "待审核评语"

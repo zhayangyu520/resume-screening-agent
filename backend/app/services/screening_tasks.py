@@ -15,6 +15,7 @@ from app.models.job import Job, JobVersion
 from app.models.resume import ResumeBatch
 from app.models.screening import Evidence, ScreeningTask
 from app.models.screening import ScreeningResult as ScreeningResultRow
+from app.models.user import User
 from app.schemas.contracts import (
     EvidenceRef,
     EvidenceSourceType,
@@ -30,6 +31,7 @@ from app.schemas.contracts import (
     TaskStatus,
     TaskStatusResponse,
 )
+from app.schemas.tasks import ScreeningTaskListItem, ScreeningTaskListPage
 from app.services.audit import record_audit_event
 from app.services.files import FileServiceError, get_batch_by_code
 from app.services.jobs import JobServiceError, get_job_version
@@ -171,6 +173,61 @@ def create_task(db: Session, payload: ScreeningTaskCreate, created_by: int) -> S
     )
     _dispatch_screening_task(task.id)
     return task
+
+
+def list_tasks(
+    db: Session,
+    *,
+    page: int = 1,
+    page_size: int = 20,
+) -> ScreeningTaskListPage:
+    """返回真实筛选任务列表，按创建时间倒序；不暴露内部自增主键。"""
+
+    total = int(db.scalar(select(func.count()).select_from(ScreeningTask)) or 0)
+    tasks = list(
+        db.scalars(
+            select(ScreeningTask)
+            .order_by(ScreeningTask.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    )
+    items: list[ScreeningTaskListItem] = []
+    for task in tasks:
+        job_version = db.get(JobVersion, task.job_version_id)
+        batch = db.get(ResumeBatch, task.resume_batch_id)
+        job = db.get(Job, job_version.job_id) if job_version is not None else None
+        creator = db.get(User, task.created_by)
+        if job_version is None or batch is None or job is None:
+            raise TaskServiceError("任务关联数据不完整", 500)
+        result_count = int(
+            db.scalar(
+                select(func.count())
+                .select_from(ScreeningResultRow)
+                .where(ScreeningResultRow.task_id == task.id)
+            )
+            or 0
+        )
+        items.append(
+            ScreeningTaskListItem(
+                task_id=task.task_code,
+                status=TaskStatus(task.status),
+                progress=float(task.progress),
+                job_code=job.job_code,
+                job_title=job.title,
+                job_version_no=job_version.version_no,
+                batch_code=batch.batch_code,
+                model_version=task.model_version,
+                prompt_version=task.prompt_version,
+                rule_version=task.rule_version,
+                weight_version=task.weight_version,
+                created_by=creator.username if creator is not None else str(task.created_by),
+                result_count=result_count,
+                created_at=task.created_at,
+                updated_at=task.updated_at,
+            )
+        )
+    return ScreeningTaskListPage(total=total, items=items, page=page, page_size=page_size)
 
 
 def task_to_response(db: Session, task: ScreeningTask) -> TaskStatusResponse:

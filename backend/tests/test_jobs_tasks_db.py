@@ -169,3 +169,34 @@ def test_task_rejects_missing_version_or_batch(client: TestClient, recruiter_hea
         },
     )
     assert missing_version.status_code == 404
+
+
+def test_list_tasks_returns_real_snapshot_summary(
+    client: TestClient, recruiter_headers
+) -> None:
+    """任务列表接口应返回真实任务、岗位版本、批次和结果数量。"""
+
+    job = _create_job(client, recruiter_headers)
+    batch = client.post("/api/v1/resume-batches", headers=recruiter_headers, json={})
+    assert batch.status_code == 201
+    created = client.post(
+        "/api/v1/screening-tasks",
+        headers=recruiter_headers,
+        json={
+            "job_code": job["job_id"],
+            "job_version_no": 1,
+            "batch_code": batch.json()["batch_code"],
+            "weight_profile_id": "weights-v1",
+            "idempotency_key": "idem-task-list-0001",
+        },
+    )
+    assert created.status_code == 202
+    response = client.get("/api/v1/screening-tasks", headers=recruiter_headers)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 1
+    assert body["items"][0]["task_id"] == created.json()["task_id"]
+    assert body["items"][0]["job_code"] == job["job_id"]
+    assert body["items"][0]["job_version_no"] == 1
+    assert body["items"][0]["batch_code"] == batch.json()["batch_code"]
+    assert body["items"][0]["result_count"] == 0

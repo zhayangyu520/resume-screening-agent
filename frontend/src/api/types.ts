@@ -8,15 +8,19 @@ export interface JobCreateRequest {
 export interface RuleConditionView {
   rule_id: string;
   type: string;
-  value?: unknown;
-  description?: string | null;
+  operator: string;
+  value?: string | number | string[] | null;
+  mandatory?: boolean;
+  evidence?: EvidenceRef[];
 }
 
-/** JD 技能规则组。 */
+/** JD 技能规则组：与后端 ParsedJD.skill_groups 字段保持一致。 */
 export interface SkillRuleGroupView {
-  group_name?: string | null;
-  all_of: string[];
-  any_of: string[];
+  group_id: string;
+  operator: 'all_of' | 'any_of';
+  skills: string[];
+  weight: number;
+  evidence?: EvidenceRef[];
 }
 
 /** 岗位详情，对应 GET /jobs/{job_id}；parsed_jd 可能为 null。 */
@@ -179,6 +183,9 @@ export interface ReviewCommentCreateRequest {
 export interface ReviewComment extends ReviewCommentCreateRequest {
   comment_id: string;
   status: DraftStatus;
+  reviewer?: string | null;
+  created_at?: string;
+  updated_at?: string;
 }
 export interface ReviewCommentUpdateRequest {
   status: 'approved' | 'returned';
@@ -205,4 +212,57 @@ export interface ReviewAuditEvent {
   actor_id?: number | null;
   entity_type?: string | null;
   created_at: string;
+}
+
+
+/** 筛选任务列表项：对应 GET /screening-tasks。 */
+export interface ScreeningTaskListItem {
+  task_id: string;
+  status: TaskStatus;
+  progress: number;
+  job_code: string;
+  job_title: string;
+  job_version_no: number;
+  batch_code: string;
+  model_version: string;
+  prompt_version: string;
+  rule_version: string;
+  weight_version: string;
+  created_by: string;
+  result_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScreeningTaskListPage {
+  total: number;
+  items: ScreeningTaskListItem[];
+  page: number;
+  page_size: number;
+}
+
+/** 真实审计日志：对应 GET /audit-logs。 */
+export interface AuditLogEvent {
+  id: number;
+  actor_id?: number | null;
+  actor_username?: string | null;
+  action: string;
+  request_id?: string | null;
+  trace_id?: string | null;
+  task_id?: number | null;
+  task_code?: string | null;
+  entity_type?: string | null;
+  entity_id?: string | null;
+  detail_json?: Record<string, unknown> | null;
+  model_version?: string | null;
+  prompt_version?: string | null;
+  rule_version?: string | null;
+  created_at: string;
+}
+
+export interface AuditLogPage {
+  total: number;
+  items: AuditLogEvent[];
+  page: number;
+  page_size: number;
 }

@@ -27,6 +27,8 @@ from app.services.reviews import (
     ReviewServiceError,
     create_interview_questions,
     create_review_comment,
+    get_review_comment,
+    list_interview_questions,
     list_review_queue,
     record_review_action,
     resolve_unknown_condition,
@@ -112,6 +114,40 @@ def human_disposition(
 
     try:
         return set_human_disposition(db, result_id, payload, current_user)
+    except ReviewServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get(
+    "/screening-results/{result_id}/interview-questions",
+    response_model=list[InterviewQuestionResponse],
+)
+def get_interview_questions(
+    result_id: str,
+    _: CurrentUser = Depends(review_roles),
+    db: Session = Depends(get_db),
+) -> list[InterviewQuestionResponse]:
+    """读取当前结果已落库的面试题草稿，供刷新和跨账号审核使用。"""
+
+    try:
+        return list_interview_questions(db, result_id)
+    except ReviewServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get(
+    "/screening-results/{result_id}/review-comment",
+    response_model=ReviewCommentResponse | None,
+)
+def read_review_comment(
+    result_id: str,
+    _: CurrentUser = Depends(review_roles),
+    db: Session = Depends(get_db),
+) -> ReviewCommentResponse | None:
+    """读取当前结果的评语草稿；不存在返回 null。"""
+
+    try:
+        return get_review_comment(db, result_id)
     except ReviewServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 

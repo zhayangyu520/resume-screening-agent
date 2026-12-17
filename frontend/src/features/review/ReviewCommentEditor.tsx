@@ -1,6 +1,7 @@
 import { Alert, Card, Input, Select, Space, Tag, Typography } from 'antd';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReviewComment, ReviewTarget } from '../../api/types';
+import { useAuth } from '../../api/session';
 import { createReviewComment, updateReviewComment } from '../../api/review';
 import { drafts, readComment, safeText, invalid } from './reviewValidation';
 import { commentPayload } from './reviewPayload';
@@ -10,13 +11,21 @@ export default function ReviewCommentEditor({
   target,
   ids,
   conflict,
+  initialComment,
 }: {
   target: ReviewTarget;
   ids: string[];
   conflict: () => void;
+  initialComment?: ReviewComment | null;
 }) {
-  const [comment, setComment] = useState<ReviewComment>();
+  const { currentUser } = useAuth();
+  const canReview = currentUser?.role === 'reviewer' || currentUser?.role === 'admin';
+  const [comment, setComment] = useState<ReviewComment | undefined>(initialComment ?? undefined);
   const [text, setText] = useState('');
+
+  useEffect(() => {
+    setComment(initialComment ?? undefined);
+  }, [initialComment]);
   const [selected, select] = useState<string[]>([]);
   const common = { target, onConflict: conflict };
   async function create() {
@@ -49,7 +58,7 @@ export default function ReviewCommentEditor({
           <>
             <Typography.Paragraph>{comment.draft_text}</Typography.Paragraph>
             <div>关联证据 · {comment.evidence_ids.join('、')}</div>
-            {comment.status === 'draft' && (
+            {comment.status === 'draft' && (canReview ? (
               <>
                 <Alert type="info" message="通过或退回只更新审核状态。退回原因必填，当前接口无法保存原因。" />
                 <Space>
@@ -68,7 +77,9 @@ export default function ReviewCommentEditor({
                   />
                 </Space>
               </>
-            )}
+            ) : (
+              <Alert type="info" message="评语草稿由招聘人员创建，审核通过/退回由审核人员或管理员执行。" />
+            ))}
           </>
         ) : (
           <>

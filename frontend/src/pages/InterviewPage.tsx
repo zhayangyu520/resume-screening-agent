@@ -2,8 +2,8 @@ import { Alert, Button, Card, Collapse, Input, Space, Table, Tabs } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { createInterviewQuestions, getReviewDetail, getTaskResults } from '../api/review';
-import type { InterviewQuestion, ReviewDetail, ReviewTarget, ScreeningResult } from '../api/types';
+import { createInterviewQuestions, getInterviewQuestions, getReviewComment, getReviewDetail, getTaskResults } from '../api/review';
+import type { InterviewQuestion, ReviewComment, ReviewDetail, ReviewTarget, ScreeningResult } from '../api/types';
 import PageHeader from '../components/PageHeader';
 import EmptyState from '../components/EmptyState';
 import ErrorState from '../components/ErrorState';
@@ -21,6 +21,8 @@ import {
   kinds,
   options,
   readQuestions,
+  readStoredComment,
+  readStoredQuestions,
   safeEvidence,
   validCode,
 } from '../features/review/reviewValidation';
@@ -107,10 +109,10 @@ function Picker() {
   );
 }
 
-function Drafts({ target, result }: { target: ReviewTarget; result: ReviewDetail['result'] }) {
-  const [rows, setRows] = useState<InterviewQuestion[]>([]);
+function Drafts({ target, result, initialRows, initialComment }: { target: ReviewTarget; result: ReviewDetail['result']; initialRows: InterviewQuestion[]; initialComment?: ReviewComment }) {
+  const [rows, setRows] = useState<InterviewQuestion[]>(initialRows);
   const [blocked, block] = useState(false);
-  const [generated, setGenerated] = useState(false);
+  const [generated, setGenerated] = useState(initialRows.length > 0);
   const ids = result.evidence.filter(safeEvidence).map((e) => e.evidence_id);
   const conflict = () => block(true);
   async function generate() {
@@ -124,7 +126,7 @@ function Drafts({ target, result }: { target: ReviewTarget; result: ReviewDetail
     return (
       <Alert
         type="warning"
-        message="状态冲突，请核对服务端最新草稿后重新选择对象。当前接口无法读取已有草稿。"
+        message="状态冲突，请核对服务端最新草稿后重新选择对象。"
       />
     );
   if (!ids.length) return <EmptyState description="暂无可核验的证据编号，无法关联面试题或评语。" />;
@@ -133,7 +135,7 @@ function Drafts({ target, result }: { target: ReviewTarget; result: ReviewDetail
       <Alert
         type="info"
         showIcon
-        message="仅展示本次接口返回的草稿。切换对象或刷新后无法读取已有草稿，内容不会对外发送。"
+        message="展示当前结果已保存的草稿；刷新或切换账号后会从服务端重新读取，内容不会对外发送。"
       />
       <Collapse
         items={[
@@ -192,7 +194,7 @@ function Drafts({ target, result }: { target: ReviewTarget; result: ReviewDetail
           })}
         />
       </Card>
-      <ReviewCommentEditor target={target} ids={ids} conflict={conflict} />
+      <ReviewCommentEditor target={target} ids={ids} conflict={conflict} initialComment={initialComment} />
     </Space>
   );
 }
@@ -203,6 +205,18 @@ function Workspace({ target }: { target: ReviewTarget }) {
     gcTime: 0,
     refetchOnReconnect: false,
     queryFn: async () => checkDetail(target, await getReviewDetail(target.task_code, target.candidate_code)),
+  });
+  const questionsQuery = useQuery({
+    queryKey: ['wp09-interview-questions', target.result_id],
+    retry: false,
+    gcTime: 0,
+    queryFn: async () => getInterviewQuestions(target.result_id),
+  });
+  const commentQuery = useQuery({
+    queryKey: ['wp09-review-comment', target.result_id],
+    retry: false,
+    gcTime: 0,
+    queryFn: async () => getReviewComment(target.result_id),
   });
   return (
     <Space direction="vertical" size={16} style={{ width: '100%' }}>
@@ -215,11 +229,27 @@ function Workspace({ target }: { target: ReviewTarget }) {
       </Card>
       {q.isError ? (
         <ErrorState message={failure(q.error, 'detail')} onRetry={() => void q.refetch()} />
-      ) : !q.data || q.isFetching ? (
+      ) : questionsQuery.isError ? (
+        <ErrorState message={failure(questionsQuery.error, 'detail')} onRetry={() => void questionsQuery.refetch()} />
+      ) : commentQuery.isError ? (
+        <ErrorState message={failure(commentQuery.error, 'detail')} onRetry={() => void commentQuery.refetch()} />
+      ) : !q.data || q.isFetching || questionsQuery.isLoading || commentQuery.isLoading ? (
         <LoadingState />
-      ) : (
-        <Drafts target={target} result={q.data.result} />
-      )}
+      ) : (() => {
+        try {
+          const ids = q.data.result.evidence.filter(safeEvidence).map((e) => e.evidence_id);
+          return (
+            <Drafts
+              target={target}
+              result={q.data.result}
+              initialRows={readStoredQuestions(questionsQuery.data, target.result_id, ids)}
+              initialComment={readStoredComment(commentQuery.data, target.result_id, ids)}
+            />
+          );
+        } catch (error) {
+          return <ErrorState message={failure(error, 'detail')} onRetry={() => void q.refetch()} />;
+        }
+      })()}
     </Space>
   );
 }
