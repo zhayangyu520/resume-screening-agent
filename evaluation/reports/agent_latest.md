@@ -1,8 +1,8 @@
 # Agent 自动评测报告
 
-- 运行时间：2026-12-17T11:52:57.712332+00:00
+- 运行时间：2026-12-17T13:30:33.395091+00:00
 - 系统版本：0.1.0
-- Git Commit：`5aa561e`
+- Git Commit：`0bdeaca`
 - 模型/模式：mock-deterministic（`LLM_MODE=mock`）
 - 数据集：`evaluation/agent_cases.json`
 - 数据集哈希：`6d9108258a6abb60de217d47893fb9f71746cf5a11276b24c3c3142c1bf01a4b`
