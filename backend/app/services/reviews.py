@@ -1282,7 +1282,7 @@ def update_review_comment(
     payload: ReviewCommentUpdateRequest,
     current_user: CurrentUser,
 ) -> ReviewCommentResponse:
-    """修改或审核评语草稿；审批/退回时记录审核人。"""
+    """修改或审核评语草稿；退回后必须修订并重新提交，才可再次审核。"""
 
     comment_id = _parse_code_int(comment_code, "COMMENT-", "评语不存在")
     comment = db.get(ReviewComment, comment_id)
@@ -1292,6 +1292,7 @@ def update_review_comment(
     if result is None:
         raise ReviewServiceError("候选人结果不存在", 404)
 
+    previous_status = comment.status
     if comment.status == "approved" and current_user.role not in (
         UserRole.REVIEWER,
         UserRole.ADMIN,
@@ -1301,16 +1302,40 @@ def update_review_comment(
     approving = payload.status in ("approved", "returned")
     if approving and current_user.role not in (UserRole.REVIEWER, UserRole.ADMIN):
         raise ReviewServiceError("当前角色无权审批评语", 403)
+    if approving and comment.status == "returned":
+        raise ReviewServiceError("退回评语需修订并重新提交后才能再次审核", 409)
+    if payload.status == "draft" and comment.status not in {"draft", "returned"}:
+        raise ReviewServiceError("只有草稿或已退回评语可以重新提交审核", 409)
 
+    if payload.status == "draft" and comment.status == "returned":
+        next_text = payload.draft_text if payload.draft_text is not None else comment.draft_text
+        next_evidence = (
+            payload.evidence_ids
+            if payload.evidence_ids is not None
+            else (comment.evidence_ids_json or [])
+        )
+        if (
+            next_text.strip() == comment.draft_text.strip()
+            and next_evidence == (comment.evidence_ids_json or [])
+        ):
+            raise ReviewServiceError("退回评语修订后才能重新提交", 422)
+
+    changed: list[str] = []
     if payload.draft_text is not None:
         comment.draft_text = payload.draft_text
+        changed.append("draft_text")
     if payload.evidence_ids is not None:
         _resolve_evidence_ids(db, comment.result_id, payload.evidence_ids)
         comment.evidence_ids_json = payload.evidence_ids
+        changed.append("evidence_ids")
     if payload.status is not None:
         comment.status = payload.status
+        changed.append("status")
         if approving:
             comment.reviewer_id = current_user.id
+        elif payload.status == "draft":
+            # 退回修订重提后清除上次审核人，等待新一轮审核。
+            comment.reviewer_id = None
 
     record_audit_event(
         db,
@@ -1319,7 +1344,12 @@ def update_review_comment(
         entity_type="review_comment",
         entity_id=f"COMMENT-{comment.id}",
         task_id=result.task_id,
-        detail_json={"comment_id": f"COMMENT-{comment.id}", "status": comment.status},
+        detail_json={
+            "comment_id": f"COMMENT-{comment.id}",
+            "previous_status": previous_status,
+            "status": comment.status,
+            "fields": changed,
+        },
         commit=False,
     )
     db.commit()

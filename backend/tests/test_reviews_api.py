@@ -1158,3 +1158,87 @@ def test_delete_draft_interview_question_and_reject_approved(
         headers=seeded["headers"]["recruiter"],
     )
     assert missing.status_code == 404
+
+
+def test_review_comment_returned_revision_resubmitted_and_approved(
+    client: TestClient,
+    seeded,
+    db_session,
+) -> None:
+    """退回评语必须修订后重新提交为 draft，审核人才能再次通过。"""
+
+    result_id = f"RESULT-{seeded['results']['eligible'].id}"
+    evidence_id = f"EVID-{seeded['eligible_evidence_id']}"
+    created = client.post(
+        "/api/v1/review-comments",
+        headers=seeded["headers"]["recruiter"],
+        json={
+            "result_id": result_id,
+            "draft_text": "初始评语：具备 Java 后端能力",
+            "evidence_ids": [evidence_id],
+        },
+    )
+    assert created.status_code == 200
+    comment_id = created.json()["comment_id"]
+
+    returned = client.patch(
+        f"/api/v1/review-comments/{comment_id}",
+        headers=seeded["headers"]["reviewer"],
+        json={"status": "returned"},
+    )
+    assert returned.status_code == 200
+    assert returned.json()["status"] == "returned"
+    assert returned.json()["reviewer"] == seeded["usernames"]["reviewer"]
+
+    blocked_approve = client.patch(
+        f"/api/v1/review-comments/{comment_id}",
+        headers=seeded["headers"]["reviewer"],
+        json={"status": "approved"},
+    )
+    assert blocked_approve.status_code == 409
+
+    unchanged = client.patch(
+        f"/api/v1/review-comments/{comment_id}",
+        headers=seeded["headers"]["recruiter"],
+        json={
+            "draft_text": "初始评语：具备 Java 后端能力",
+            "evidence_ids": [evidence_id],
+            "status": "draft",
+        },
+    )
+    assert unchanged.status_code == 422
+
+    resubmitted = client.patch(
+        f"/api/v1/review-comments/{comment_id}",
+        headers=seeded["headers"]["recruiter"],
+        json={
+            "draft_text": "修订评语：具备 Java 后端能力，且有真实项目证据",
+            "evidence_ids": [evidence_id],
+            "status": "draft",
+        },
+    )
+    assert resubmitted.status_code == 200
+    assert resubmitted.json()["status"] == "draft"
+    assert resubmitted.json()["reviewer"] is None
+
+    approved = client.patch(
+        f"/api/v1/review-comments/{comment_id}",
+        headers=seeded["headers"]["reviewer"],
+        json={"status": "approved"},
+    )
+    assert approved.status_code == 200
+    assert approved.json()["status"] == "approved"
+    assert approved.json()["reviewer"] == seeded["usernames"]["reviewer"]
+
+    events = list(
+        db_session.scalars(
+            select(AuditEvent)
+            .where(AuditEvent.action == "review.comment_updated")
+            .order_by(AuditEvent.id.asc())
+        )
+    )
+    assert any(
+        item.detail_json.get("previous_status") == "returned"
+        and item.detail_json.get("status") == "draft"
+        for item in events
+    )

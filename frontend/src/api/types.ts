@@ -222,7 +222,9 @@ export interface ReviewComment extends ReviewCommentCreateRequest {
   updated_at?: string;
 }
 export interface ReviewCommentUpdateRequest {
-  status: 'approved' | 'returned';
+  draft_text?: string;
+  evidence_ids?: string[];
+  status?: DraftStatus;
 }
 
 export interface ReviewDetail {
