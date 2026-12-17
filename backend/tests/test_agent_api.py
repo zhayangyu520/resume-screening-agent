@@ -451,6 +451,10 @@ def test_agent_write_intent_without_required_args_does_not_issue_token(
     assert invocation is not None
     assert invocation.status == "failed"
     assert invocation.error_code == "confirmation_unavailable"
+    assert invocation.result_masked_json is not None
+    assert invocation.result_masked_json["status"] == "failed"
+    assert invocation.result_masked_json["success"] is False
+    assert "缺少批次编号" in invocation.result_masked_json["message"]
 
     thread = db_session.scalar(select(AgentThread).where(AgentThread.thread_code == thread_id))
     events = list_agent_events(db_session, thread.id)
@@ -459,6 +463,50 @@ def test_agent_write_intent_without_required_args_does_not_issue_token(
         "tool_failed",
         "agent_message",
     ]
+
+
+def test_agent_result_id_overrides_stale_context_and_syncs_thread(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+) -> None:
+    """显式 RESULT-xx 必须反查并同步任务/候选人，不能被旧上下文候选编号挡住。"""
+
+    seeded = _seed_agent_data(db_session)
+    result = db_session.scalar(
+        select(ScreeningResult).where(ScreeningResult.candidate_code == CANDIDATE_CODE)
+    )
+    assert result is not None
+    thread_id = _create_thread(client, recruiter_headers)
+
+    response = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={
+            "message": f"为 RESULT-{result.id} 生成 6 道面试题",
+            "context": {"job_id": seeded["job_code"], "candidate_code": "CAND-STALE-001"},
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["intent"] == "generate_interview_questions"
+    pending = body["pending_confirmation"]
+    assert pending is not None
+    assert pending["arguments"]["result_id"] == f"RESULT-{result.id}"
+    assert pending["arguments"]["task_id"] == seeded["task_code"]
+    assert pending["arguments"]["candidate_code"] == seeded["candidate_code"]
+
+    detail = client.get(
+        f"/api/v1/agent/threads/{thread_id}",
+        headers=recruiter_headers,
+    )
+    assert detail.status_code == 200
+    assert detail.json()["context"] == {
+        "job_id": seeded["job_code"],
+        "task_id": seeded["task_code"],
+        "candidate_code": seeded["candidate_code"],
+        "result_id": f"RESULT-{result.id}",
+    }
 
 
 def test_agent_confirmation_creates_task_and_is_single_use(
@@ -715,12 +763,17 @@ def test_agent_thread_detail_restores_history_and_confirmation_state(
     )
     assert detail_response.status_code == 200
     detail = detail_response.json()
+    result = db_session.scalar(
+        select(ScreeningResult).where(ScreeningResult.candidate_code == CANDIDATE_CODE)
+    )
+    assert result is not None
     assert detail["thread_id"] == thread_id
     assert detail["status"] == "active"
     assert detail["context"] == {
         "job_id": seeded["job_code"],
         "task_id": seeded["task_code"],
         "candidate_code": seeded["candidate_code"],
+        "result_id": f"RESULT-{result.id}",
     }
     assert detail["latest_event_id"] > 0
     assert len(detail["messages"]) == 4

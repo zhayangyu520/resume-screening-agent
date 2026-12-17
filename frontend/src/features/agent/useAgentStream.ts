@@ -143,7 +143,7 @@ export function useAgentStream(open: boolean, userId: number, scope: string) {
         if ('message' in request) {
           setOutgoing(request.message);
           // 存字段名而非消息或用户输入，供同页恢复时核对服务端上下文。
-          const linked = Object.keys(request.context).filter(k => ['job_id', 'task_id', 'candidate_code'].includes(k));
+          const linked = Object.keys(request.context).filter(k => ['job_id', 'task_id', 'candidate_code', 'result_id'].includes(k));
           sessionStorage.setItem(key + '.linked', linked.join(','));
           const { data } = await apiClient.post<AgentResponse>(path() + '/messages', request, config);
           answer = data.answer;

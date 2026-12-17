@@ -4,6 +4,7 @@ export const fields = [
   ['job_id', '岗位', /^JOB-[A-Z0-9](?:[A-Z0-9_-]{0,62}[A-Z0-9])?$/],
   ['task_id', '任务', /^TASK-[A-Z0-9](?:[A-Z0-9_-]{0,62}[A-Z0-9])?$/],
   ['candidate_code', '候选人', /^CAND-[A-Z0-9](?:[A-Z0-9_-]{0,62}[A-Z0-9])?$/],
+  ['result_id', '筛选结果', /^RESULT-\d+$/],
   ['batch_code', '批次', /^BATCH-[A-Z0-9](?:[A-Z0-9_-]{0,62}[A-Z0-9])?$/],
   ['job_version_no', '岗位版本', /^[1-9]\d{0,8}$/],
   ['weight_profile_id', '权重配置', /^[\w.-]{1,32}$/],
@@ -15,11 +16,19 @@ export function pageContext(path: string, search: string): AgentContext {
   const paths: Record<string, string> = { jobs: 'job_id', candidates: 'candidate_code', results: 'task_id', tasks: 'task_id' };
   const context: AgentContext = {};
   for (const [name,, pattern] of fields) {
-    const value = paths[page] === name && id ? id.toUpperCase() : (page === 'uploads' ? query.get(name) : null);
-    if (value && pattern.test(value)) {
-      if (name === 'job_version_no') context[name] = Number(value);
-      else context[name] = value;
-    }
+    const pathValue = paths[page] === name && id ? id : null;
+    const queryKey = name === 'task_id' ? 'task_code' : name;
+    const queryValue = ['uploads', 'candidates', 'interview'].includes(page)
+      ? (query.get(queryKey) ?? (page === 'uploads' ? query.get(name) : null))
+      : null;
+    const raw = pathValue ?? queryValue;
+    if (!raw) continue;
+    const value = ['job_id', 'task_id', 'candidate_code', 'batch_code', 'result_id'].includes(name)
+      ? raw.toUpperCase()
+      : raw;
+    if (!pattern.test(value)) continue;
+    if (name === 'job_version_no') context[name] = Number(value);
+    else context[name] = value;
   }
   return context;
 }
@@ -34,7 +43,7 @@ export function selectContext(page: AgentContext, edited: AgentContext | undefin
   if (!Object.keys(page).length) return history;
   const target = { ...page };
   // 只恢复此页面、此线程上次明确提交过的关联字段，不从其他历史对象推断。
-  for (const key of ['job_id', 'task_id', 'candidate_code'] as const) {
+  for (const key of ['job_id', 'task_id', 'candidate_code', 'result_id'] as const) {
     if (!target[key] && linked.includes(key) && history[key]) target[key] = history[key];
   }
   return target;
@@ -42,7 +51,7 @@ export function selectContext(page: AgentContext, edited: AgentContext | undefin
 
 // 独立选择业务对象时按身份切换。输入过程使用下方的草稿函数，不以半个编号作为基线。
 export function editContext(old: AgentContext, key: keyof AgentContext, value: string, mode: 'select' | 'field' = 'select') {
-  const identity = key === 'job_id' || key === 'task_id' || key === 'candidate_code';
+  const identity = key === 'job_id' || key === 'task_id' || key === 'candidate_code' || key === 'result_id';
   const previous = old[key];
   // 半个编号不构成已有对象。只有替换已确定的独立对象才隔离关联字段。
   const replacing = mode === 'select' && identity && previous && previous !== value &&
@@ -59,7 +68,7 @@ export type ContextDraft = Partial<Record<keyof AgentContext, string>>;
 export function changeDraft(base: AgentContext, draft: ContextDraft, key: keyof AgentContext, raw: string) {
   const next = { ...draft };
   const value = raw.trim();
-  const switching = (['job_id', 'task_id'] as const).some(k =>
+  const switching = (['job_id', 'task_id', 'result_id'] as const).some(k =>
     k !== key && base[k] && draft[k] !== undefined && draft[k] !== base[k]);
   if (value === (switching ? '' : String(base[key] ?? ''))) delete next[key];
   else next[key] = value;
@@ -68,7 +77,7 @@ export function changeDraft(base: AgentContext, draft: ContextDraft, key: keyof 
 
 export function resolveDraft(base: AgentContext, draft: ContextDraft): AgentContext {
   // 已有岗位或任务被替换时，旧的关联关系失效，只带入本次明确填写的字段。
-  const root = (['job_id', 'task_id'] as const).find(key => base[key] && draft[key] !== undefined && draft[key] !== base[key]);
+  const root = (['job_id', 'task_id', 'result_id'] as const).find(key => base[key] && draft[key] !== undefined && draft[key] !== base[key]);
   let next = root ? editContext(base, root, draft[root]!) : base;
   for (const [key] of fields) {
     const value = draft[key];
@@ -80,8 +89,20 @@ export function resolveDraft(base: AgentContext, draft: ContextDraft): AgentCont
 // 服务端优先取消息中出现的首个编码。存在冲突时要求用户明确切换对象。
 export function messageContext(text: string, context: AgentContext): AgentContext | null {
   const next = { ...context };
+  const resultCode = text.match(/RESULT-\d+/i)?.[0]?.toUpperCase();
+  if (resultCode && context.result_id && resultCode !== context.result_id) return null;
+  if (resultCode) {
+    next.result_id = resultCode;
+    // 明确引用新的 RESULT-xx 时，旧任务/候选人上下文不再作为本次对象；
+    // 服务端会按结果编码反查唯一的 task_id 与 candidate_code。
+    if (context.result_id !== resultCode) {
+      delete next.task_id;
+      delete next.candidate_code;
+    }
+  }
   const prefixes = { job_id: 'JOB', task_id: 'TASK', candidate_code: 'CAND', batch_code: 'BATCH' } as const;
   for (const key of Object.keys(prefixes) as (keyof typeof prefixes)[]) {
+    if (resultCode && (key === 'task_id' || key === 'candidate_code')) continue;
     const prefix = prefixes[key];
     const code = text.match(new RegExp(prefix + '-[A-Za-z0-9-]+'))?.[0]?.toUpperCase();
     if (code && context[key] && code !== context[key]) return null;
@@ -129,8 +150,11 @@ export function matchesCard(card: PendingConfirmation, context: AgentContext) {
   const resultIdValid = typeof a.result_id === 'string' && /^RESULT-\d+$/.test(a.result_id);
   const taskIdValid = typeof a.task_id === 'string' && /^TASK-[\w-]+$/.test(a.task_id);
   const candidateValid = typeof a.candidate_code === 'string' && /^CAND-[\w-]+$/.test(a.candidate_code);
-  const targetContextValid = taskIdValid && candidateValid
-    && contextMatches(a, context, ['task_id', 'candidate_code']);
+  // RESULT-xx 是唯一结果标识；只要显式结果一致，旧页面的 task/candidate 上下文
+  // 不应阻止确认卡片显示。没有 result_id 上下文时仍按 task/candidate 严格核对。
+  const resultContextValid = !context.result_id || context.result_id === a.result_id;
+  const targetContextValid = taskIdValid && candidateValid && resultContextValid
+    && (context.result_id ? true : contextMatches(a, context, ['task_id', 'candidate_code']));
 
   if (card.action === 'resolve_unknown') {
     return resultIdValid && targetContextValid

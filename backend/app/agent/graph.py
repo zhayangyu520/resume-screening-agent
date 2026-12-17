@@ -246,6 +246,8 @@ def extract_arguments(state: AgentGraphState) -> dict[str, Any]:
     task_codes = _codes(TASK_CODE_PATTERN, message)
     candidate_codes = _codes(CANDIDATE_CODE_PATTERN, message)
     result_codes = _codes(RESULT_CODE_PATTERN, message)
+    context_result = str(context.get("result_id") or "").strip().upper() or None
+    result_id = (result_codes[0] if result_codes else None) or context_result
     batch_codes = _codes(BATCH_CODE_PATTERN, message)
 
     job_id = (job_codes[0] if job_codes else None) or context.get("job_id")
@@ -308,8 +310,8 @@ def extract_arguments(state: AgentGraphState) -> dict[str, Any]:
         "generate_interview_questions",
         "generate_comment_draft",
     }:
-        if result_codes:
-            arguments["result_id"] = result_codes[0]
+        if result_id:
+            arguments["result_id"] = result_id
         if job_id:
             arguments["job_id"] = job_id
         if task_id:

@@ -85,3 +85,20 @@ test('轨迹保留证据关联参数和真实重试数，缺少候选人时不�
   assert.equal(tool.result_masked.retry_count, 2);
   assert.equal(evidenceTarget({ arguments_masked: { task_id: 'TASK-A' } }), undefined);
 });
+
+test('候选人详情与面试入口从 URL 恢复任务和结果关联', () => {
+  assert.deepEqual(
+    pageContext('/candidates/CAND-FILE-ABC', '?task_code=TASK-ABC&result_id=RESULT-82'),
+    { task_id: 'TASK-ABC', candidate_code: 'CAND-FILE-ABC', result_id: 'RESULT-82' },
+  );
+  assert.deepEqual(
+    pageContext('/interview', '?task_code=TASK-ABC&candidate_code=CAND-FILE-ABC&result_id=RESULT-82'),
+    { task_id: 'TASK-ABC', candidate_code: 'CAND-FILE-ABC', result_id: 'RESULT-82' },
+  );
+});
+
+test('消息中明确 RESULT-xx 时清除旧任务和旧候选人上下文', () => {
+  const context = { job_id: 'JOB-A', task_id: 'TASK-A', candidate_code: 'CAND-A' };
+  assert.deepEqual(messageContext('确认 RESULT-82', context), { job_id: 'JOB-A', result_id: 'RESULT-82' });
+  assert.equal(messageContext('确认 RESULT-99', { ...context, result_id: 'RESULT-82' }), null);
+});

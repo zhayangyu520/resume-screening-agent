@@ -101,3 +101,10 @@ test('确认卡片参数摘要只展示业务参数，不泄露确认令牌', ()
   assert.deepEqual(confirmationParams(commentCard), ['RESULT-12', 'CAND-A', '2 条证据', '草稿：项目经历与岗位要求匹配']);
   assert.equal(confirmationParams(commentCard).join(' ').includes('CONF-'), false);
 });
+
+test('显式 RESULT 上下文优先于旧候选人和旧任务，不隐藏正确确认卡', () => {
+  assert.ok(matchesCard(resolveCard, { result_id: 'RESULT-12', candidate_code: 'CAND-STALE' }));
+  assert.ok(matchesCard(interviewCard, { result_id: 'RESULT-12', task_id: 'TASK-STALE' }));
+  assert.equal(matchesCard(resolveCard, { result_id: 'RESULT-99', candidate_code: 'CAND-A' }), false);
+  assert.equal(matchesCard(resolveCard, { candidate_code: 'CAND-B' }), false);
+});

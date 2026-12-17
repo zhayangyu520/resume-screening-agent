@@ -19,7 +19,7 @@ from app.models.agent import (
     ToolInvocation,
 )
 from app.models.job import Job
-from app.models.screening import ScreeningTask
+from app.models.screening import ScreeningResult, ScreeningTask
 from app.schemas.auth import CurrentUser
 from app.schemas.contracts import (
     AgentConfirmationHistoryItem,
@@ -49,6 +49,7 @@ JOB_CODE_PATTERN = re.compile(r"JOB-[A-Za-z0-9-]+")
 TASK_CODE_PATTERN = re.compile(r"TASK-[A-Za-z0-9-]+")
 CANDIDATE_CODE_PATTERN = re.compile(r"CAND-[A-Za-z0-9-]+")
 BATCH_CODE_PATTERN = re.compile(r"BATCH-[A-Za-z0-9-]+")
+RESULT_CODE_PATTERN = re.compile(r"RESULT-\d+")
 
 
 class AgentServiceError(Exception):
@@ -93,6 +94,18 @@ def get_owned_agent_thread(db: Session, thread_code: str, user_id: int) -> Agent
     return thread
 
 
+def _result_primary_key(code: str | None) -> int | None:
+    """把 RESULT-xx 业务编码解析为数据库主键，非法值返回 None 交给后续校验。"""
+
+    if not code or not code.upper().startswith("RESULT-"):
+        return None
+    try:
+        value = int(code.split("-", 1)[1])
+    except (IndexError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
 def _merge_context(
     db: Session,
     thread: AgentThread,
@@ -107,15 +120,33 @@ def _merge_context(
     message_task = _first_code(TASK_CODE_PATTERN, message)
     message_candidate = _first_code(CANDIDATE_CODE_PATTERN, message)
     message_batch = _first_code(BATCH_CODE_PATTERN, message)
+    message_result = _first_code(RESULT_CODE_PATTERN, message)
     request_job = request_context.job_id.upper() if request_context.job_id else None
     request_task = request_context.task_id.upper() if request_context.task_id else None
     request_candidate = (
         request_context.candidate_code.upper() if request_context.candidate_code else None
     )
+    request_result = request_context.result_id.upper() if request_context.result_id else None
 
     job_code = message_job or request_job
     task_code = message_task or request_task
     candidate_code = message_candidate or request_candidate
+    result_code = message_result or request_result
+
+    # RESULT-xx 是唯一业务结果标识：只要出现就优先用结果反查任务和候选人，
+    # 避免旧页面上下文继续污染确认卡片和后续对话。
+    if result_code:
+        result_id = _result_primary_key(result_code)
+        result = db.get(ScreeningResult, result_id) if result_id is not None else None
+        if result is not None:
+            result_code = f"RESULT-{result.id}"
+            task_code = ""
+            matched_task = db.get(ScreeningTask, result.task_id)
+            if matched_task is not None:
+                task_code = matched_task.task_code
+                thread.task_id = matched_task.id
+            candidate_code = result.candidate_code
+            thread.candidate_code = candidate_code
 
     if job_code:
         job = db.scalar(select(Job).where(Job.job_code == job_code))
@@ -142,6 +173,7 @@ def _merge_context(
         "job_id": job_code,
         "task_id": task_code,
         "candidate_code": candidate_code,
+        "result_id": result_code,
         "batch_code": message_batch or request_context.batch_code,
         "job_version_no": request_context.job_version_no,
         "weight_profile_id": request_context.weight_profile_id,
@@ -162,6 +194,17 @@ def _mark_confirmation_unavailable(
         if invocation is not None:
             invocation.status = ToolStatus.FAILED.value
             invocation.error_code = "confirmation_unavailable"
+            # 页面刷新后从持久化轨迹恢复，必须保存真正的业务失败原因，
+            # 不能继续显示执行器原始的“等待人工确认”通用提示。
+            masked_result = dict(invocation.result_masked_json or {})
+            masked_result.update(
+                {
+                    "success": False,
+                    "status": ToolStatus.FAILED.value,
+                    "message": message[:500],
+                }
+            )
+            invocation.result_masked_json = masked_result
     append_agent_event(
         db,
         thread_id,
@@ -457,6 +500,19 @@ def get_agent_thread_detail(
     thread = get_owned_agent_thread(db, thread_code, user_id)
     job = db.get(Job, thread.job_id) if thread.job_id is not None else None
     task = db.get(ScreeningTask, thread.task_id) if thread.task_id is not None else None
+    result_code: str | None = None
+    if thread.task_id is not None and thread.candidate_code:
+        result_row = db.scalar(
+            select(ScreeningResult)
+            .where(
+                ScreeningResult.task_id == thread.task_id,
+                ScreeningResult.candidate_code == thread.candidate_code,
+            )
+            .order_by(ScreeningResult.id.desc())
+            .limit(1)
+        )
+        if result_row is not None:
+            result_code = f"RESULT-{result_row.id}"
     safe_message_limit = max(1, min(message_limit, 200))
     safe_tool_limit = max(1, min(tool_limit, 200))
 
@@ -486,6 +542,7 @@ def get_agent_thread_detail(
             job_id=job.job_code if job is not None else None,
             task_id=task.task_code if task is not None else None,
             candidate_code=thread.candidate_code,
+            result_id=result_code,
         ),
         created_at=thread.created_at,
         updated_at=thread.updated_at,

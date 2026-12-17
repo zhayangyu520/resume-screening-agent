@@ -502,6 +502,7 @@ class AgentContext(APIModel):
     job_id: str | None = None
     task_id: str | None = None
     candidate_code: str | None = None
+    result_id: str | None = Field(default=None, pattern=r"^RESULT-\d+$")
     batch_code: str | None = None
     job_version_no: int | None = Field(default=None, ge=1)
     weight_profile_id: str | None = Field(default=None, min_length=1, max_length=32)
@@ -581,6 +582,7 @@ class AgentThreadContext(APIModel):
     job_id: str | None = None
     task_id: str | None = None
     candidate_code: str | None = None
+    result_id: str | None = None
 
 
 class AgentMessageHistoryItem(APIModel):

@@ -77,3 +77,17 @@ def test_agent_graph_disambiguates_job_search_and_context_focus() -> None:
         )
         assert follow_up["intent"] == "get_candidate_detail"
         assert follow_up["tool_name"] == "get_candidate_detail"
+
+def test_agent_graph_reads_result_id_from_context_for_write_arguments() -> None:
+    """消息没有重复写 RESULT 时，上下文中选中的结果仍应进入写工具参数。"""
+
+    result = agent_graph.invoke(
+        {
+            "message": "生成 6 道面试题",
+            "context": {"result_id": "RESULT-42"},
+            "step_count": 0,
+        }
+    )
+    assert result["tool_name"] == "generate_interview_questions"
+    assert result["arguments"]["result_id"] == "RESULT-42"
+    assert result["arguments"]["count"] == 6

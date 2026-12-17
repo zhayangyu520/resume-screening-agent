@@ -131,7 +131,7 @@ export default function ResultsPage() {
       render: (_, row) => (
         <Button
           type="link"
-          onClick={() => navigate(`/candidates/${row.candidate_code}?task_code=${taskId}`)}
+          onClick={() => navigate(`/candidates/${row.candidate_code}?task_code=${taskId}&result_id=${row.result_id}`)}
         >
           查看详情
         </Button>
