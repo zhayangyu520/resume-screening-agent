@@ -123,6 +123,7 @@ export default function ReviewPage() {
               { title: '岗位', dataIndex: 'job_code' },
               { title: '任务', dataIndex: 'task_code' },
               { title: '候选人', dataIndex: 'candidate_code' },
+              { title: '筛选结果', dataIndex: 'result_id' },
               { title: '异常类型', render: (_, r) => anomalies[r.anomaly_type] },
               {
                 title: '优先级',

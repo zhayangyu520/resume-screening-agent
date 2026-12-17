@@ -76,6 +76,7 @@ export default function ResultsPage() {
 
   const columns: ColumnsType<ScreeningResult> = [
     { title: '候选人编号', dataIndex: 'candidate_code', width: 150 },
+    { title: '筛选结果', dataIndex: 'result_id', width: 140 },
     { title: '总分', render: (_, row) => row.scores?.total_score?.toFixed(1) ?? '-', width: 90 },
     { title: '技能分', render: (_, row) => row.scores?.skill_score?.toFixed(1) ?? '-', width: 90 },
     { title: '经验分', render: (_, row) => row.scores?.experience_score?.toFixed(1) ?? '-', width: 90 },

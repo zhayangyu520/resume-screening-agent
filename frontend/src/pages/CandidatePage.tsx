@@ -263,8 +263,10 @@ export default function CandidatePage() {
         <Space direction="vertical" size={16} style={{ width: '100%' }}>
           <Descriptions column={2} bordered size="small">
             <Descriptions.Item label="候选人编号">{result.candidate_code}</Descriptions.Item>
+            <Descriptions.Item label="筛选结果">{result.result_id}</Descriptions.Item>
             <Descriptions.Item label="系统状态"><StatusTag status={result.eligibility} /></Descriptions.Item>
             <Descriptions.Item label="人工处置"><StatusTag status={result.human_disposition} /></Descriptions.Item>
+            <Descriptions.Item label="筛选任务">{result.task_id}</Descriptions.Item>
             <Descriptions.Item label="证据覆盖率">
               {Math.round((result.evidence_coverage ?? 0) * 100)}%
             </Descriptions.Item>
