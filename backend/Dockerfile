@@ -13,7 +13,7 @@ COPY pyproject.toml ./
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app
-RUN pip install --no-deps .
+RUN pip install --no-deps --no-build-isolation .
 RUN useradd --create-home --uid 10001 appuser
 
 USER appuser
