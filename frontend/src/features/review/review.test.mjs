@@ -17,8 +17,20 @@ import {
   validCode,
   failure,
   pending,
+  normaliseCorrectionField,
+  correctionOptions,
+  resumeVersionNo,
+  correctionCurrentValue,
 } from './reviewValidation.ts';
-import { unknownPayload, dispositionPayload, generation, commentPayload } from './reviewPayload.ts';
+import {
+  unknownPayload,
+  dispositionPayload,
+  generation,
+  commentPayload,
+  correctionPayload,
+  noteActionPayload,
+  requestReviewActionPayload,
+} from './reviewPayload.ts';
 
 test('取消立即撤销确认，双击只允许一次提交，新对象不会继承确认', () => {
   const gate = confirmationGate();
@@ -212,4 +224,71 @@ test('已保存草稿恢复：空列表合法，错绑、非法证据和非法�
     { status: 'sent' },
   ])
     assert.throws(() => readStoredComment({ ...comment, ...change }, 'R-1', ['E1']));
+});
+
+test('字段补录：白名单规范化、版本读取、当前值与列表拆分', () => {
+  assert.equal(normaliseCorrectionField('employment.start_date'), 'experiences.start_date');
+  assert.equal(normaliseCorrectionField('resume.education.degree'), 'education.degree');
+  assert.equal(normaliseCorrectionField('name'), null);
+  assert.equal(normaliseCorrectionField('phone'), null);
+
+  const options = correctionOptions(['education.degree', 'employment.start_date', 'unknown.field']);
+  assert.ok(options.some((item) => item.value === 'education.degree'));
+  assert.ok(options.some((item) => item.value === 'experiences.start_date'));
+  assert.ok(options.some((item) => item.value === 'skills'));
+  assert.ok(!options.some((item) => item.value === 'unknown.field'));
+
+  const resume = {
+    resume_version_id: 'CAND-FILE-1:v2',
+    preferred_city: '上海',
+    job_intent: 'Java 后端开发',
+    education: [{ school: '测试大学', degree: '本科', major: '计算机' }],
+    experiences: [{ start_date: '2021-07' }],
+    projects: [],
+    skills: [{ name: 'Java', context: '课程项目' }, { name: 'MySQL' }],
+    certificates: [{ name: 'PMP' }],
+    parse_status: 'partial',
+    missing_fields: ['education.degree'],
+  };
+  assert.equal(resumeVersionNo(resume), 2);
+  assert.equal(resumeVersionNo({ ...resume, resume_version_id: 'bad' }), null);
+  assert.equal(correctionCurrentValue(resume, 'preferred_city'), '上海');
+  assert.equal(correctionCurrentValue(resume, 'education.degree'), '本科');
+  assert.equal(correctionCurrentValue(resume, 'experiences.start_date'), '2021-07');
+  assert.equal(correctionCurrentValue(resume, 'skills'), 'Java、MySQL');
+  assert.equal(correctionCurrentValue(resume, 'skills.name'), 'Java');
+  assert.equal(correctionCurrentValue(resume, 'certificates.name'), 'PMP');
+
+  const certificatePayload = correctionPayload(
+    'certificates',
+    'PMP、系统架构设计师，PMP',
+    '补录证书',
+    2,
+  );
+  assert.deepEqual(certificatePayload, {
+    field_path: 'certificates',
+    new_value: ['PMP', '系统架构设计师'],
+    reason: '补录证书',
+    expected_version_no: 2,
+  });
+  assert.deepEqual(correctionPayload('preferred_city', ' 上海 ', '核验城市', 1), {
+    field_path: 'preferred_city',
+    new_value: '上海',
+    reason: '核验城市',
+    expected_version_no: 1,
+  });
+  assert.deepEqual(noteActionPayload('RESULT-1', ' 已核对原件 ', ' 补充依据 '), {
+    result_id: 'RESULT-1',
+    action_type: 'note',
+    old_value: {},
+    new_value: { note: '已核对原件' },
+    reason: '补充依据',
+  });
+  assert.deepEqual(requestReviewActionPayload('RESULT-1', 'education.degree', '请协助核实'), {
+    result_id: 'RESULT-1',
+    action_type: 'request_review',
+    old_value: {},
+    new_value: { field_path: 'education.degree' },
+    reason: '请协助核实',
+  });
 });

@@ -159,6 +159,37 @@ export interface HumanDispositionRequest {
   disposition: HumanDisposition;
   reason: string;
 }
+export interface FieldCorrectionRequest {
+  field_path: string;
+  new_value: string | string[];
+  reason: string;
+  expected_version_no: number;
+}
+export interface FieldCorrectionResponse {
+  action_id: string;
+  correction_id: string;
+  result_id: string;
+  field_path: string;
+  old_value?: string | string[] | null;
+  new_value: string | string[];
+  previous_version_no: number;
+  new_version_no: number;
+  actor: string;
+  reason: string;
+  created_at: string;
+}
+export interface FieldCorrectionHistoryItem {
+  correction_id: string;
+  result_id: string;
+  field_path: string;
+  old_value?: string | string[] | null;
+  new_value: string | string[];
+  previous_version_no: number;
+  new_version_no: number;
+  actor: string;
+  reason: string;
+  created_at: string;
+}
 export type DraftStatus = 'draft' | 'approved' | 'returned';
 export interface InterviewQuestion {
   question_id: string;
@@ -203,7 +234,18 @@ export interface ReviewDetail {
     }[];
     evidence: { evidence_id: string; field_path: string; quote: string }[];
   };
-  resume: { parse_status: string; missing_fields: string[] };
+  resume: {
+    resume_version_id?: string;
+    preferred_city?: string | null;
+    job_intent?: string | null;
+    education?: ResumeItem[];
+    experiences?: ResumeItem[];
+    projects?: ResumeItem[];
+    skills?: ResumeItem[];
+    certificates?: ResumeItem[];
+    parse_status: string;
+    missing_fields: string[];
+  };
 }
 export interface ReviewAuditEvent {
   id: number;

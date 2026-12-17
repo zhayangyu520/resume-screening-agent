@@ -8,13 +8,16 @@
 
 from __future__ import annotations
 
-from typing import cast
+import copy
+import re
+from typing import Any, cast
 
-from sqlalchemy import select
+from pydantic import ValidationError
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.job import Job, JobVersion
-from app.models.resume import ResumeVersion
+from app.models.resume import Resume, ResumeCorrection, ResumeVersion
 from app.models.review import InterviewQuestion, ReviewAction, ReviewComment
 from app.models.screening import Evidence, ScreeningTask
 from app.models.screening import ScreeningResult as ScreeningResultRow
@@ -23,12 +26,16 @@ from app.schemas.auth import CurrentUser
 from app.schemas.contracts import (
     HumanDisposition,
     ParseStatus,
+    ResumeParsed,
     ScreeningEligibility,
     UserRole,
 )
 from app.schemas.review import (
     AnomalyType,
     DraftStatus,
+    FieldCorrectionHistoryItem,
+    FieldCorrectionRequest,
+    FieldCorrectionResponse,
     HumanDispositionRequest,
     HumanDispositionResponse,
     InterviewQuestionCreateRequest,
@@ -467,6 +474,378 @@ def set_human_disposition(
         created_at=action.created_at,
     )
 
+
+# ==================== 字段人工补录 ====================
+_COLLECTION_ITEM_FIELDS: dict[str, set[str]] = {
+    "education": {"school", "degree", "major", "start_date", "end_date"},
+    "experiences": {"company", "title", "employment_type", "start_date", "end_date"},
+    "projects": {"name", "role", "start_date", "end_date"},
+    "skills": {"name", "context"},
+    "certificates": {"name", "issuer", "issued_at"},
+}
+_SCALAR_CORRECTION_FIELDS = {"preferred_city", "job_intent"}
+_COLLECTION_APPEND_FIELDS = {"skills", "certificates"}
+_SENSITIVE_CORRECTION_TEXT = re.compile(
+    r"(?:1[3-9]\d{9}|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|\b\d{17}[\dXx]\b)"
+)
+
+
+def _normalise_correction_path(field_path: str) -> str:
+    """把缺失字段别名规范化为可安全写入的 ResumeParsed 路径。"""
+
+    path = field_path.strip()
+    if path.startswith("resume."):
+        path = path[len("resume.") :]
+    if path.startswith("employment."):
+        path = "experiences." + path[len("employment.") :]
+    if path in _SCALAR_CORRECTION_FIELDS or path in _COLLECTION_APPEND_FIELDS:
+        return path
+    match = re.fullmatch(
+        r"(education|experiences|projects|skills|certificates)(?:\[(\d+)\])?\.([a-z_]+)",
+        path,
+    )
+    if match is None:
+        raise ReviewServiceError("不支持的字段路径", 422)
+    collection, _, field_name = match.groups()
+    if field_name not in _COLLECTION_ITEM_FIELDS[collection]:
+        raise ReviewServiceError("不支持的字段路径", 422)
+    if match.group(2) is not None:
+        return f"{collection}[{int(match.group(2))}].{field_name}"
+    return f"{collection}.{field_name}"
+
+
+def _validate_correction_scalar(value: str) -> str:
+    """限制补录值长度并拒绝明显联系方式，避免敏感信息进入新版本。"""
+
+    cleaned = value.strip()
+    if not cleaned:
+        raise ReviewServiceError("补录值不能为空", 422)
+    if len(cleaned) > 500:
+        raise ReviewServiceError("补录值过长", 422)
+    if _SENSITIVE_CORRECTION_TEXT.search(cleaned):
+        raise ReviewServiceError("补录值不能包含手机号、邮箱或证件号", 422)
+    return cleaned
+
+
+def _split_collection_values(value: str | list[str]) -> list[str]:
+    """把技能/证书补录文本拆成去重后的名称列表。"""
+
+    raw_items = [value] if isinstance(value, str) else value
+    values: list[str] = []
+    seen: set[str] = set()
+    for raw_item in raw_items:
+        for part in re.split(r"[、,，;；\n]+", raw_item):
+            cleaned = _validate_correction_scalar(part)
+            key = cleaned.casefold()
+            if key not in seen:
+                seen.add(key)
+                values.append(cleaned)
+    if not values:
+        raise ReviewServiceError("补录值不能为空", 422)
+    if len(values) > 50:
+        raise ReviewServiceError("一次补录的列表项过多", 422)
+    return values
+
+
+def _plain_correction_value(value: Any) -> str | list[str] | None:
+    """把数据库 JSON 标量/列表转为稳定的前后值响应格式。"""
+
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return [str(item) for item in value]
+    return str(value)
+
+
+def _apply_field_correction(
+    parsed: dict[str, Any],
+    field_path: str,
+    new_value: str | list[str],
+) -> tuple[str | list[str] | None, str | list[str]]:
+    """在解析结果副本上应用人工值，返回可审计的前值与实际写入的新值。"""
+
+    if field_path in _SCALAR_CORRECTION_FIELDS:
+        if not isinstance(new_value, str):
+            raise ReviewServiceError("该字段只接受单个文本值", 422)
+        cleaned = _validate_correction_scalar(new_value)
+        old_value = parsed.get(field_path)
+        if _plain_correction_value(old_value) == cleaned:
+            raise ReviewServiceError("补录值与当前值相同，无需创建新版本", 409)
+        parsed[field_path] = cleaned
+        return _plain_correction_value(old_value), cleaned
+
+    if field_path in _COLLECTION_APPEND_FIELDS:
+        items = list(parsed.get(field_path) or [])
+        names: list[str] = []
+        for item in items:
+            if not isinstance(item, dict):
+                raise ReviewServiceError("原简历列表格式异常", 500)
+            name = item.get("name")
+            if isinstance(name, str) and name.strip():
+                names.append(name.strip())
+        existing = {name.casefold() for name in names}
+        added: list[str] = []
+        for name in _split_collection_values(new_value):
+            key = name.casefold()
+            if key not in existing:
+                existing.add(key)
+                added.append(name)
+        if not added:
+            raise ReviewServiceError("补录值与当前值相同，无需创建新版本", 409)
+        for name in added:
+            new_item: dict[str, Any] = {"name": name, "evidence": []}
+            if field_path == "skills":
+                new_item["context"] = "人工补录"
+            else:
+                new_item.update({"issuer": None, "issued_at": None})
+            items.append(new_item)
+        parsed[field_path] = items
+        return names, [*names, *added]
+
+    match = re.fullmatch(
+        r"(education|experiences|projects|skills|certificates)(?:\[(\d+)\])?\.([a-z_]+)",
+        field_path,
+    )
+    if match is None:
+        raise ReviewServiceError("不支持的字段路径", 422)
+    collection, raw_index, field_name = match.groups()
+    if field_name not in _COLLECTION_ITEM_FIELDS[collection]:
+        raise ReviewServiceError("不支持的字段路径", 422)
+    if not isinstance(new_value, str):
+        raise ReviewServiceError("该字段只接受单个文本值", 422)
+    cleaned = _validate_correction_scalar(new_value)
+
+    items = list(parsed.get(collection) or [])
+    target_index = int(raw_index) if raw_index is not None else 0
+    if raw_index is not None:
+        if target_index >= len(items):
+            raise ReviewServiceError("目标字段下标不存在", 422)
+        target = items[target_index]
+    elif items:
+        target = items[0]
+    else:
+        if collection in _COLLECTION_APPEND_FIELDS and field_name != "name":
+            raise ReviewServiceError("该列表为空，请先补录名称", 422)
+        target = {}
+        items.append(target)
+        target_index = 0
+    if not isinstance(target, dict):
+        raise ReviewServiceError("原简历列表格式异常", 500)
+
+    old_value = target.get(field_name)
+    if _plain_correction_value(old_value) == cleaned:
+        raise ReviewServiceError("补录值与当前值相同，无需创建新版本", 409)
+    target[field_name] = cleaned
+    items[target_index] = target
+    parsed[collection] = items
+    return _plain_correction_value(old_value), cleaned
+
+
+def _remaining_missing_fields(
+    missing_fields: list[str],
+    requested_path: str,
+    normalised_path: str,
+) -> list[str]:
+    """补录成功后从缺失字段中移除对应项，保留其他仍缺失项。"""
+
+    keys = {requested_path.strip(), normalised_path}
+    match = re.fullmatch(
+        r"(education|experiences|projects|skills|certificates)(?:\[(\d+)\])?\.([a-z_]+)",
+        normalised_path,
+    )
+    if match is not None:
+        collection, _, field_name = match.groups()
+        keys.add(f"{collection}.{field_name}")
+        if collection == "experiences":
+            keys.add(f"employment.{field_name}")
+    return [str(item).strip() for item in missing_fields if str(item).strip() not in keys]
+
+
+def _version_status_after_correction(old_status: str, missing_fields: list[str]) -> str:
+    """根据补录后是否仍有缺失项推导新简历版本的解析状态。"""
+
+    if not missing_fields:
+        return ParseStatus.SUCCESS.value
+    if old_status == ParseStatus.NEEDS_MANUAL_REVIEW.value:
+        return ParseStatus.NEEDS_MANUAL_REVIEW.value
+    return ParseStatus.PARTIAL.value
+
+
+def correct_resume_field(
+    db: Session,
+    result_code: str,
+    payload: FieldCorrectionRequest,
+    current_user: CurrentUser,
+) -> FieldCorrectionResponse:
+    """人工补录字段并生成新简历版本；旧任务继续绑定旧版本和旧结果。"""
+
+    result = _get_result_by_code(db, result_code)
+    old_version = db.get(ResumeVersion, result.resume_version_id)
+    if old_version is None:
+        raise ReviewServiceError("简历版本不存在", 500)
+    resume = db.get(Resume, old_version.resume_id)
+    if resume is None:
+        raise ReviewServiceError("候选人不存在", 500)
+    if payload.expected_version_no != old_version.version_no:
+        raise ReviewServiceError("简历版本已变化，请刷新后再提交", 409)
+    if resume.current_version_no != old_version.version_no:
+        raise ReviewServiceError("简历已有更新版本，请刷新后再提交", 409)
+    if not isinstance(old_version.parsed_json, dict) or old_version.parse_status in {
+        ParseStatus.FAILED.value,
+        "pending",
+    }:
+        raise ReviewServiceError("解析失败简历没有可修订的结构化字段", 409)
+
+    requested_path = payload.field_path.strip()
+    field_path = _normalise_correction_path(requested_path)
+    parsed = copy.deepcopy(old_version.parsed_json)
+    old_value, applied_value = _apply_field_correction(parsed, field_path, payload.new_value)
+
+    old_missing_raw = old_version.missing_fields_json or parsed.get("missing_fields") or []
+    old_missing = (
+        [str(item).strip() for item in old_missing_raw if str(item).strip()]
+        if isinstance(old_missing_raw, list)
+        else []
+    )
+    new_missing = _remaining_missing_fields(old_missing, requested_path, field_path)
+    new_status = _version_status_after_correction(old_version.parse_status, new_missing)
+
+    max_version_no = int(
+        db.scalar(
+            select(func.max(ResumeVersion.version_no)).where(
+                ResumeVersion.resume_id == resume.id
+            )
+        )
+        or 0
+    )
+    next_version_no = max(max_version_no, old_version.version_no) + 1
+    parsed["resume_version_id"] = f"{resume.candidate_code}:v{next_version_no}"
+    parsed["parse_status"] = new_status
+    parsed["missing_fields"] = new_missing
+    try:
+        ResumeParsed.model_validate(parsed)
+    except ValidationError as exc:
+        raise ReviewServiceError("补录后的简历字段不合法", 422) from exc
+
+    new_version = ResumeVersion(
+        resume_id=resume.id,
+        version_no=next_version_no,
+        source_file_id=old_version.source_file_id,
+        parsed_json=parsed,
+        parse_status=new_status,
+        missing_fields_json=new_missing,
+        model_version=old_version.model_version,
+        prompt_version=old_version.prompt_version,
+    )
+    db.add(new_version)
+    db.flush()
+
+    correction = ResumeCorrection(
+        resume_id=resume.id,
+        resume_version_id=old_version.id,
+        field_path=field_path,
+        old_value_json=old_value,
+        new_value_json=applied_value,
+        reason=payload.reason,
+        actor_id=current_user.id,
+    )
+    db.add(correction)
+    db.flush()
+
+    action = ReviewAction(
+        result_id=result.id,
+        actor_id=current_user.id,
+        action_type="field_correction",
+        old_value_json={
+            "field_path": field_path,
+            "value": old_value,
+            "resume_version_no": old_version.version_no,
+        },
+        new_value_json={
+            "field_path": field_path,
+            "value": applied_value,
+            "resume_version_no": next_version_no,
+        },
+        reason=payload.reason,
+    )
+    db.add(action)
+    db.flush()
+    resume.current_version_no = next_version_no
+
+    task = db.get(ScreeningTask, result.task_id)
+    record_audit_event(
+        db,
+        action="resume.field_corrected",
+        actor_id=current_user.id,
+        entity_type="resume",
+        entity_id=resume.candidate_code,
+        task_id=result.task_id,
+        detail_json={
+            "field_path": field_path,
+            "correction_id": f"CORR-{correction.id}",
+            "previous_version_no": old_version.version_no,
+            "new_version_no": next_version_no,
+        },
+        model_version=old_version.model_version,
+        prompt_version=old_version.prompt_version,
+        rule_version=task.rule_version if task is not None else None,
+        commit=False,
+    )
+    db.commit()
+    db.refresh(correction)
+    db.refresh(action)
+    return FieldCorrectionResponse(
+        action_id=f"ACTION-{action.id}",
+        correction_id=f"CORR-{correction.id}",
+        result_id=f"RESULT-{result.id}",
+        field_path=field_path,
+        old_value=old_value,
+        new_value=applied_value,
+        previous_version_no=old_version.version_no,
+        new_version_no=next_version_no,
+        actor=current_user.username,
+        reason=payload.reason,
+        created_at=correction.created_at,
+    )
+
+
+def list_field_corrections(
+    db: Session,
+    result_code: str,
+) -> list[FieldCorrectionHistoryItem]:
+    """返回候选人简历的字段补录历史，供复核页面刷新后恢复前后值和版本。"""
+
+    result = _get_result_by_code(db, result_code)
+    version = db.get(ResumeVersion, result.resume_version_id)
+    if version is None:
+        raise ReviewServiceError("简历版本不存在", 500)
+    corrections = list(
+        db.scalars(
+            select(ResumeCorrection)
+            .where(ResumeCorrection.resume_id == version.resume_id)
+            .order_by(ResumeCorrection.id.asc())
+        )
+    )
+    history: list[FieldCorrectionHistoryItem] = []
+    for correction in corrections:
+        source_version = db.get(ResumeVersion, correction.resume_version_id)
+        previous_no = source_version.version_no if source_version is not None else 1
+        actor = db.get(User, correction.actor_id)
+        history.append(
+            FieldCorrectionHistoryItem(
+                correction_id=f"CORR-{correction.id}",
+                result_id=f"RESULT-{result.id}",
+                field_path=correction.field_path,
+                old_value=_plain_correction_value(correction.old_value_json),
+                new_value=_plain_correction_value(correction.new_value_json) or "",
+                previous_version_no=previous_no,
+                new_version_no=previous_no + 1,
+                actor=actor.username if actor is not None else str(correction.actor_id),
+                reason=correction.reason or "",
+                created_at=correction.created_at,
+            )
+        )
+    return history
 
 # ==================== 面试题 ====================
 def _real_evidence_ids(db: Session, result_id: int) -> list[str]:

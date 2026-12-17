@@ -8,6 +8,9 @@ from app.db.session import get_db
 from app.schemas.auth import CurrentUser
 from app.schemas.contracts import UserRole
 from app.schemas.review import (
+    FieldCorrectionHistoryItem,
+    FieldCorrectionRequest,
+    FieldCorrectionResponse,
     HumanDispositionRequest,
     HumanDispositionResponse,
     InterviewQuestionCreateRequest,
@@ -25,9 +28,11 @@ from app.schemas.review import (
 )
 from app.services.reviews import (
     ReviewServiceError,
+    correct_resume_field,
     create_interview_questions,
     create_review_comment,
     get_review_comment,
+    list_field_corrections,
     list_interview_questions,
     list_review_queue,
     record_review_action,
@@ -117,6 +122,40 @@ def human_disposition(
     except ReviewServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
+
+@router.post(
+    "/screening-results/{result_id}/field-corrections",
+    response_model=FieldCorrectionResponse,
+)
+def create_field_correction(
+    result_id: str,
+    payload: FieldCorrectionRequest,
+    current_user: CurrentUser = Depends(review_roles),
+    db: Session = Depends(get_db),
+) -> FieldCorrectionResponse:
+    """人工补录简历字段并生成新简历版本；不修改旧任务结果。"""
+
+    try:
+        return correct_resume_field(db, result_id, payload, current_user)
+    except ReviewServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get(
+    "/screening-results/{result_id}/field-corrections",
+    response_model=list[FieldCorrectionHistoryItem],
+)
+def get_field_corrections(
+    result_id: str,
+    _: CurrentUser = Depends(review_roles),
+    db: Session = Depends(get_db),
+) -> list[FieldCorrectionHistoryItem]:
+    """读取简历字段补录历史，包含前后值、版本、原因、人员和时间。"""
+
+    try:
+        return list_field_corrections(db, result_id)
+    except ReviewServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
 @router.get(
     "/screening-results/{result_id}/interview-questions",

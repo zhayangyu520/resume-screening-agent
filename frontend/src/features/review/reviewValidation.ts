@@ -7,6 +7,7 @@ import type {
   InterviewQuestion,
   HumanDisposition,
   ReviewPageData,
+  ResumeItem,
 } from '../../api/types';
 
 export const anomalies: Record<AnomalyType, string> = {
@@ -120,6 +121,87 @@ export function safeEvidence(e: ReviewDetail['result']['evidence'][number]) {
   if (!match) return false;
   const fields = evidenceFields.get(match[1]);
   return !!fields && (!match[2] || fields.includes(match[2])) && safeText(e.quote);
+}
+const correctionLabels: Record<string, string> = {
+  preferred_city: '意向城市',
+  job_intent: '求职意向',
+  'education.school': '教育学校',
+  'education.degree': '学历',
+  'education.major': '专业',
+  'education.start_date': '教育开始时间',
+  'education.end_date': '教育结束时间',
+  'experiences.company': '公司',
+  'experiences.title': '职位',
+  'experiences.employment_type': '工作类型',
+  'experiences.start_date': '工作开始时间',
+  'experiences.end_date': '工作结束时间',
+  'projects.name': '项目名称',
+  'projects.role': '项目角色',
+  'projects.start_date': '项目开始时间',
+  'projects.end_date': '项目结束时间',
+  'skills.name': '技能名称',
+  'skills.context': '技能场景',
+  'certificates.name': '证书名称',
+  'certificates.issuer': '发证机构',
+  'certificates.issued_at': '发证时间',
+  skills: '补充技能（多个用顿号或逗号分隔）',
+  certificates: '补充证书（多个用顿号或逗号分隔）',
+};
+const commonCorrectionFields = [
+  'education.degree',
+  'experiences.start_date',
+  'projects.name',
+  'skills',
+  'certificates',
+  'preferred_city',
+  'job_intent',
+];
+
+export function normaliseCorrectionField(value: string): string | null {
+  const path = value
+    .trim()
+    .replace(/^resume\./, '')
+    .replace(/^employment\./, 'experiences.');
+  return Object.prototype.hasOwnProperty.call(correctionLabels, path) ? path : null;
+}
+
+export function correctionOptions(missingFields: string[]) {
+  const values = [
+    ...missingFields.map(normaliseCorrectionField).filter((v): v is string => Boolean(v)),
+    ...commonCorrectionFields,
+  ];
+  return [...new Set(values)].map((value) => ({ value, label: correctionLabels[value] }));
+}
+
+export function resumeVersionNo(resume: ReviewDetail['resume']): number | null {
+  const match = /:v(\d+)$/.exec(resume.resume_version_id ?? '');
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isInteger(value) && value > 0 ? value : null;
+}
+
+export function correctionCurrentValue(resume: ReviewDetail['resume'], path: string): string {
+  if (path === 'skills' || path === 'certificates') {
+    const items = resume[path] ?? [];
+    return items
+      .map((item) => (typeof item?.name === 'string' ? item.name : ''))
+      .filter(Boolean)
+      .join('、');
+  }
+  const scalar = resume[path as 'preferred_city' | 'job_intent'];
+  if (typeof scalar === 'string') return scalar;
+  const match = /^(education|experiences|projects|skills|certificates)\.([a-z_]+)$/.exec(path);
+  if (!match) return '';
+  const collections: Record<string, ResumeItem[] | undefined> = {
+    education: resume.education,
+    experiences: resume.experiences,
+    projects: resume.projects,
+    skills: resume.skills,
+    certificates: resume.certificates,
+  };
+  const value = collections[match[1]]?.[0]?.[match[2]];
+  if (Array.isArray(value)) return value.join('、');
+  return value == null ? '' : String(value);
 }
 export function checkDetail(t: ReviewTarget, d: ReviewDetail) {
   const r = d?.result;

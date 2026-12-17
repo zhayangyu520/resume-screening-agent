@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from app.schemas.contracts import APIModel, HumanDisposition, ScreeningEligibility
 
@@ -99,6 +99,67 @@ class HumanDispositionResponse(APIModel):
     reason: str
     created_at: datetime
 
+
+# ==================== 字段人工补录 ====================
+class FieldCorrectionRequest(APIModel):
+    """对结构化简历字段做人工补录；写入新简历版本，不修改旧任务结果。"""
+
+    field_path: str = Field(min_length=1, max_length=255)
+    new_value: str | list[str]
+    reason: str = Field(min_length=1, max_length=1000)
+    expected_version_no: int = Field(ge=1)
+
+    @field_validator("field_path", "reason")
+    @classmethod
+    def _strip_text(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("字段不能为空")
+        return cleaned
+
+    @field_validator("new_value")
+    @classmethod
+    def _strip_value(cls, value: str | list[str]) -> str | list[str]:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            if not cleaned:
+                raise ValueError("补录值不能为空")
+            return cleaned
+        cleaned_items = [item.strip() for item in value]
+        if not cleaned_items or any(not item for item in cleaned_items):
+            raise ValueError("补录列表不能为空或包含空值")
+        return cleaned_items
+
+
+class FieldCorrectionResponse(APIModel):
+    """字段补录结果：返回新版本、前后值、操作人和时间。"""
+
+    action_id: str
+    correction_id: str
+    result_id: str
+    field_path: str
+    old_value: str | list[str] | None = None
+    new_value: str | list[str]
+    previous_version_no: int
+    new_version_no: int
+    actor: str
+    reason: str
+    created_at: datetime
+
+
+class FieldCorrectionHistoryItem(APIModel):
+    """字段补录历史项，供复核页面刷新后恢复展示。"""
+
+    correction_id: str
+    result_id: str
+    field_path: str
+    old_value: str | list[str] | None = None
+    new_value: str | list[str]
+    previous_version_no: int
+    new_version_no: int
+    actor: str
+    reason: str
+    created_at: datetime
 
 # ==================== 复核队列 ====================
 class ReviewQueueItem(APIModel):
