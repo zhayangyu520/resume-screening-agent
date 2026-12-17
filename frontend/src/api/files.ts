@@ -1,7 +1,7 @@
 import { apiClient } from './client';
 
 /** 从 Content-Disposition 中解析 UTF-8 或 ASCII 文件名。 */
-function parseFileName(disposition: string | undefined, fallback: string): string {
+export function parseFileName(disposition: string | undefined, fallback: string): string {
   if (!disposition) return fallback;
   const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
   if (encoded?.[1]) {

@@ -1,5 +1,8 @@
 import { apiClient } from './client';
+import { parseFileName, saveBlob } from './files';
 import type { ScreeningTaskListPage, TaskStatusResponse } from './types';
+
+export type TaskExportFormat = 'csv' | 'json' | 'pdf';
 
 /** 读取真实筛选任务列表，供工作台和结果入口使用。 */
 export async function listScreeningTasks(params: { page?: number; page_size?: number } = {}) {
@@ -22,4 +25,21 @@ export async function retryFailedScreeningTask(taskId: string) {
       '/screening-tasks/' + encodeURIComponent(taskId) + '/retry-failed',
     )
   ).data;
+}
+
+/** 导出筛选结果 CSV、JSON 或 PDF，并从响应头解析文件名。 */
+export async function exportScreeningTask(taskId: string, format: TaskExportFormat) {
+  const encodedTaskId = encodeURIComponent(taskId);
+  const endpoint =
+    format === 'pdf'
+      ? `/screening-tasks/${encodedTaskId}/report.pdf`
+      : `/screening-tasks/${encodedTaskId}/export.${format}`;
+  const response = await apiClient.get<Blob>(endpoint, { responseType: 'blob' });
+  const fallbackName = `screening_${taskId}.${format}`;
+  const fileName = parseFileName(
+    response.headers['content-disposition'] as string | undefined,
+    fallbackName,
+  );
+  saveBlob(response.data, fileName);
+  return fileName;
 }

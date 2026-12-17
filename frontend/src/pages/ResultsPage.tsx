@@ -1,15 +1,16 @@
 /**
  * 筛选结果页面：真实调用 GET /screening-tasks/{task_id}/results。
  * 只按后端 eligibility 分组到三个 Tab，不重算分数、不改变后端返回顺序、不伪造姓名。
- * 当前没有导出接口，隐藏导出按钮；详情页跳转携带 task_code。
+ * 支持导出 CSV/JSON/PDF，导出内容与后端任务快照一致；详情页跳转携带 task_code。
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { Alert, Button, Card, Space, Table, Tabs, Typography } from 'antd';
+import { Alert, Button, Card, Space, Table, Tabs, Typography, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { apiClient } from '../api/client';
+import { exportScreeningTask, type TaskExportFormat } from '../api/tasks';
 import { apiErrorMessage } from '../api/types';
 import type { Eligibility, ResultsResponse, ScreeningResult } from '../api/types';
 import EmptyState from '../components/EmptyState';
@@ -28,6 +29,7 @@ const TAB_ITEMS: { key: Eligibility; label: string }[] = [
 export default function ResultsPage() {
   const { taskId } = useParams<{ taskId: string }>();
   const navigate = useNavigate();
+  const [exporting, setExporting] = useState<TaskExportFormat | null>(null);
 
   const query = useQuery({
     queryKey: ['results', taskId],
@@ -35,6 +37,19 @@ export default function ResultsPage() {
       (await apiClient.get<ResultsResponse>(`/screening-tasks/${taskId}/results`)).data,
     enabled: Boolean(taskId),
   });
+
+  async function handleExport(format: TaskExportFormat) {
+    if (!taskId) return;
+    setExporting(format);
+    try {
+      const fileName = await exportScreeningTask(taskId, format);
+      message.success(`已开始下载：${fileName}`);
+    } catch (error) {
+      message.error(apiErrorMessage(error, '结果导出失败，请稍后重试。'));
+    } finally {
+      setExporting(null);
+    }
+  }
 
   /** 按后端 eligibility 分组，保留 items 中的原始顺序。 */
   const grouped = useMemo(() => {
@@ -103,13 +118,39 @@ export default function ResultsPage() {
       <PageHeader
         title="筛选结果"
         subtitle={`任务 ${taskId} · 共 ${query.data.total ?? query.data.items.length} 人（顺序由后端确定）`}
+        extra={
+          <Space wrap>
+            <Button
+              loading={exporting === 'csv'}
+              disabled={exporting !== null && exporting !== 'csv'}
+              onClick={() => void handleExport('csv')}
+            >
+              导出 CSV
+            </Button>
+            <Button
+              loading={exporting === 'json'}
+              disabled={exporting !== null && exporting !== 'json'}
+              onClick={() => void handleExport('json')}
+            >
+              导出 JSON
+            </Button>
+            <Button
+              type="primary"
+              loading={exporting === 'pdf'}
+              disabled={exporting !== null && exporting !== 'pdf'}
+              onClick={() => void handleExport('pdf')}
+            >
+              导出 PDF
+            </Button>
+          </Space>
+        }
       />
 
       <Alert
         type="info"
         showIcon
         message="结果按后端排序展示；分数、证据覆盖率和状态均来自后端，页面不重新计算。"
-        description="当前接口没有姓名或掩码姓名字段，因此只显示候选人业务编码；后端暂无导出接口，导出入口暂不提供。"
+        description="当前接口没有姓名或掩码姓名字段，因此只显示候选人业务编码；支持导出 CSV/JSON/PDF，导出内容与当前任务快照一致，不含敏感联系方式。"
       />
 
       <Card>

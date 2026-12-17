@@ -1,6 +1,7 @@
 """筛选任务接口：基于 MySQL 快照和结果表。"""
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_roles
@@ -18,6 +19,7 @@ from app.services.screening_tasks import (
     retry_failed_screening_task,
     task_to_response,
 )
+from app.services.task_exports import ExportFormat, export_task_results
 
 router = APIRouter(prefix="/screening-tasks", tags=["screening-tasks"])
 write_roles = require_roles(UserRole.RECRUITER, UserRole.ADMIN)
@@ -79,6 +81,66 @@ def retry_failed_screening_task_endpoint(
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     return task_to_response(db, task)
 
+
+def _build_export_response(
+    db: Session,
+    task_id: str,
+    current_user: CurrentUser,
+    export_format: ExportFormat,
+) -> Response:
+    """调用导出服务并构造安全的附件下载响应。"""
+
+    try:
+        artifact = export_task_results(
+            db,
+            task_id,
+            export_format=export_format,
+            actor=current_user,
+        )
+    except TaskServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return Response(
+        content=artifact.content,
+        media_type=artifact.media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{artifact.file_name}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/{task_id}/export.csv")
+def export_screening_results_csv(
+    task_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """导出任务结果 CSV；写导出审计并返回附件。"""
+
+    return _build_export_response(db, task_id, current_user, "csv")
+
+
+@router.get("/{task_id}/export.json")
+def export_screening_results_json(
+    task_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """导出任务结果 JSON；包含任务快照、分项分、证据与人工处置。"""
+
+    return _build_export_response(db, task_id, current_user, "json")
+
+
+@router.get("/{task_id}/report.pdf")
+def export_screening_report_pdf(
+    task_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """导出任务中文 PDF 报告；支持多页表格并写导出审计。"""
+
+    return _build_export_response(db, task_id, current_user, "pdf")
 
 @router.get("/{task_id}", response_model=TaskStatusResponse)
 def get_screening_task(
