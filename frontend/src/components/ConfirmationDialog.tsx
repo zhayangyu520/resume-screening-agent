@@ -10,6 +10,7 @@ interface ConfirmationDialogProps {
   content?: string;
   confirmText?: string;
   cancelText?: string;
+  loading?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -20,6 +21,7 @@ export default function ConfirmationDialog({
   content = '此操作将由系统执行，请确认是否继续。',
   confirmText = '确认执行',
   cancelText = '取消',
+  loading = false,
   onConfirm,
   onCancel,
 }: ConfirmationDialogProps) {
@@ -31,6 +33,11 @@ export default function ConfirmationDialog({
       cancelText={cancelText}
       onOk={onConfirm}
       onCancel={onCancel}
+      okButtonProps={{ loading }}
+      cancelButtonProps={{ disabled: loading }}
+      closable={!loading}
+      maskClosable={!loading}
+      keyboard={!loading}
       destroyOnClose
     >
       <Typography.Paragraph>{content}</Typography.Paragraph>

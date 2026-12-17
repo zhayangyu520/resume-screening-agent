@@ -17,7 +17,12 @@ from app.schemas.contracts import ScreeningTaskCreate, TaskStatus, UserRole
 from app.services.auth import create_user
 from app.services.jd import parse_jd
 from app.services.screening_runner import execute_screening_task
-from app.services.screening_tasks import create_task, list_task_results
+from app.services.screening_tasks import (
+    cancel_screening_task,
+    create_task,
+    list_task_results,
+    retry_failed_screening_task,
+)
 
 JD_RAW = """# JD-WORKER：Java 后端开发工程师
 
@@ -265,3 +270,89 @@ def test_create_task_dispatches_to_celery_when_enabled(db_session, monkeypatch) 
     assert dispatched == [{"args": [task.id], "headers": {"trace_id": trace_id}}]
     assert get_trace_id() is None
     assert worker.run_screening_task.name == "screening.run_task"
+
+
+def test_cancelled_task_is_idempotent_and_worker_does_not_persist_results(db_session) -> None:
+    """取消后可重复调用；Worker 看到 cancelled 任务不再执行/写结果。"""
+
+    user, job, _, batch, contents = _seed(db_session)
+    task = _new_task(db_session, user, job, batch)
+
+    first = cancel_screening_task(db_session, task.task_code, user.id)
+    second = cancel_screening_task(db_session, task.task_code, user.id)
+    assert first.status == TaskStatus.CANCELLED.value
+    assert second.status == TaskStatus.CANCELLED.value
+
+    summary = execute_screening_task(db_session, task.id, file_reader=contents.__getitem__)
+    assert summary.status == TaskStatus.CANCELLED.value
+    assert summary.result_count == 0
+    assert db_session.scalar(select(func.count()).select_from(ScreeningResult)) == 0
+
+
+def test_retry_failed_files_preserves_successful_results_and_dispatches_flag(
+    db_session, monkeypatch
+) -> None:
+    """重试只重跑失败文件，成功结果 ID 和人工处置保持不变。"""
+
+    from app import worker
+
+    user, job, _, batch, contents = _seed(db_session, with_weak=True)
+    contents["resume-weak"] = b"%PDF-1.4 not a real pdf"
+    task = _new_task(db_session, user, job, batch)
+    first = execute_screening_task(db_session, task.id, file_reader=contents.__getitem__)
+    assert first.status == TaskStatus.COMPLETED_WITH_ERRORS.value
+
+    success_before = db_session.scalar(
+        select(ScreeningResult).where(
+            ScreeningResult.task_id == task.id,
+            ScreeningResult.candidate_code == "CAND-FILE-WORKER-001",
+        )
+    )
+    assert success_before is not None
+    success_before.human_disposition = "shortlisted"
+    db_session.commit()
+    success_id_before = success_before.id
+
+    dispatched: list[dict] = []
+    monkeypatch.setattr(settings, "task_dispatch_enabled", True)
+    monkeypatch.setattr(
+        worker.run_screening_task,
+        "apply_async",
+        lambda *, args, headers: dispatched.append({"args": args, "headers": headers}),
+    )
+    queued = retry_failed_screening_task(db_session, task.task_code, user.id)
+    assert queued.status == TaskStatus.QUEUED.value
+    assert dispatched and dispatched[0]["args"] == [task.id, True]
+    assert (
+        db_session.scalar(
+            select(AuditEvent).where(AuditEvent.action == "screening_task.retry_requested")
+        )
+        is not None
+    )
+
+    contents["resume-weak"] = WEAK_RESUME.encode("utf-8")
+    second = execute_screening_task(
+        db_session,
+        task.id,
+        file_reader=contents.__getitem__,
+        retry_failed_only=True,
+    )
+    assert second.status == TaskStatus.COMPLETED.value
+    assert db_session.scalar(select(func.count()).select_from(ScreeningResult)) == 2
+    success_after = db_session.get(ScreeningResult, success_id_before)
+    assert success_after is not None
+    assert success_after.human_disposition == "shortlisted"
+    failed_after = db_session.scalar(
+        select(func.count())
+        .select_from(ScreeningResult)
+        .join(ResumeVersion, ResumeVersion.id == ScreeningResult.resume_version_id)
+        .where(
+            ScreeningResult.task_id == task.id,
+            ResumeVersion.parse_status == "failed",
+        )
+    )
+    assert failed_after == 0
+    assert (
+        db_session.scalar(select(AuditEvent).where(AuditEvent.action == "screening_task.completed"))
+        is not None
+    )

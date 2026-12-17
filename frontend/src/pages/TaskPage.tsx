@@ -2,10 +2,10 @@
  * 任务详情页：真实读取 GET /screening-tasks/{task_id}，用轮询跟踪进度。
  * 当前后端没有任务 SSE 接口，因此使用轮询：queued/running/waiting_review 每 3 秒刷新，
  * 进入终态后停止。progress 是 0–1 小数，展示时乘以 100。
- * 当前没有取消任务 API，不显示取消按钮。
+ * queued/running 可取消，completed_with_errors 可仅重试失败文件。
  */
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Button,
@@ -14,11 +14,15 @@ import {
   Progress,
   Space,
   Typography,
+  message,
 } from 'antd';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { apiClient } from '../api/client';
+import { cancelScreeningTask, retryFailedScreeningTask } from '../api/tasks';
+import { apiErrorMessage } from '../api/types';
 import type { TaskStatus, TaskStatusResponse } from '../api/types';
+import ConfirmationDialog from '../components/ConfirmationDialog';
 import ErrorState from '../components/ErrorState';
 import LoadingState from '../components/LoadingState';
 import PageHeader from '../components/PageHeader';
@@ -36,7 +40,10 @@ const POLL_INTERVAL_MS = 3000;
 export default function TaskPage() {
   const { taskId } = useParams<{ taskId: string }>();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [polling, setPolling] = useState(true);
+  const [pendingAction, setPendingAction] = useState<'cancel' | 'retry' | null>(null);
+  const [actionLoading, setActionLoading] = useState(false);
 
   const query = useQuery({
     queryKey: ['task', taskId],
@@ -49,10 +56,36 @@ export default function TaskPage() {
   });
 
   useEffect(() => {
-    if (query.data && TERMINAL_STATUSES.includes(query.data.status)) {
-      setPolling(false);
+    if (query.data) {
+      setPolling(!TERMINAL_STATUSES.includes(query.data.status));
     }
   }, [query.data?.status]);
+
+  async function confirmAction() {
+    if (!pendingAction || !taskId) return;
+    setActionLoading(true);
+    try {
+      if (pendingAction === 'cancel') {
+        await cancelScreeningTask(taskId);
+        message.success('任务已取消');
+      } else {
+        await retryFailedScreeningTask(taskId);
+        message.success('失败文件已重新排队');
+      }
+      setPendingAction(null);
+      await queryClient.invalidateQueries({ queryKey: ['task', taskId] });
+      await query.refetch();
+    } catch (error) {
+      message.error(
+        apiErrorMessage(
+          error,
+          pendingAction === 'cancel' ? '任务取消失败，请稍后重试。' : '失败文件重试失败，请稍后重试。',
+        ),
+      );
+    } finally {
+      setActionLoading(false);
+    }
+  }
 
   if (query.isLoading) return <LoadingState tip="正在加载任务状态…" />;
   if (query.isError || !query.data) {
@@ -68,6 +101,8 @@ export default function TaskPage() {
   const percent = Math.round((task.progress ?? 0) * 100);
   const isTerminal = TERMINAL_STATUSES.includes(task.status);
   const canViewResults = task.status === 'completed' || task.status === 'completed_with_errors';
+  const canCancel = task.status === 'queued' || task.status === 'running';
+  const canRetryFailed = task.status === 'completed_with_errors';
 
   return (
     <Space direction="vertical" size={20} style={{ width: '100%' }}>
@@ -130,6 +165,16 @@ export default function TaskPage() {
           >
             查看筛选结果
           </Button>
+          {canRetryFailed && (
+            <Button type="primary" onClick={() => setPendingAction('retry')}>
+              重试失败文件
+            </Button>
+          )}
+          {canCancel && (
+            <Button danger onClick={() => setPendingAction('cancel')}>
+              取消任务
+            </Button>
+          )}
           <Button onClick={() => void query.refetch()}>手动刷新</Button>
           <Typography.Text type="secondary">
             {canViewResults
@@ -138,6 +183,20 @@ export default function TaskPage() {
           </Typography.Text>
         </Space>
       </Card>
+
+      <ConfirmationDialog
+        open={pendingAction !== null}
+        title={pendingAction === 'cancel' ? '确认取消任务' : '确认重试失败文件'}
+        content={
+          pendingAction === 'cancel'
+            ? `将取消任务 ${task.task_id}。已成功的结果会保留，Worker 不会再写入新的结果。`
+            : `将仅重新处理任务 ${task.task_id} 中解析失败的文件；已成功候选人的结果、证据和人工处置保持不变。`
+        }
+        confirmText={pendingAction === 'cancel' ? '确认取消' : '确认重试'}
+        loading={actionLoading}
+        onCancel={() => setPendingAction(null)}
+        onConfirm={() => void confirmAction()}
+      />
     </Space>
   );
 }

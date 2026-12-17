@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.request_context import get_trace_id, new_trace_id
 from app.models.job import Job, JobVersion
-from app.models.resume import ResumeBatch
+from app.models.resume import ResumeBatch, ResumeVersion
 from app.models.screening import Evidence, ScreeningTask
 from app.models.screening import ScreeningResult as ScreeningResultRow
 from app.models.user import User
@@ -21,6 +21,7 @@ from app.schemas.contracts import (
     EvidenceSourceType,
     HardConditionResult,
     HumanDisposition,
+    ParseStatus,
     ResultsPage,
     ScoreBreakdown,
     ScreeningEligibility,
@@ -76,7 +77,7 @@ def get_task_by_code(db: Session, task_code: str) -> ScreeningTask:
     return task
 
 
-def _dispatch_screening_task(task_id: int) -> None:
+def _dispatch_screening_task(task_id: int, *, retry_failed_only: bool = False) -> None:
     """把已持久化的任务派发给 Celery Worker；测试环境由配置关闭。"""
 
     if not settings.task_dispatch_enabled:
@@ -85,15 +86,18 @@ def _dispatch_screening_task(task_id: int) -> None:
         from app.worker import run_screening_task
 
         trace_id = get_trace_id() or new_trace_id()
+        args = [task_id, True] if retry_failed_only else [task_id]
         run_screening_task.apply_async(
-            args=[task_id],
+            args=args,
             headers={"trace_id": trace_id},
         )
     except Exception as exc:
-        raise TaskServiceError(
-            "任务已创建但派发 Worker 失败，请稍后使用相同幂等键重试",
-            503,
-        ) from exc
+        message = (
+            "失败文件重试已入队但派发 Worker 失败，请稍后重试"
+            if retry_failed_only
+            else "任务已创建但派发 Worker 失败，请稍后使用相同幂等键重试"
+        )
+        raise TaskServiceError(message, 503) from exc
 
 
 def create_task(db: Session, payload: ScreeningTaskCreate, created_by: int) -> ScreeningTask:
@@ -172,6 +176,87 @@ def create_task(db: Session, payload: ScreeningTaskCreate, created_by: int) -> S
         rule_version=task.rule_version,
     )
     _dispatch_screening_task(task.id)
+    return task
+
+
+def _failed_result_count(db: Session, task_id: int) -> int:
+    """统计任务中解析失败并进入人工复核的结果数。"""
+
+    return int(
+        db.scalar(
+            select(func.count())
+            .select_from(ScreeningResultRow)
+            .join(ResumeVersion, ResumeVersion.id == ScreeningResultRow.resume_version_id)
+            .where(
+                ScreeningResultRow.task_id == task_id,
+                ResumeVersion.parse_status == ParseStatus.FAILED.value,
+            )
+        )
+        or 0
+    )
+
+
+def cancel_screening_task(db: Session, task_code: str, actor_id: int) -> ScreeningTask:
+    """取消排队中或运行中的任务；已取消任务幂等返回。"""
+
+    task = get_task_by_code(db, task_code)
+    if task.status == TaskStatus.CANCELLED.value:
+        return task
+    if task.status not in {TaskStatus.QUEUED.value, TaskStatus.RUNNING.value}:
+        raise TaskServiceError("任务已结束，无法取消", 409)
+
+    previous_status = task.status
+    task.status = TaskStatus.CANCELLED.value
+    task.error_message = "任务已由人工取消"
+    record_audit_event(
+        db,
+        actor_id=actor_id,
+        action="screening_task.cancelled",
+        entity_type="screening_task",
+        entity_id=task.task_code,
+        task_id=task.id,
+        input_hash=task.input_hash,
+        detail_json={"previous_status": previous_status},
+        model_version=task.model_version,
+        prompt_version=task.prompt_version,
+        rule_version=task.rule_version,
+        commit=False,
+    )
+    db.commit()
+    db.refresh(task)
+    return task
+
+
+def retry_failed_screening_task(db: Session, task_code: str, actor_id: int) -> ScreeningTask:
+    """仅重新排队解析失败的文件；成功结果和人工处置保持不变。"""
+
+    task = get_task_by_code(db, task_code)
+    if task.status != TaskStatus.COMPLETED_WITH_ERRORS.value:
+        raise TaskServiceError("只有存在失败文件的任务可以重试", 409)
+    failed_count = _failed_result_count(db, task.id)
+    if failed_count == 0:
+        raise TaskServiceError("没有需要重试的失败文件", 409)
+
+    task.status = TaskStatus.QUEUED.value
+    task.progress = 0.0
+    task.error_message = None
+    record_audit_event(
+        db,
+        actor_id=actor_id,
+        action="screening_task.retry_requested",
+        entity_type="screening_task",
+        entity_id=task.task_code,
+        task_id=task.id,
+        input_hash=task.input_hash,
+        detail_json={"failed_files": failed_count},
+        model_version=task.model_version,
+        prompt_version=task.prompt_version,
+        rule_version=task.rule_version,
+        commit=False,
+    )
+    db.commit()
+    db.refresh(task)
+    _dispatch_screening_task(task.id, retry_failed_only=True)
     return task
 
 

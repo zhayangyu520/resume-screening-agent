@@ -54,6 +54,14 @@ class ScreeningRunSummary:
     rank_persist_ms: int = 0
 
 
+def _task_is_cancelled(db: Session, task_id: int) -> bool:
+    """使用独立只读查询检查取消状态，避免自动 flush 未提交的解析中间结果。"""
+
+    with db.no_autoflush:
+        status = db.scalar(select(ScreeningTask.status).where(ScreeningTask.id == task_id))
+    return status == TaskStatus.CANCELLED.value
+
+
 def _candidate_code(file: StoredFile) -> str:
     """由文件业务编号生成稳定的候选人编码，保证 Worker 重试不重复建人。"""
 
@@ -248,33 +256,43 @@ def _persist_results(
     task: ScreeningTask,
     results: list[ScreeningResult],
     version_by_candidate: dict[str, ResumeVersion],
+    *,
+    replace_all: bool = True,
 ) -> None:
-    """重写任务结果和证据，保证 Worker 重试幂等且证据编号可回查。"""
+    """写入任务结果和证据；全量执行覆盖任务，重试仅更新失败候选人的结果。"""
 
-    db.execute(delete(Evidence).where(Evidence.task_id == task.id))
-    db.execute(delete(ScreeningResultRow).where(ScreeningResultRow.task_id == task.id))
-    db.flush()
+    if replace_all:
+        db.execute(delete(Evidence).where(Evidence.task_id == task.id))
+        db.execute(delete(ScreeningResultRow).where(ScreeningResultRow.task_id == task.id))
+        db.flush()
 
     for result in results:
         version = version_by_candidate[result.candidate_code]
         scores = result.scores
-        row = ScreeningResultRow(
-            task_id=task.id,
-            resume_version_id=version.id,
-            candidate_code=result.candidate_code,
-            eligibility=result.eligibility.value,
-            human_disposition=result.human_disposition.value,
-            total_score=scores.total_score if scores else None,
-            skill_score=scores.skill_score if scores else None,
-            experience_score=scores.experience_score if scores else None,
-            project_score=scores.project_score if scores else None,
-            evidence_coverage=result.evidence_coverage,
-            ranking_reasons_json=result.ranking_reasons,
-            skill_matches_json=[],
-            hard_conditions_json=[],
-            profile_summary=result.profile_summary,
+        row = db.scalar(
+            select(ScreeningResultRow).where(
+                ScreeningResultRow.task_id == task.id,
+                ScreeningResultRow.candidate_code == result.candidate_code,
+            )
         )
-        db.add(row)
+        preserved_disposition = row.human_disposition if row is not None else None
+        if row is None:
+            row = ScreeningResultRow(task_id=task.id, candidate_code=result.candidate_code)
+            db.add(row)
+        else:
+            db.execute(delete(Evidence).where(Evidence.result_id == row.id))
+        row.resume_version_id = version.id
+        row.eligibility = result.eligibility.value
+        row.human_disposition = preserved_disposition or result.human_disposition.value
+        row.total_score = scores.total_score if scores else None
+        row.skill_score = scores.skill_score if scores else None
+        row.experience_score = scores.experience_score if scores else None
+        row.project_score = scores.project_score if scores else None
+        row.evidence_coverage = result.evidence_coverage
+        row.ranking_reasons_json = result.ranking_reasons
+        row.skill_matches_json = []
+        row.hard_conditions_json = []
+        row.profile_summary = result.profile_summary
         db.flush()
 
         evidence_id_map: dict[str, str] = {}
@@ -337,6 +355,7 @@ def execute_screening_task(
     task_id: int,
     *,
     file_reader: Callable[[str], bytes] = read_bytes,
+    retry_failed_only: bool = False,
 ) -> ScreeningRunSummary:
     """执行一次筛选任务：解析、抽取、排序、落库，并返回执行摘要。"""
 
@@ -345,7 +364,11 @@ def execute_screening_task(
     trace_id = get_trace_id()
     if task is None:
         raise ValueError("筛选任务不存在")
-    if task.status in {TaskStatus.COMPLETED.value, TaskStatus.COMPLETED_WITH_ERRORS.value}:
+    if task.status in {
+        TaskStatus.COMPLETED.value,
+        TaskStatus.COMPLETED_WITH_ERRORS.value,
+        TaskStatus.CANCELLED.value,
+    }:
         return _summary_for_existing(task, db)
 
     logger.info("screening task started task_id=%s trace_id=%s", task_id, trace_id)
@@ -361,11 +384,33 @@ def execute_screening_task(
             raise ValueError("任务关联的岗位版本或简历批次不存在")
 
         parsed_jd = _safe_job(job_version, db)
-        files = list(
-            db.scalars(
-                select(StoredFile).where(StoredFile.batch_id == batch.id).order_by(StoredFile.id)
+        if retry_failed_only:
+            failed_versions = list(
+                db.scalars(
+                    select(ResumeVersion)
+                    .join(
+                        ScreeningResultRow, ScreeningResultRow.resume_version_id == ResumeVersion.id
+                    )
+                    .where(
+                        ScreeningResultRow.task_id == task.id,
+                        ResumeVersion.parse_status == ParseStatus.FAILED.value,
+                    )
+                    .order_by(ResumeVersion.id)
+                )
             )
-        )
+            files = [
+                file
+                for version in failed_versions
+                if (file := db.get(StoredFile, version.source_file_id)) is not None
+            ]
+        else:
+            files = list(
+                db.scalars(
+                    select(StoredFile)
+                    .where(StoredFile.batch_id == batch.id)
+                    .order_by(StoredFile.id)
+                )
+            )
         total_files = len(files)
         views: list[RankingCandidateView] = []
         version_by_candidate: dict[str, ResumeVersion] = {}
@@ -375,6 +420,12 @@ def execute_screening_task(
         rank_persist_ms = 0
 
         for index, file in enumerate(files, start=1):
+            if _task_is_cancelled(db, task_id):
+                db.rollback()
+                cancelled_task = db.get(ScreeningTask, task_id)
+                if cancelled_task is None:
+                    raise ValueError("筛选任务不存在")
+                return _summary_for_existing(cancelled_task, db)
             file_started = perf_counter()
             resume, version, parsed, failure = _load_resume(
                 db,
@@ -391,13 +442,41 @@ def execute_screening_task(
             task.progress = 0.05 + 0.75 * (index / max(total_files, 1))
             db.flush()
 
+        if _task_is_cancelled(db, task_id):
+            db.rollback()
+            cancelled_task = db.get(ScreeningTask, task_id)
+            if cancelled_task is None:
+                raise ValueError("筛选任务不存在")
+            return _summary_for_existing(cancelled_task, db)
+
         rank_started = perf_counter()
         ranked = rank_candidates(views, parsed_jd, task_id=task.task_code) if views else []
         all_results = sorted([*ranked, *manual_results], key=_sort_key)
-        _persist_results(db, task, all_results, version_by_candidate)
+        _persist_results(
+            db,
+            task,
+            all_results,
+            version_by_candidate,
+            replace_all=not retry_failed_only,
+        )
         rank_persist_ms = round((perf_counter() - rank_started) * 1000)
 
-        failed_count = len(failed_codes)
+        failed_count = (
+            int(
+                db.scalar(
+                    select(func.count())
+                    .select_from(ScreeningResultRow)
+                    .join(ResumeVersion, ResumeVersion.id == ScreeningResultRow.resume_version_id)
+                    .where(
+                        ScreeningResultRow.task_id == task.id,
+                        ResumeVersion.parse_status == ParseStatus.FAILED.value,
+                    )
+                )
+                or 0
+            )
+            if retry_failed_only
+            else len(failed_codes)
+        )
         task.status = (
             TaskStatus.COMPLETED_WITH_ERRORS.value if failed_count else TaskStatus.COMPLETED.value
         )
@@ -442,13 +521,25 @@ def execute_screening_task(
             duration_ms,
             trace_id,
         )
+        total_results = (
+            int(
+                db.scalar(
+                    select(func.count())
+                    .select_from(ScreeningResultRow)
+                    .where(ScreeningResultRow.task_id == task.id)
+                )
+                or 0
+            )
+            if retry_failed_only
+            else len(all_results)
+        )
         return ScreeningRunSummary(
             task_code=task.task_code,
             status=task.status,
-            total=total_files,
-            completed=total_files - failed_count,
+            total=total_results,
+            completed=total_results - failed_count,
             failed=failed_count,
-            result_count=len(all_results),
+            result_count=total_results,
             duration_ms=duration_ms,
             resume_pipeline_ms=resume_pipeline_ms,
             rank_persist_ms=rank_persist_ms,
@@ -456,7 +547,7 @@ def execute_screening_task(
     except Exception as exc:
         db.rollback()
         failed_task = db.get(ScreeningTask, task_id)
-        if failed_task is not None:
+        if failed_task is not None and failed_task.status != TaskStatus.CANCELLED.value:
             failed_task.status = TaskStatus.FAILED.value
             failed_task.error_message = f"筛选任务执行失败：{type(exc).__name__}"
             db.commit()

@@ -10,10 +10,12 @@ from app.schemas.contracts import ResultsPage, ScreeningTaskCreate, TaskStatusRe
 from app.schemas.tasks import ScreeningTaskListPage
 from app.services.screening_tasks import (
     TaskServiceError,
+    cancel_screening_task,
     create_task,
     get_task_by_code,
     list_task_results,
     list_tasks,
+    retry_failed_screening_task,
     task_to_response,
 )
 
@@ -43,6 +45,36 @@ def create_screening_task(
 
     try:
         task = create_task(db, payload, current_user.id)
+    except TaskServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return task_to_response(db, task)
+
+
+@router.post("/{task_id}/cancel", response_model=TaskStatusResponse)
+def cancel_screening_task_endpoint(
+    task_id: str,
+    current_user: CurrentUser = Depends(write_roles),
+    db: Session = Depends(get_db),
+) -> TaskStatusResponse:
+    """取消排队中或运行中的筛选任务，并写审计事件。"""
+
+    try:
+        task = cancel_screening_task(db, task_id, current_user.id)
+    except TaskServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return task_to_response(db, task)
+
+
+@router.post("/{task_id}/retry-failed", response_model=TaskStatusResponse)
+def retry_failed_screening_task_endpoint(
+    task_id: str,
+    current_user: CurrentUser = Depends(write_roles),
+    db: Session = Depends(get_db),
+) -> TaskStatusResponse:
+    """仅重新排队解析失败的文件；成功结果保持不变。"""
+
+    try:
+        task = retry_failed_screening_task(db, task_id, current_user.id)
     except TaskServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     return task_to_response(db, task)

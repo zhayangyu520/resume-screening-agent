@@ -171,9 +171,7 @@ def test_task_rejects_missing_version_or_batch(client: TestClient, recruiter_hea
     assert missing_version.status_code == 404
 
 
-def test_list_tasks_returns_real_snapshot_summary(
-    client: TestClient, recruiter_headers
-) -> None:
+def test_list_tasks_returns_real_snapshot_summary(client: TestClient, recruiter_headers) -> None:
     """任务列表接口应返回真实任务、岗位版本、批次和结果数量。"""
 
     job = _create_job(client, recruiter_headers)
@@ -200,3 +198,42 @@ def test_list_tasks_returns_real_snapshot_summary(
     assert body["items"][0]["job_version_no"] == 1
     assert body["items"][0]["batch_code"] == batch.json()["batch_code"]
     assert body["items"][0]["result_count"] == 0
+
+
+def test_cancel_task_endpoint_and_retry_state_guard(client: TestClient, recruiter_headers) -> None:
+    """取消接口对排队任务生效，非失败任务不能触发失败重试。"""
+
+    job = _create_job(client, recruiter_headers)
+    batch = client.post("/api/v1/resume-batches", headers=recruiter_headers, json={})
+    created = client.post(
+        "/api/v1/screening-tasks",
+        headers=recruiter_headers,
+        json={
+            "job_code": job["job_id"],
+            "job_version_no": 1,
+            "batch_code": batch.json()["batch_code"],
+            "weight_profile_id": "weights-v1",
+            "idempotency_key": "idem-task-cancel-0001",
+        },
+    )
+    assert created.status_code == 202
+    task_id = created.json()["task_id"]
+
+    retry_guard = client.post(
+        f"/api/v1/screening-tasks/{task_id}/retry-failed",
+        headers=recruiter_headers,
+    )
+    assert retry_guard.status_code == 409
+
+    cancelled = client.post(
+        f"/api/v1/screening-tasks/{task_id}/cancel",
+        headers=recruiter_headers,
+    )
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancelled"
+    again = client.post(
+        f"/api/v1/screening-tasks/{task_id}/cancel",
+        headers=recruiter_headers,
+    )
+    assert again.status_code == 200
+    assert again.json()["status"] == "cancelled"
