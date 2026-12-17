@@ -16,6 +16,7 @@ from app.models.agent import AgentMessage, AgentThread, ConfirmationToken, ToolI
 from app.models.audit import AuditEvent
 from app.models.job import Job, JobVersion
 from app.models.resume import Resume, ResumeBatch, ResumeVersion, StoredFile
+from app.models.review import InterviewQuestion, ReviewComment
 from app.models.screening import Evidence, ScreeningResult, ScreeningTask
 from app.models.user import User
 from app.schemas.contracts import UserRole
@@ -605,7 +606,7 @@ def test_agent_confirmation_endpoint_validation_expiry_and_roles(
         headers=recruiter_headers,
         json={
             "thread_id": recruiter_thread,
-            "action": "generate_interview_questions",
+            "action": "manual_reorder",
             "arguments": {},
         },
     )
@@ -814,3 +815,142 @@ def test_agent_thread_detail_marks_expired_confirmation(
     latest_confirmation = detail.json()["latest_confirmation"]
     assert latest_confirmation is not None
     assert latest_confirmation["status"] == "expired"
+def test_agent_resolve_unknown_confirmation_executes_once(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+) -> None:
+    """Agent 确认前不修改 unknown 条件；确认后重算状态且令牌只能用一次。"""
+
+    seeded = _seed_agent_data(db_session)
+    result = db_session.scalar(
+        select(ScreeningResult).where(ScreeningResult.candidate_code == CANDIDATE_CODE)
+    )
+    assert result is not None
+    conditions = [dict(item) for item in (result.hard_conditions_json or [])]
+    conditions[0]["result"] = "unknown"
+    conditions[0]["reason"] = "系统无法判断学历"
+    result.hard_conditions_json = conditions
+    db_session.commit()
+    thread_id = _create_thread(client, recruiter_headers)
+
+    response = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={
+            "message": f"确认规则 edu-001 满足，RESULT-{result.id}，原因：已人工核验学历证书",
+            "context": _screening_context(seeded),
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["intent"] == "resolve_unknown"
+    assert body["tool_name"] == "resolve_unknown"
+    assert body["requires_confirmation"] is True
+    pending = body["pending_confirmation"]
+    assert pending is not None
+    assert pending["arguments"]["result_id"] == f"RESULT-{result.id}"
+    assert pending["arguments"]["rule_id"] == "edu-001"
+    assert pending["arguments"]["decision"] == "pass"
+    assert pending["arguments"]["reason"] == "已人工核验学历证书"
+    db_session.expire_all()
+    before = db_session.get(ScreeningResult, result.id)
+    assert before is not None
+    assert before.hard_conditions_json[0]["result"] == "unknown"
+
+    executed = client.post(
+        f"/api/v1/agent/confirmations/{pending['confirmation_token']}/execute",
+        headers=recruiter_headers,
+        json={"arguments": pending["arguments"]},
+    )
+    assert executed.status_code == 200
+    executed_body = executed.json()
+    assert executed_body["success"] is True
+    assert executed_body["action"] == "resolve_unknown"
+    assert "edu-001" in executed_body["message"]
+    db_session.expire_all()
+    after = db_session.get(ScreeningResult, result.id)
+    assert after is not None
+    assert after.hard_conditions_json[0]["result"] == "pass"
+    assert after.eligibility == "eligible"
+
+    repeated = client.post(
+        f"/api/v1/agent/confirmations/{pending['confirmation_token']}/execute",
+        headers=recruiter_headers,
+        json={"arguments": pending["arguments"]},
+    )
+    assert repeated.status_code == 409
+    assert "已使用" in repeated.json()["detail"]
+
+
+def test_agent_generates_six_interview_questions_after_confirmation(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+) -> None:
+    """Agent 确认前不写面试题；确认后生成且只生成 6 道草稿。"""
+
+    seeded = _seed_agent_data(db_session)
+    thread_id = _create_thread(client, recruiter_headers)
+    before_count = len(list(db_session.scalars(select(InterviewQuestion))))
+    response = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={"message": "生成 6 道面试题", "context": _screening_context(seeded)},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["intent"] == "generate_interview_questions"
+    assert body["requires_confirmation"] is True
+    pending = body["pending_confirmation"]
+    assert pending is not None
+    assert pending["arguments"]["count"] == 6
+    assert len(list(db_session.scalars(select(InterviewQuestion)))) == before_count
+
+    executed = client.post(
+        f"/api/v1/agent/confirmations/{pending['confirmation_token']}/execute",
+        headers=recruiter_headers,
+        json={"arguments": pending["arguments"]},
+    )
+    assert executed.status_code == 200
+    assert executed.json()["action"] == "generate_interview_questions"
+    rows = list(db_session.scalars(select(InterviewQuestion)))
+    assert len(rows) == before_count + 6
+    assert all(row.draft_status == "draft" for row in rows)
+
+
+def test_agent_generates_comment_draft_after_confirmation(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+) -> None:
+    """Agent 确认前不写评语；确认后创建一条带真实证据的评语草稿。"""
+
+    seeded = _seed_agent_data(db_session)
+    thread_id = _create_thread(client, recruiter_headers)
+    assert db_session.scalar(select(ReviewComment)) is None
+    response = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={"message": "生成评语草稿", "context": _screening_context(seeded)},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["intent"] == "generate_comment_draft"
+    assert body["requires_confirmation"] is True
+    pending = body["pending_confirmation"]
+    assert pending is not None
+    assert db_session.scalar(select(ReviewComment)) is None
+
+    executed = client.post(
+        f"/api/v1/agent/confirmations/{pending['confirmation_token']}/execute",
+        headers=recruiter_headers,
+        json={"arguments": pending["arguments"]},
+    )
+    assert executed.status_code == 200
+    assert executed.json()["action"] == "generate_comment_draft"
+    comment = db_session.scalar(select(ReviewComment))
+    assert comment is not None
+    assert comment.status == "draft"
+    assert comment.evidence_ids_json
+    assert CANDIDATE_CODE in comment.draft_text

@@ -102,14 +102,33 @@ TOOL_DEFINITIONS = [
         description="创建筛选任务",
         read_only=False,
         requires_confirmation=True,
-        input_schema={"type": "object"},
+        input_schema={
+            "type": "object",
+            "properties": {
+                "job_code": {"type": "string"},
+                "batch_code": {"type": "string"},
+                "job_version_no": {"type": "integer", "minimum": 1},
+                "weight_profile_id": {"type": "string"},
+            },
+        },
     ),
     ToolDefinition(
         name="resolve_unknown",
         description="人工确认 unknown 硬性条件",
         read_only=False,
         requires_confirmation=True,
-        input_schema={"type": "object"},
+        input_schema={
+            "type": "object",
+            "properties": {
+                "result_id": {"type": "string"},
+                "task_id": {"type": "string"},
+                "candidate_code": {"type": "string"},
+                "rule_id": {"type": "string"},
+                "decision": {"type": "string", "enum": ["pass", "fail"]},
+                "reason": {"type": "string", "maxLength": 1000},
+            },
+            "required": ["rule_id", "decision"],
+        },
     ),
     ToolDefinition(
         name="manual_reorder",
@@ -123,14 +142,31 @@ TOOL_DEFINITIONS = [
         description="生成并保存面试题草稿",
         read_only=False,
         requires_confirmation=True,
-        input_schema={"type": "object"},
+        input_schema={
+            "type": "object",
+            "properties": {
+                "result_id": {"type": "string"},
+                "task_id": {"type": "string"},
+                "candidate_code": {"type": "string"},
+                "mode": {"type": "string", "enum": ["generate_all"]},
+                "count": {"type": "integer", "minimum": 1, "maximum": 10},
+            },
+        },
     ),
     ToolDefinition(
         name="generate_comment_draft",
         description="生成评语草稿",
         read_only=False,
         requires_confirmation=True,
-        input_schema={"type": "object"},
+        input_schema={
+            "type": "object",
+            "properties": {
+                "result_id": {"type": "string"},
+                "task_id": {"type": "string"},
+                "candidate_code": {"type": "string"},
+                "draft_text": {"type": "string", "maxLength": 1000},
+            },
+        },
     ),
     ToolDefinition(
         name="get_audit_log",

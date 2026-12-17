@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchesCard, confirmationAction } from './context.ts';
+import { matchesCard, confirmationAction, confirmationParams } from './context.ts';
 import { visibleConfirmation } from './thread.ts';
 import { redact } from './privacy.ts';
 
@@ -44,4 +44,60 @@ test('展示层处理不修改原始确认令牌或规范参数', () => {
   for (const item of Object.values(card.arguments)) redact(item);
   assert.equal(redact(card.confirmation_token), '[已隐藏]');
   assert.deepEqual(card, copy);
+});
+
+const resolveCard = {
+  action: 'resolve_unknown', confirmation_token: 'CONF-resolve',
+  arguments: {
+    result_id: 'RESULT-12', task_id: 'TASK-A', candidate_code: 'CAND-A',
+    rule_id: 'edu-001', decision: 'pass', reason: '已人工核验学历证书',
+  },
+  expires_at: '2030-01-01T00:00:00Z',
+};
+const interviewCard = {
+  action: 'generate_interview_questions', confirmation_token: 'CONF-questions',
+  arguments: {
+    result_id: 'RESULT-12', task_id: 'TASK-A', candidate_code: 'CAND-A',
+    mode: 'generate_all', count: 6,
+  },
+  expires_at: '2030-01-01T00:00:00Z',
+};
+const commentCard = {
+  action: 'generate_comment_draft', confirmation_token: 'CONF-comment',
+  arguments: {
+    result_id: 'RESULT-12', task_id: 'TASK-A', candidate_code: 'CAND-A',
+    draft_text: '项目经历与岗位要求匹配', evidence_ids: ['EVID-1', 'EVID-2'],
+  },
+  expires_at: '2030-01-01T00:00:00Z',
+};
+
+test('四种已接入的写动作卡片均可确认，未接入动作仍不可执行', () => {
+  assert.ok(matchesCard(card, {}));
+  assert.ok(matchesCard(resolveCard, { task_id: 'TASK-A', candidate_code: 'CAND-A' }));
+  assert.ok(matchesCard(interviewCard, { task_id: 'TASK-A', candidate_code: 'CAND-A' }));
+  assert.ok(matchesCard(commentCard, { task_id: 'TASK-A', candidate_code: 'CAND-A' }));
+  assert.equal(confirmationAction(resolveCard, 'pending', 0), 'execute');
+  assert.equal(confirmationAction(interviewCard, 'pending', 0), 'execute');
+  assert.equal(confirmationAction(commentCard, 'pending', 0), 'execute');
+  assert.equal(confirmationAction({ ...commentCard, action: 'manual_reorder' }, 'pending', 0), null);
+});
+
+test('新动作缺少必要参数、证据非法或与上下文冲突时拒绝执行', () => {
+  assert.equal(matchesCard({ ...resolveCard, arguments: { ...resolveCard.arguments, decision: 'maybe' } }, {}), false);
+  assert.equal(matchesCard({ ...resolveCard, arguments: { ...resolveCard.arguments, rule_id: '' } }, {}), false);
+  assert.equal(matchesCard({ ...resolveCard, arguments: { ...resolveCard.arguments, reason: 'x'.repeat(1001) } }, {}), false);
+  assert.equal(matchesCard(interviewCard, { task_id: 'TASK-B' }), false);
+  assert.equal(matchesCard({ ...interviewCard, arguments: { ...interviewCard.arguments, count: 11 } }, {}), false);
+  assert.equal(matchesCard({ ...interviewCard, arguments: { ...interviewCard.arguments, mode: 'generate_one' } }, {}), false);
+  assert.equal(matchesCard({ ...commentCard, arguments: { ...commentCard.arguments, evidence_ids: [] } }, {}), false);
+  assert.equal(matchesCard({ ...commentCard, arguments: { ...commentCard.arguments, evidence_ids: ['BAD-1'] } }, {}), false);
+  assert.equal(matchesCard(commentCard, { candidate_code: 'CAND-B' }), false);
+});
+
+test('确认卡片参数摘要只展示业务参数，不泄露确认令牌', () => {
+  assert.deepEqual(confirmationParams(card), ['JOB-A', 'v1', 'BATCH-A', 'weights-v1']);
+  assert.deepEqual(confirmationParams(resolveCard), ['RESULT-12', 'CAND-A', '规则 edu-001', '满足', '原因：已人工核验学历证书']);
+  assert.deepEqual(confirmationParams(interviewCard), ['RESULT-12', 'CAND-A', '6 道面试题草稿']);
+  assert.deepEqual(confirmationParams(commentCard), ['RESULT-12', 'CAND-A', '2 条证据', '草稿：项目经历与岗位要求匹配']);
+  assert.equal(confirmationParams(commentCard).join(' ').includes('CONF-'), false);
 });

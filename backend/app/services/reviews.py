@@ -351,7 +351,7 @@ def resolve_unknown_condition(
     """把某条 unknown 硬性条件确认为 pass/fail，并重算 eligibility。"""
 
     result = _get_result_by_code(db, result_code)
-    hard_conditions = list(result.hard_conditions_json or [])
+    hard_conditions = copy.deepcopy(list(result.hard_conditions_json or []))
 
     target_index: int | None = None
     target: dict | None = None

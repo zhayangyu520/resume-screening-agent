@@ -19,6 +19,7 @@ JOB_CODE_PATTERN = re.compile(r"JOB-[A-Za-z0-9-]+")
 BATCH_CODE_PATTERN = re.compile(r"BATCH-[A-Za-z0-9-]+")
 TASK_CODE_PATTERN = re.compile(r"TASK-[A-Za-z0-9-]+")
 CANDIDATE_CODE_PATTERN = re.compile(r"CAND-[A-Za-z0-9-]+")
+RESULT_CODE_PATTERN = re.compile(r"RESULT-\d+")
 
 
 class AgentGraphState(TypedDict, total=False):
@@ -58,7 +59,11 @@ def _codes(pattern: re.Pattern[str], message: str) -> list[str]:
 def _extract_limit(message: str) -> int | None:
     """从“前 3 名 / 3 条 / limit=3”等表达中提取返回数量。"""
 
-    for pattern in (r"前\s*(\d+)", r"(\d+)\s*(?:名|个|条|位)", r"limit\s*[=:]\s*(\d+)"):
+    for pattern in (
+        r"前\s*(\d+)",
+        r"(\d+)\s*(?:名|个|条|位|道|题)",
+        r"limit\s*[=:]\s*(\d+)",
+    ):
         match = re.search(pattern, message, flags=re.IGNORECASE)
         if match:
             return max(1, min(50, int(match.group(1))))
@@ -81,6 +86,71 @@ def _extract_keyword(message: str) -> str | None:
     return None
 
 
+def _extract_rule_id(message: str) -> str | None:
+    """从自然语言中提取待确认规则编号，保留原始大小写。"""
+
+    explicit = re.search(
+        r"(?:规则|条件|rule_id)\s*[:：]?\s*([A-Za-z0-9][A-Za-z0-9_-]{0,63})",
+        message,
+        flags=re.IGNORECASE,
+    )
+    if explicit:
+        return explicit.group(1)
+    for match in re.finditer(
+        r"(?<![A-Za-z0-9-])[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+(?![A-Za-z0-9-])",
+        message,
+    ):
+        token = match.group(0)
+        if token.upper().startswith(("JOB-", "TASK-", "CAND-", "BATCH-", "RESULT-")):
+            continue
+        return token
+    short_rule = re.search(r"(?<![A-Za-z0-9-])R\d+(?![A-Za-z0-9-])", message, flags=re.IGNORECASE)
+    return short_rule.group(0) if short_rule else None
+
+
+def _extract_decision(message: str) -> str | None:
+    """从“满足/不满足”等短语提取 unknown 条件确认结论。"""
+
+    lower = message.lower()
+    if any(token in message for token in ("不满足", "不符合", "不通过", "未通过")):
+        return "fail"
+    if re.search(r"\bfail\b", lower):
+        return "fail"
+    if any(token in message for token in ("满足", "符合", "通过")):
+        return "pass"
+    if re.search(r"\bpass\b", lower):
+        return "pass"
+    return None
+
+
+def _extract_reason(message: str) -> str | None:
+    """提取“原因：/理由：/依据：”后的说明文本。"""
+
+    match = re.search(
+        r"(?:原因|理由|依据|reason)\s*[:：]\s*(.+)$",
+        message,
+        flags=re.IGNORECASE | re.S,
+    )
+    if not match:
+        return None
+    cleaned = match.group(1).strip()
+    return cleaned[:1000] if cleaned else None
+
+
+def _extract_comment_text(message: str) -> str | None:
+    """提取用户明确提供的评语草稿正文，避免把整段对话当作评语。"""
+
+    match = re.search(
+        r"(?:评语|评语草稿|评语内容|draft_text)\s*[:：]\s*(.+)$",
+        message,
+        flags=re.IGNORECASE | re.S,
+    )
+    if not match:
+        return None
+    cleaned = match.group(1).strip()
+    return cleaned[:1000] if cleaned else None
+
+
 def classify_intent(state: AgentGraphState) -> dict[str, Any]:
     """根据自然语言和线程上下文识别业务意图并选择候选工具。"""
 
@@ -92,6 +162,16 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
         intent, tool = AgentIntent.GENERATE_INTERVIEW_QUESTIONS, "generate_interview_questions"
     elif any(keyword in message for keyword in ("评语", "评价草稿")):
         intent, tool = AgentIntent.GENERATE_COMMENT_DRAFT, "generate_comment_draft"
+    elif (
+        any(
+            keyword in lower
+            for keyword in ("unknown", "待核验", "确认规则", "确认条件", "条件确认")
+        )
+    ) and any(
+        keyword in lower
+        for keyword in ("确认", "满足", "不满足", "通过", "不通过", "pass", "fail")
+    ):
+        intent, tool = AgentIntent.RESOLVE_UNKNOWN, "resolve_unknown"
     elif any(keyword in message for keyword in ("调整顺序", "重新排序", "手动排序")):
         intent, tool = AgentIntent.MANUAL_REORDER, "manual_reorder"
     elif any(keyword in message for keyword in ("审计", "操作记录")):
@@ -156,6 +236,7 @@ def extract_arguments(state: AgentGraphState) -> dict[str, Any]:
     job_codes = _codes(JOB_CODE_PATTERN, message)
     task_codes = _codes(TASK_CODE_PATTERN, message)
     candidate_codes = _codes(CANDIDATE_CODE_PATTERN, message)
+    result_codes = _codes(RESULT_CODE_PATTERN, message)
     batch_codes = _codes(BATCH_CODE_PATTERN, message)
 
     job_id = (job_codes[0] if job_codes else None) or context.get("job_id")
@@ -218,12 +299,32 @@ def extract_arguments(state: AgentGraphState) -> dict[str, Any]:
         "generate_interview_questions",
         "generate_comment_draft",
     }:
+        if result_codes:
+            arguments["result_id"] = result_codes[0]
         if job_id:
             arguments["job_id"] = job_id
         if task_id:
             arguments["task_id"] = task_id
         if candidate_code:
             arguments["candidate_code"] = candidate_code
+        if tool_name == "resolve_unknown":
+            rule_id = _extract_rule_id(message)
+            decision = _extract_decision(message)
+            reason = _extract_reason(message)
+            if rule_id:
+                arguments["rule_id"] = rule_id
+            if decision:
+                arguments["decision"] = decision
+            if reason:
+                arguments["reason"] = reason
+        elif tool_name == "generate_interview_questions":
+            count = _extract_limit(message) or 6
+            arguments["mode"] = "generate_all"
+            arguments["count"] = max(1, min(10, count))
+        elif tool_name == "generate_comment_draft":
+            draft_text = _extract_comment_text(message)
+            if draft_text:
+                arguments["draft_text"] = draft_text
 
     return {
         "arguments": arguments,

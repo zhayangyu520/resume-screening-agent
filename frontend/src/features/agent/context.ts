@@ -98,17 +98,89 @@ export function deadlineOf(raw?: string | null) {
   return Date.parse(raw && !/(Z|[+-]\d\d:\d\d)$/i.test(raw) ? raw + 'Z' : raw ?? '');
 }
 
+// 仅对服务端声明支持的四种写动作展示确认卡；协议或参数异常时不提供执行入口。
+function confirmationArguments(card: PendingConfirmation): Record<string, unknown> | null {
+  const args = card.arguments as Record<string, unknown> | null | undefined;
+  return args && typeof args === 'object' ? args : null;
+}
+
+function contextMatches(
+  args: Record<string, unknown>,
+  context: AgentContext,
+  fieldsToCheck: Array<'task_id' | 'candidate_code' | 'job_id' | 'batch_code' | 'job_version_no' | 'weight_profile_id'>,
+) {
+  return fieldsToCheck.every((key) => !context[key] || context[key] === args[key]);
+}
+
 export function matchesCard(card: PendingConfirmation, context: AgentContext) {
-  const a = card.arguments;
-  return card.action === 'start_screening' && !!a && typeof a.job_code === 'string' && /^JOB-[\w-]+$/.test(a.job_code)
-    && typeof a.batch_code === 'string' && /^BATCH-[\w-]+$/.test(a.batch_code)
-    && Number.isInteger(a.job_version_no) && Number(a.job_version_no) > 0
-    && typeof a.weight_profile_id === 'string' && !!a.weight_profile_id
-    && typeof a.idempotency_key === 'string' && !!a.idempotency_key
-    && (!context.job_id || context.job_id === a.job_code)
-    && (!context.batch_code || context.batch_code === a.batch_code)
-    && (!context.job_version_no || context.job_version_no === a.job_version_no)
-    && (!context.weight_profile_id || context.weight_profile_id === a.weight_profile_id);
+  const a = confirmationArguments(card);
+  if (!a) return false;
+
+  if (card.action === 'start_screening') {
+    return typeof a.job_code === 'string' && /^JOB-[\w-]+$/.test(a.job_code)
+      && typeof a.batch_code === 'string' && /^BATCH-[\w-]+$/.test(a.batch_code)
+      && Number.isInteger(a.job_version_no) && Number(a.job_version_no) > 0
+      && typeof a.weight_profile_id === 'string' && !!a.weight_profile_id
+      && typeof a.idempotency_key === 'string' && !!a.idempotency_key
+      && (!context.job_id || context.job_id === a.job_code)
+      && contextMatches(a, context, ['batch_code', 'job_version_no', 'weight_profile_id']);
+  }
+
+  const resultIdValid = typeof a.result_id === 'string' && /^RESULT-\d+$/.test(a.result_id);
+  const taskIdValid = typeof a.task_id === 'string' && /^TASK-[\w-]+$/.test(a.task_id);
+  const candidateValid = typeof a.candidate_code === 'string' && /^CAND-[\w-]+$/.test(a.candidate_code);
+  const targetContextValid = taskIdValid && candidateValid
+    && contextMatches(a, context, ['task_id', 'candidate_code']);
+
+  if (card.action === 'resolve_unknown') {
+    return resultIdValid && targetContextValid
+      && typeof a.rule_id === 'string' && a.rule_id.trim().length > 0 && a.rule_id.length <= 128
+      && (a.decision === 'pass' || a.decision === 'fail')
+      && typeof a.reason === 'string' && a.reason.trim().length > 0 && a.reason.length <= 1000;
+  }
+
+  if (card.action === 'generate_interview_questions') {
+    return resultIdValid && targetContextValid
+      && a.mode === 'generate_all'
+      && Number.isInteger(a.count) && Number(a.count) >= 1 && Number(a.count) <= 10;
+  }
+
+  if (card.action === 'generate_comment_draft') {
+    return resultIdValid && targetContextValid
+      && typeof a.draft_text === 'string' && a.draft_text.trim().length > 0 && a.draft_text.length <= 1000
+      && Array.isArray(a.evidence_ids) && a.evidence_ids.length > 0 && a.evidence_ids.length <= 5
+      && a.evidence_ids.every((id) => typeof id === 'string' && /^EVID-\d+$/.test(id));
+  }
+
+  return false;
+}
+
+// 生成给确认卡片展示的简短参数摘要，不包含确认令牌或其他敏感信息。
+export function confirmationParams(card: PendingConfirmation): string[] {
+  const a = confirmationArguments(card);
+  if (!a) return [];
+
+  if (card.action === 'start_screening') {
+    return [a.job_code, `v${a.job_version_no}`, a.batch_code, a.weight_profile_id].map(String);
+  }
+
+  if (card.action === 'resolve_unknown') {
+    const decision = a.decision === 'pass' ? '满足' : a.decision === 'fail' ? '不满足' : String(a.decision ?? '');
+    return [a.result_id, a.candidate_code, `规则 ${a.rule_id}`, decision, `原因：${a.reason}`].map(String);
+  }
+
+  if (card.action === 'generate_interview_questions') {
+    return [a.result_id, a.candidate_code, `${a.count} 道面试题草稿`].map(String);
+  }
+
+  if (card.action === 'generate_comment_draft') {
+    const text = String(a.draft_text ?? '');
+    const preview = text.length > 40 ? `${text.slice(0, 40)}…` : text;
+    const evidenceCount = Array.isArray(a.evidence_ids) ? a.evidence_ids.length : 0;
+    return [a.result_id, a.candidate_code, `${evidenceCount} 条证据`, `草稿：${preview}`].map(String);
+  }
+
+  return [];
 }
 
 export function confirmationAction(card: PendingConfirmation, status?: AgentConfirmationHistoryItem['status'], now = Date.now()) {
