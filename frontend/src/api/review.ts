@@ -44,6 +44,9 @@ export async function createInterviewQuestions(payload: InterviewQuestionCreateR
 export async function updateInterviewQuestion(questionId: string, payload: InterviewQuestionUpdateRequest) {
   return (await apiClient.patch<unknown>('/interview-questions/' + code(questionId), payload)).data;
 }
+export async function deleteInterviewQuestion(questionId: string) {
+  await apiClient.delete('/interview-questions/' + code(questionId));
+}
 export async function createReviewComment(payload: ReviewCommentCreateRequest) {
   return (await apiClient.post<unknown>('/review-comments', payload)).data;
 }

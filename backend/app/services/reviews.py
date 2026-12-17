@@ -1169,6 +1169,41 @@ def update_interview_question(
     return _question_to_response(question, result)
 
 
+def delete_interview_question(
+    db: Session,
+    question_code: str,
+    current_user: CurrentUser,
+) -> None:
+    """删除单道草稿面试题；已审批题目保留保护并写审计。"""
+
+    question_id = _parse_code_int(question_code, "QUESTION-", "面试题不存在")
+    question = db.get(InterviewQuestion, question_id)
+    if question is None:
+        raise ReviewServiceError("面试题不存在", 404)
+    result = db.get(ScreeningResultRow, question.result_id)
+    if result is None:
+        raise ReviewServiceError("候选人结果不存在", 404)
+    if question.draft_status != "draft":
+        raise ReviewServiceError("已审批或已退回的面试题不能直接删除", 409)
+
+    record_audit_event(
+        db,
+        action="review.interview_question_deleted",
+        actor_id=current_user.id,
+        entity_type="interview_question",
+        entity_id=f"QUESTION-{question.id}",
+        task_id=result.task_id,
+        detail_json={
+            "question_id": f"QUESTION-{question.id}",
+            "result_id": f"RESULT-{result.id}",
+            "question_type": question.question_type,
+        },
+        commit=False,
+    )
+    db.delete(question)
+    db.commit()
+
+
 # ==================== 评语草稿 ====================
 def _username_by_id(db: Session, user_id: int | None) -> str | None:
     if user_id is None:

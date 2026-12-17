@@ -1104,3 +1104,57 @@ def test_get_review_comment_returns_saved_draft_or_null(client: TestClient, seed
     assert restored.status_code == 200
     assert restored.json()["comment_id"] == created.json()["comment_id"]
     assert restored.json()["draft_text"] == "待审核评语"
+
+
+def test_delete_draft_interview_question_and_reject_approved(
+    client: TestClient,
+    seeded,
+    db_session,
+) -> None:
+    """草稿题目可真实删除并写审计；已审批题目不可删除，重复删除返回 404。"""
+
+    result_id = f"RESULT-{seeded['results']['eligible'].id}"
+    created = client.post(
+        "/api/v1/interview-questions",
+        headers=seeded["headers"]["recruiter"],
+        json={"result_id": result_id, "mode": "generate_all", "count": 2},
+    )
+    assert created.status_code == 200
+    first_id = created.json()["items"][0]["question_id"]
+    second_id = created.json()["items"][1]["question_id"]
+
+    approved = client.patch(
+        f"/api/v1/interview-questions/{second_id}",
+        headers=seeded["headers"]["reviewer"],
+        json={"draft_status": "approved"},
+    )
+    assert approved.status_code == 200
+    denied = client.delete(
+        f"/api/v1/interview-questions/{second_id}",
+        headers=seeded["headers"]["reviewer"],
+    )
+    assert denied.status_code == 409
+
+    deleted = client.delete(
+        f"/api/v1/interview-questions/{first_id}",
+        headers=seeded["headers"]["recruiter"],
+    )
+    assert deleted.status_code == 204
+    remaining = client.get(
+        f"/api/v1/screening-results/{result_id}/interview-questions",
+        headers=seeded["headers"]["reviewer"],
+    )
+    assert remaining.status_code == 200
+    assert [item["question_id"] for item in remaining.json()] == [second_id]
+
+    audit = db_session.scalar(
+        select(AuditEvent).where(AuditEvent.action == "review.interview_question_deleted")
+    )
+    assert audit is not None
+    assert audit.detail_json["question_id"] == first_id
+
+    missing = client.delete(
+        f"/api/v1/interview-questions/{first_id}",
+        headers=seeded["headers"]["recruiter"],
+    )
+    assert missing.status_code == 404

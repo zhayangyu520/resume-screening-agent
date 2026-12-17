@@ -1,7 +1,7 @@
 import { Button, Card, Descriptions, Input, Space, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import type { ReviewTarget, InterviewQuestion } from '../../api/types';
-import { createInterviewQuestions, updateInterviewQuestion } from '../../api/review';
+import { createInterviewQuestions, deleteInterviewQuestion, updateInterviewQuestion } from '../../api/review';
 import Action from './ReviewActionModal';
 import { drafts, kinds, readQuestions, safeText, invalid } from './reviewValidation';
 import { generation } from './reviewPayload';
@@ -23,6 +23,10 @@ export default function InterviewQuestionCard({
   const common = { target, onConflict: conflict };
   const name = '题目 ' + q.question_id;
   const editable = q.draft_status === 'draft';
+  async function remove() {
+    await deleteInterviewQuestion(q.question_id);
+    replace();
+  }
   async function update(regenerate: boolean) {
     const data = regenerate
       ? await createInterviewQuestions(generation(target.result_id, q.question_id))
@@ -81,10 +85,9 @@ export default function InterviewQuestionCard({
                 />
                 <Action
                   {...common}
-                  label="本地移除"
-                  local
-                  summary={'移除' + name + '的本地草稿'}
-                  execute={async () => replace()}
+                  label="删除草稿"
+                  summary={'删除' + name + '的服务端草稿'}
+                  execute={remove}
                 />
               </>
             ) : (

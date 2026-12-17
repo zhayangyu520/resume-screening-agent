@@ -1,6 +1,6 @@
 """复核与面试后端 API 路由。"""
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_roles
@@ -31,6 +31,7 @@ from app.services.reviews import (
     correct_resume_field,
     create_interview_questions,
     create_review_comment,
+    delete_interview_question,
     get_review_comment,
     list_field_corrections,
     list_interview_questions,
@@ -221,6 +222,21 @@ def update_question(
         return update_interview_question(db, question_id, payload, current_user)
     except ReviewServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.delete("/interview-questions/{question_id}", status_code=204)
+def delete_question(
+    question_id: str,
+    current_user: CurrentUser = Depends(review_roles),
+    db: Session = Depends(get_db),
+) -> Response:
+    """删除尚未审批的面试题草稿；已审批题目不可删除。"""
+
+    try:
+        delete_interview_question(db, question_id, current_user)
+    except ReviewServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return Response(status_code=204)
 
 
 @router.post("/review-comments", response_model=ReviewCommentResponse)
