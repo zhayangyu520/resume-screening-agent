@@ -81,6 +81,7 @@ SAFE_ARGUMENT_KEYS = {
     "evidence_ids",
     "keyword",
     "limit",
+    "page_size",
     "candidate_codes",
     "batch_code",
     "job_version_no",
@@ -119,7 +120,7 @@ def mask_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
         if key not in arguments:
             continue
         value = arguments[key]
-        if key in {"limit", "job_version_no", "count"}:
+        if key in {"limit", "page_size", "job_version_no", "count"}:
             masked[key] = value
         elif key in {"candidate_codes", "evidence_ids"} and isinstance(value, list):
             masked[key] = [str(item)[:36] for item in value[:20]]

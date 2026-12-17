@@ -20,6 +20,7 @@ from app.models.review import InterviewQuestion, ReviewComment
 from app.models.screening import Evidence, ScreeningResult, ScreeningTask
 from app.models.user import User
 from app.schemas.contracts import UserRole
+from app.services.agent_confirmations import mask_arguments
 from app.services.agent_events import list_agent_events, stream_agent_events
 from app.services.auth import create_user
 
@@ -954,3 +955,9 @@ def test_agent_generates_comment_draft_after_confirmation(
     assert comment.status == "draft"
     assert comment.evidence_ids_json
     assert CANDIDATE_CODE in comment.draft_text
+
+def test_mask_arguments_keeps_audit_page_size_for_trace() -> None:
+    """审计查询的 page_size 属于受控参数，轨迹脱敏后仍需保留真实值。"""
+
+    masked = mask_arguments({"task_id": "TASK-AGENT-001", "page_size": 5})
+    assert masked == {"task_id": "TASK-AGENT-001", "page_size": 5}

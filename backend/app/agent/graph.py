@@ -182,7 +182,10 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
         intent, tool = AgentIntent.EXPLAIN_CANDIDATE, "explain_candidate"
     elif any(
         keyword in message for keyword in ("排名", "排序结果", "前几", "候选人列表")
-    ) or re.search(r"前\s*\d+", message):
+    ) or (
+        not ("岗位" in message or "职位" in message)
+        and re.search(r"前\s*\d+", message)
+    ):
         intent, tool = AgentIntent.QUERY_RANKINGS, "get_rankings"
     elif any(keyword in message for keyword in ("候选人详情", "候选人信息", "查看候选人")):
         intent, tool = AgentIntent.GET_CANDIDATE_DETAIL, "get_candidate_detail"
@@ -208,7 +211,13 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
     elif "筛选" in message:
         intent, tool = AgentIntent.START_SCREENING, "start_screening"
     elif any(keyword in message for keyword in ("继续", "然后呢", "刚才", "这个")) and context:
-        if context.get("task_id"):
+        # 指代消解优先跟随消息中明确的业务对象，避免同一线程同时带 task_id 和
+        # candidate_code 时总被误判为任务状态。
+        if "候选人" in message and context.get("candidate_code"):
+            intent, tool = AgentIntent.GET_CANDIDATE_DETAIL, "get_candidate_detail"
+        elif "任务" in message and context.get("task_id"):
+            intent, tool = AgentIntent.GET_TASK_STATUS, "get_task_status"
+        elif context.get("task_id"):
             intent, tool = AgentIntent.GET_TASK_STATUS, "get_task_status"
         elif context.get("candidate_code"):
             intent, tool = AgentIntent.GET_CANDIDATE_DETAIL, "get_candidate_detail"

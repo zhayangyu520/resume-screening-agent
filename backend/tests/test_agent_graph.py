@@ -60,3 +60,20 @@ def test_agent_graph_classifies_all_confirmed_write_actions() -> None:
     assert comment["tool_name"] == "generate_comment_draft"
     assert comment["arguments"]["draft_text"] == "候选人项目经历与岗位匹配"
     assert comment["requires_confirmation"] is True
+
+def test_agent_graph_disambiguates_job_search_and_context_focus() -> None:
+    """岗位搜索带数量时不能误判为排名；同时有任务和候选人上下文时按消息焦点消歧。"""
+
+    search = agent_graph.invoke({"message": "搜索 Python 岗位前 3 名", "step_count": 0})
+    assert search["intent"] == "search_jobs"
+    assert search["tool_name"] == "search_jobs"
+    assert search["arguments"]["keyword"] == "Python"
+    assert search["arguments"]["limit"] == 3
+
+    context = {"task_id": "TASK-A", "candidate_code": "CAND-A"}
+    for message in ("继续查看这个候选人", "刚才的候选人"):
+        follow_up = agent_graph.invoke(
+            {"message": message, "context": context, "step_count": 0}
+        )
+        assert follow_up["intent"] == "get_candidate_detail"
+        assert follow_up["tool_name"] == "get_candidate_detail"

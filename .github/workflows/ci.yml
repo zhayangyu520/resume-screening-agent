@@ -17,6 +17,8 @@ jobs:
       - run: pip install -e "./backend[dev]"
       - run: ruff check backend/app backend/tests
       - run: pytest backend/tests -q
+      - run: ruff check --config backend/pyproject.toml evaluation/agent_eval.py evaluation/tests/test_agent_eval.py scripts/evaluate/evaluate_agent.py
+      - run: PYTHONPATH=backend:. pytest evaluation/tests -q
 
   frontend:
     runs-on: ubuntu-latest
