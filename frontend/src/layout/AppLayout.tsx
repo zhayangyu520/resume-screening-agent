@@ -65,7 +65,13 @@ export default function AppLayout() {
   const [agentOpen, setAgentOpen] = useState(false);
   const reviewCountQuery = useQuery({
     queryKey: ['review-queue-count'],
-    queryFn: async () => (await getReviewQueue({ page: 1, page_size: 1 })).total,
+    queryFn: async () => {
+      const [openQueue, inReviewQueue] = await Promise.all([
+        getReviewQueue({ status: 'open', page: 1, page_size: 1 }),
+        getReviewQueue({ status: 'in_review', page: 1, page_size: 1 }),
+      ]);
+      return openQueue.total + inReviewQueue.total;
+    },
   });
 
   const role: UserRole = currentUser?.role ?? 'reviewer';
@@ -117,7 +123,7 @@ export default function AppLayout() {
               </Space>
             )}
             <Badge count={reviewCountQuery.data ?? 0} size="small">
-              <Button>待办</Button>
+              <Button onClick={() => navigate('/review')} title="查看人工复核待办">待办</Button>
             </Badge>
             <Button type="primary" icon={<RobotOutlined />} onClick={() => setAgentOpen(true)}>
               Agent
