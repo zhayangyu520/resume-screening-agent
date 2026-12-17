@@ -308,3 +308,28 @@ export interface AuditLogPage {
   page: number;
   page_size: number;
 }
+/** 用户管理返回的用户摘要，对应 GET /users。 */
+export interface UserSummary {
+  id: number;
+  username: string;
+  role: UserRole;
+  is_active: boolean;
+  created_at: string;
+}
+
+/** 管理员创建用户请求，对应 POST /users。 */
+export interface UserCreateRequest {
+  username: string;
+  password: string;
+  role: UserRole;
+}
+
+/** 管理员修改用户角色请求。 */
+export interface UserRoleUpdateRequest {
+  role: UserRole;
+}
+
+/** 管理员启用/停用用户请求。 */
+export interface UserStatusUpdateRequest {
+  is_active: boolean;
+}

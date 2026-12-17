@@ -42,7 +42,7 @@ def add_user(
     try:
         user = create_user(db, payload.username, payload.password, payload.role)
     except AuthServiceError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     record_audit_event(
         db,
         actor_id=current_user.id,
@@ -66,9 +66,9 @@ def change_user_role(
     target = get_user_by_id(db, user_id)
     old_role = target.role if target is not None else None
     try:
-        user = update_user_role(db, user_id, payload.role)
+        user = update_user_role(db, user_id, payload.role, actor_id=current_user.id)
     except AuthServiceError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     record_audit_event(
         db,
         actor_id=current_user.id,
@@ -92,9 +92,9 @@ def change_user_status(
     target = get_user_by_id(db, user_id)
     old_status = target.is_active if target is not None else None
     try:
-        user = set_user_active(db, user_id, payload.is_active)
+        user = set_user_active(db, user_id, payload.is_active, actor_id=current_user.id)
     except AuthServiceError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     record_audit_event(
         db,
         actor_id=current_user.id,

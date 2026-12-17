@@ -14,6 +14,7 @@ import {
   LogoutOutlined,
   RobotOutlined,
   TeamOutlined,
+  UserOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
 import { Badge, Button, Layout, Menu, Space, Tag, Typography } from 'antd';
@@ -43,7 +44,7 @@ const ROLE_LABELS: Record<UserRole, string> = {
 const MENU_KEYS_BY_ROLE: Record<UserRole, string[]> = {
   recruiter: ['/dashboard', '/jobs', '/uploads', '/results', '/review', '/interview'],
   reviewer: ['/dashboard', '/results', '/review', '/interview'],
-  admin: ['/dashboard', '/jobs', '/uploads', '/results', '/review', '/interview', '/audit'],
+  admin: ['/dashboard', '/jobs', '/uploads', '/results', '/review', '/interview', '/admin', '/audit'],
 };
 
 /** 结果菜单指向 mock 任务，与既有骨架保持一致。 */
@@ -54,6 +55,7 @@ const allItems: MenuItem[] = [
   { key: '/results', icon: <FileSearchOutlined />, label: '筛选结果' },
   { key: '/review', icon: <TeamOutlined />, label: '人工复核' },
   { key: '/interview', icon: <HomeOutlined />, label: '面试工作台' },
+  { key: '/admin', icon: <UserOutlined />, label: '用户管理' },
   { key: '/audit', icon: <AuditOutlined />, label: '审计与管理' },
 ];
 
