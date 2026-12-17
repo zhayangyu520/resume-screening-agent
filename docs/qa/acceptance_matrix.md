@@ -30,7 +30,7 @@
 | D1 | 生成项目、技能、场景题 | 6 题，关联候选人和 JD | QA-030、QA-031 | 通过 | 生成 6 道项目/技能/场景题，关联 JD 条件和真实证据，刷新/切换账号可恢复；QA-030；T-20261217-04；test_reviews_api.py |
 | E1 | 排序不读取敏感字段 | 字段白名单和反事实测试通过 | QA-024 | 通过 | RankingCandidateView 白名单排除敏感字段，公平性反事实 5/5=100%；QA-024；T-20261216-40；test_contracts.py |
 | E2 | 全流程审计 | 输入、过滤、排序、模型版本可查 | QA-025 | 通过 | 审计接口匿名/recruiter/reviewer/admin 为 401/403/200/200，trace_id 贯穿 HTTP/Agent/Celery/审计；QA-025；T-20261216-21、T-20261217-04 |
-| F4 | 写操作二次确认 | 未确认不得执行 | QA-028、QA-031、QA-032、QA-035、QA-036、QA-039 | 部分通过 | start_screening 与人工复核动作具备预览/取消/确认及单次写入；其它 Agent 写动作执行器未接入，QA-031/035/039 部分；backend/tests/test_agent_api.py |
+| F4 | 写操作二次确认 | 未确认不得执行 | QA-028、QA-031、QA-032、QA-035、QA-036、QA-039 | 部分通过 | 四种 Agent 写动作确认执行器已接入（`start_screening`、`resolve_unknown`、`generate_interview_questions`、`generate_comment_draft`），预览不写、确认单次落库、重复令牌 409；真实 HTTP 与单测见 T-20261217-13；QA-031/032/039 仍有历史子场景，QA-035 新卡片 Edge 交互待最终验收 |
 
 ## P1
 
