@@ -2,14 +2,14 @@
 
 [执行条件与取证规则](test_plan.md) · [需求矩阵](acceptance_matrix.md) · [缺陷记录](defect_log.md)
 
-每条用例由靳尧玮负责。2026-12-17 已按 Edge、真实 API、自动化测试、WP-11 评测与 DeepSeek 冒烟证据统一回填：**通过 31 条、部分通过 15 条、未达目标 1 条、阻塞 1 条、未执行 2 条（共 50 条）**；部分通过、未达目标、阻塞和未执行均不计作完全通过。实际结果和证据保留首次失败与本次补充验证记录。
+每条用例由靳尧玮负责。2026-12-17 已按 Edge、真实 API、自动化测试、WP-11 评测与 DeepSeek 冒烟证据统一回填：**通过 32 条、部分通过 14 条、未达目标 1 条、阻塞 1 条、未执行 2 条（共 50 条）**；部分通过、未达目标、阻塞和未执行均不计作完全通过。实际结果和证据保留首次失败与本次补充验证记录。
 
 ## 启动与权限
 
 | 用例编号 | 需求 | 前置条件 | 操作步骤 | 预期结果 | 实际结果 | 状态 | 截图或日志 | 负责人 |
 |---|---|---|---|---|---|---|---|---|
 | QA-001 | S8 | 独立空白演示环境，已配置本地环境变量 | 按 README 执行 docker compose up -d --build，再执行 docker compose ps，打开工作台核查初始化数据 | 必要服务可用，演示岗位和样本可读取；记录初始化方式与服务状态 | Docker Compose 启动 MySQL、Redis、MinIO、backend、worker、frontend；健康检查正常，工作台读取真实任务与岗位，20 份演示简历可解析 | 通过 | T-20261217-04；docs/demo/screenshots/2026-12-17-d8d923e-02/fix-02-dashboard-real.png；T-20261216-13 | 靳尧玮 |
-| QA-002 | S1 | 三种测试角色 | 分别登录，招聘员建岗、审核员查待复核项、管理员查配置；用招聘员访问管理员页面及对应只读请求 | 各角色仅见授权功能，招聘员被拒且无配置数据返回 | recruiter 可建岗/上传，reviewer 可查复核队列，admin 可查真实审计；recruiter 访问 /audit 跳 /403、访问 /users 返回 403；无独立管理员配置页，/admin 跳转审计 | 部分通过 | T-20261217-04；backend/tests/test_auth.py；fix-04-audit-real.png | 靳尧玮 |
+| QA-002 | S1 | 三种测试角色 | 分别登录，招聘员建岗、审核员查待复核项、管理员查配置；用招聘员访问管理员页面及对应只读请求 | 各角色仅见授权功能，招聘员被拒且无配置数据返回 | recruiter 可建岗/上传，reviewer 可查复核队列，admin 可查真实审计与 `/admin` 用户管理页；admin 可新建/改角色/停用用户并写审计，recruiter 访问 /audit、/users 均被拒；当前管理员降级/停用自己返回 409 | 通过 | T-20261217-04、T-20261217-12；docs/demo/screenshots/2026-12-17-0a434fe-07/；backend/tests/test_auth.py | 靳尧玮 |
 | QA-003 | S1 | 未登录浏览器 | 打开复核页和受保护的候选人详情接口 | 页面引导登录，接口拒绝且无候选人数据 | 未登录访问 /dashboard 跳转 /login；/auth/me、/files/upload、候选人原件下载和 Agent 线程接口未登录均返回 401 | 通过 | T-20261217-01；backend/tests/test_auth.py、test_files.py、test_agent_api.py | 靳尧玮 |
 | QA-004 | S2 B1 | 招聘员，含硕士门槛与加分项的 JD | 新建岗位并解析，逐条检查硬性、软性、必备及加分技能与原文 | 输出 ParsedJD，条件和证据对应，能区分全部满足与任选其一 | 新建岗位 JOB-FF620FE5 并解析成功；5/5 演示 JD 解析，岗位详情显示硬性条件操作符与 G1/G2/PREF-1 技能组及证据 | 通过 | T-20261217-04；fix-01-job-detail-skillgroups.png；backend/tests/jd/ | 靳尧玮 |
 | QA-005 | S2 S7 | 已用岗位第一版完成一次筛选 | 保存任务版本信息，以招聘人员身份编辑岗位条件并确认，用 POST 和 GET `/api/v1/jobs/{job_code}/versions` 核对版本，再新建任务并重开旧结果 | 新岗位版本递增；旧任务的岗位、批次、模型、Prompt、规则、权重和输入哈希不变 | 岗位编辑生成 v2/v3；旧任务快照仍为 JOB-FF620FE5:v2，岗位/批次/模型/Prompt/规则/权重/输入哈希均保持不变 | 通过 | T-20261217-02、T-20261217-04；backend/tests/jd/test_jd_rules_api.py；test_jobs_tasks_db.py | 靳尧玮 |
