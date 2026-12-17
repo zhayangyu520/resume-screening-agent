@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.resume import Resume, ResumeVersion
+from app.models.resume import Resume, ResumeVersion, StoredFile
 from app.models.screening import ScreeningResult, ScreeningTask
 from app.schemas.contracts import CandidateDetail, ParseStatus, ResumeParsed
 from app.services.screening_tasks import result_to_schema
@@ -63,13 +63,13 @@ def _safe_resume_schema(resume: Resume, resume_version: ResumeVersion) -> Resume
         raise CandidateServiceError("简历解析结果格式错误", 500) from exc
 
 
-def get_candidate_detail(
+def _resolve_candidate_context(
     db: Session,
     candidate_code: str,
     *,
     task_code: str | None = None,
-) -> CandidateDetail:
-    """查询候选人的筛选结果和安全简历详情，可按 task_code 回看历史任务。"""
+) -> tuple[ScreeningTask, ScreeningResult, ResumeVersion, Resume]:
+    """定位候选人、任务、结果和简历版本；不存在或关联异常时抛出明确错误。"""
 
     if task_code:
         task = db.scalar(select(ScreeningTask).where(ScreeningTask.task_code == task_code))
@@ -104,8 +104,42 @@ def get_candidate_detail(
         raise CandidateServiceError("候选人不存在", 500)
     if resume.candidate_code != candidate_code:
         raise CandidateServiceError("候选人结果关联不一致", 500)
+    return task, result_row, resume_version, resume
 
+
+def get_candidate_detail(
+    db: Session,
+    candidate_code: str,
+    *,
+    task_code: str | None = None,
+) -> CandidateDetail:
+    """查询候选人的筛选结果和安全简历详情，可按 task_code 回看历史任务。"""
+
+    task, result_row, resume_version, resume = _resolve_candidate_context(
+        db,
+        candidate_code,
+        task_code=task_code,
+    )
     return CandidateDetail(
         result=result_to_schema(db, task.task_code, result_row),
         resume=_safe_resume_schema(resume, resume_version),
     )
+
+
+def get_candidate_source_file_code(
+    db: Session,
+    candidate_code: str,
+    *,
+    task_code: str | None = None,
+) -> str:
+    """返回候选人当前/指定任务简历版本对应的原始文件业务编号。"""
+
+    _, _, resume_version, _ = _resolve_candidate_context(
+        db,
+        candidate_code,
+        task_code=task_code,
+    )
+    stored_file = db.get(StoredFile, resume_version.source_file_id)
+    if stored_file is None:
+        raise CandidateServiceError("原始文件不存在", 404)
+    return stored_file.file_code

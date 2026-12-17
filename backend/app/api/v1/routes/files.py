@@ -1,14 +1,20 @@
 """文件上传和元数据查询接口。"""
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.api.v1.downloads import attachment_response
 from app.core.config import settings
 from app.db.session import get_db
 from app.schemas.auth import CurrentUser
 from app.schemas.contracts import FileRecordResponse, FileUploadResponse
-from app.services.files import FileServiceError, get_file_by_code, store_resume_file
+from app.services.files import (
+    FileServiceError,
+    get_file_by_code,
+    read_stored_file,
+    store_resume_file,
+)
 
 router = APIRouter(prefix="/files", tags=["files"])
 
@@ -47,6 +53,21 @@ async def upload_file(
         uploaded_by=stored.uploaded_by,
         status="duplicate" if result.duplicate else "stored",
     )
+
+
+@router.get("/{file_code}/download")
+def download_file(
+    file_code: str,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """下载原始简历文件；校验完整性并记录 file.downloaded 审计。"""
+
+    try:
+        stored, content = read_stored_file(db, file_code, actor_id=current_user.id)
+    except FileServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return attachment_response(stored, content)
 
 
 @router.get("/{file_code}", response_model=FileRecordResponse)

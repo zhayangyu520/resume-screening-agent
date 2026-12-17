@@ -1,5 +1,7 @@
 """候选人详情数据库查询、历史任务定位和敏感字段隔离测试。"""
 
+import hashlib
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
@@ -9,6 +11,7 @@ from sqlalchemy.pool import StaticPool
 from app.db.session import get_db
 from app.main import app
 from app.models import Base
+from app.models.audit import AuditEvent
 from app.models.job import Job, JobVersion
 from app.models.resume import Resume, ResumeBatch, ResumeVersion, StoredFile
 from app.models.screening import Evidence, ScreeningResult, ScreeningTask
@@ -392,3 +395,36 @@ def test_candidate_detail_returns_409_when_resume_pending(
     )
     assert response.status_code == 409
     assert response.json()["detail"] == "候选人简历尚未解析完成"
+
+
+def test_candidate_source_file_download_returns_original_bytes(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+    monkeypatch,
+) -> None:
+    """候选人详情可按 task_code 下载对应原始文件，且不暴露内部对象路径。"""
+
+    user_id = db_session.scalar(select(User.id).where(User.username == "candidate_recruiter"))
+    seeded = _seed_candidate_data(db_session, user_id)
+    original = b"%PDF-1.4\noriginal source\n%%EOF\n"
+    stored = db_session.get(StoredFile, seeded["stored_file_id"])
+    stored.sha256 = hashlib.sha256(original).hexdigest()
+    stored.size_bytes = len(original)
+    db_session.commit()
+    monkeypatch.setattr("app.services.files.read_bytes", lambda _key: original)
+
+    response = client.get(
+        f"/api/v1/candidates/{CANDIDATE_CODE}/source-file",
+        headers=recruiter_headers,
+        params={"task_code": seeded["task_historical"]},
+    )
+    assert response.status_code == 200
+    assert response.content == original
+    assert response.headers["content-type"].startswith("application/pdf")
+    assert "attachment" in response.headers["content-disposition"]
+    assert "candidate_0001.pdf" in response.headers["content-disposition"]
+    assert "resumes/ff/" not in response.text
+    event = db_session.scalar(select(AuditEvent).where(AuditEvent.action == "file.downloaded"))
+    assert event is not None
+    assert event.entity_id == "FILE-CAND-001"

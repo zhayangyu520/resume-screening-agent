@@ -7,6 +7,7 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   Alert,
+  Button,
   Card,
   Collapse,
   Descriptions,
@@ -17,10 +18,12 @@ import {
   Tabs,
   Tag,
   Typography,
+  message,
 } from 'antd';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link, useSearchParams, useParams } from 'react-router-dom';
 import { apiClient } from '../api/client';
+import { downloadCandidateSourceFile } from '../api/files';
 import { getInterviewQuestions, getReviewComment, getTaskAudit } from '../api/review';
 import { apiErrorMessage } from '../api/types';
 import type { CandidateDetail, EvidenceRef, InterviewQuestion, ResumeItem, ReviewComment, ScreeningResult } from '../api/types';
@@ -222,6 +225,7 @@ export default function CandidatePage() {
   const { candidateCode } = useParams<{ candidateCode: string }>();
   const [searchParams] = useSearchParams();
   const taskCode = searchParams.get('task_code') ?? '';
+  const [downloading, setDownloading] = useState(false);
 
   const query = useQuery({
     queryKey: ['candidate', candidateCode, taskCode],
@@ -406,7 +410,7 @@ export default function CandidatePage() {
           <Alert
             type="info"
             showIcon
-            message="证据来自简历原文引用；当前没有原始文件下载接口，仅展示文本与位置信息。"
+            message="证据来自简历原文引用；可使用页面顶部“下载原始简历”获取对应版本的原始文件。"
           />
           <List
             dataSource={evidence}
@@ -450,11 +454,31 @@ export default function CandidatePage() {
     },
   ];
 
+  async function downloadSourceFile() {
+    setDownloading(true);
+    try {
+      const fileName = await downloadCandidateSourceFile(
+        result.candidate_code,
+        taskCode || result.task_id,
+      );
+      message.success(`已开始下载原始文件：${fileName}`);
+    } catch (error) {
+      message.error(apiErrorMessage(error, '原始文件下载失败，请稍后重试。'));
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   return (
     <Space direction="vertical" size={20} style={{ width: '100%' }}>
       <PageHeader
         title="候选人详情"
         subtitle={`${result.candidate_code} · 任务 ${result.task_id} · 仅展示安全字段与原文证据`}
+        extra={
+          <Button type="primary" loading={downloading} onClick={() => void downloadSourceFile()}>
+            下载原始简历
+          </Button>
+        }
       />
       <Tabs items={tabItems} />
     </Space>

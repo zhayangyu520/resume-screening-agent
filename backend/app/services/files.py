@@ -9,12 +9,13 @@ from pathlib import Path
 from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
 
+from minio.error import S3Error
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.storage import object_exists, upload_bytes
+from app.core.storage import object_exists, read_bytes, upload_bytes
 from app.models.job import Job
 from app.models.resume import ResumeBatch, StoredFile
 from app.services.audit import record_audit_event
@@ -229,3 +230,37 @@ def store_resume_file(
         },
     )
     return FileStoreResult(stored_file=stored_file, batch=batch, duplicate=False)
+
+def read_stored_file(
+    db: Session,
+    file_code: str,
+    *,
+    actor_id: int,
+):
+    """读取原始文件字节，校验大小/SHA256，并记录下载审计。"""
+
+    stored = get_file_by_code(db, file_code)
+    try:
+        content = read_bytes(stored.object_key)
+    except S3Error as exc:
+        if exc.code in {"NoSuchKey", "NoSuchObject"}:
+            raise FileServiceError("原始文件不存在", 404) from exc
+        raise FileServiceError("原始文件存储暂不可用", 503) from exc
+    if len(content) != stored.size_bytes:
+        raise FileServiceError("原始文件完整性校验失败", 500)
+    if sha256(content).hexdigest() != stored.sha256:
+        raise FileServiceError("原始文件完整性校验失败", 500)
+    record_audit_event(
+        db,
+        actor_id=actor_id,
+        action="file.downloaded",
+        entity_type="file",
+        entity_id=stored.file_code,
+        input_hash=stored.sha256,
+        detail_json={
+            "batch_id": stored.batch_id,
+            "size_bytes": len(content),
+            "mime_type": stored.mime_type,
+        },
+    )
+    return stored, content

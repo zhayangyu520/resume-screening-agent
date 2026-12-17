@@ -9,6 +9,7 @@ from sqlalchemy.pool import StaticPool
 from app.db.session import get_db
 from app.main import app
 from app.models import Base
+from app.models.audit import AuditEvent
 from app.models.resume import StoredFile
 from app.schemas.contracts import UserRole
 from app.services.auth import create_user
@@ -167,3 +168,38 @@ def test_upload_requires_auth_and_metadata_can_be_read(
     metadata = client.get(f"/api/v1/files/{uploaded.json()['file_id']}", headers=auth_headers)
     assert metadata.status_code == 200
     assert metadata.json()["sha256"] == uploaded.json()["sha256"]
+
+
+def test_download_file_returns_exact_bytes_and_audits(
+    client: TestClient, db_session, auth_headers, fake_minio, monkeypatch
+) -> None:
+    """原始文件下载应校验字节、返回附件响应并记录 file.downloaded 审计。"""
+
+    uploaded = _upload_pdf(client, auth_headers)
+    monkeypatch.setattr("app.services.files.read_bytes", lambda _key: PDF_BYTES)
+
+    response = client.get(
+        f"/api/v1/files/{uploaded.json()['file_id']}/download",
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    assert response.content == PDF_BYTES
+    assert response.headers["content-type"].startswith("application/pdf")
+    assert "attachment" in response.headers["content-disposition"]
+    assert "resume.pdf" in response.headers["content-disposition"]
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+    events = list(
+        db_session.scalars(select(AuditEvent).where(AuditEvent.action == "file.downloaded"))
+    )
+    assert len(events) == 1
+    assert events[0].entity_id == uploaded.json()["file_id"]
+
+
+def test_download_file_requires_auth_and_missing_file_is_404(
+    client: TestClient, auth_headers
+) -> None:
+    anonymous = client.get("/api/v1/files/FILE-NOT-FOUND/download")
+    assert anonymous.status_code == 401
+    missing = client.get("/api/v1/files/FILE-NOT-FOUND/download", headers=auth_headers)
+    assert missing.status_code == 404
