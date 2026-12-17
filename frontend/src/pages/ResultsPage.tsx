@@ -10,7 +10,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { apiClient } from '../api/client';
-import { exportScreeningTask, type TaskExportFormat } from '../api/tasks';
+import { exportScreeningTask, getScreeningTask, type TaskExportFormat } from '../api/tasks';
 import { apiErrorMessage } from '../api/types';
 import type { Eligibility, ResultsResponse, ScreeningResult } from '../api/types';
 import EmptyState from '../components/EmptyState';
@@ -36,6 +36,13 @@ export default function ResultsPage() {
     queryFn: async () =>
       (await apiClient.get<ResultsResponse>(`/screening-tasks/${taskId}/results`)).data,
     enabled: Boolean(taskId),
+  });
+  // 结果页同时读取任务详情，展示本次结果冻结的岗位/JD 版本，不跟随岗位最新版本变化。
+  const taskQuery = useQuery({
+    queryKey: ['screening-task', taskId],
+    queryFn: () => getScreeningTask(taskId!),
+    enabled: Boolean(taskId),
+    retry: false,
   });
 
   async function handleExport(format: TaskExportFormat) {
@@ -74,9 +81,27 @@ export default function ResultsPage() {
     );
   }
 
+  const screeningTask = taskQuery.data;
+  const jobLabel = screeningTask
+    ? `${screeningTask.job_title}（${screeningTask.job_code} · JD v${screeningTask.job_version_no}）`
+    : '岗位/JD 信息加载中…';
+
   const columns: ColumnsType<ScreeningResult> = [
     { title: '候选人编号', dataIndex: 'candidate_code', width: 150 },
     { title: '筛选结果', dataIndex: 'result_id', width: 140 },
+    {
+      title: '筛选岗位 / JD版本',
+      key: 'job_version',
+      width: 240,
+      render: () => screeningTask ? (
+        <Space direction="vertical" size={0}>
+          <Typography.Text>{screeningTask.job_title}</Typography.Text>
+          <Typography.Text type="secondary">
+            {screeningTask.job_code} · JD v{screeningTask.job_version_no}
+          </Typography.Text>
+        </Space>
+      ) : '-',
+    },
     { title: '总分', render: (_, row) => row.scores?.total_score?.toFixed(1) ?? '-', width: 90 },
     { title: '技能分', render: (_, row) => row.scores?.skill_score?.toFixed(1) ?? '-', width: 90 },
     { title: '经验分', render: (_, row) => row.scores?.experience_score?.toFixed(1) ?? '-', width: 90 },
@@ -118,7 +143,7 @@ export default function ResultsPage() {
     <Space direction="vertical" size={20} style={{ width: '100%' }}>
       <PageHeader
         title="筛选结果"
-        subtitle={`任务 ${taskId} · 共 ${query.data.total ?? query.data.items.length} 人（顺序由后端确定）`}
+        subtitle={`任务 ${taskId} · ${jobLabel} · 共 ${query.data.total ?? query.data.items.length} 人（顺序由后端确定）`}
         extra={
           <Space wrap>
             <Button
@@ -147,6 +172,12 @@ export default function ResultsPage() {
         }
       />
 
+      {taskQuery.isError && <Alert
+        type="warning"
+        showIcon
+        message="岗位/JD 信息加载失败，结果列表仍可查看。"
+      />}
+
       <Alert
         type="info"
         showIcon
@@ -166,7 +197,7 @@ export default function ResultsPage() {
                 columns={columns}
                 pagination={{ pageSize: 20, showSizeChanger: true }}
                 size="middle"
-                scroll={{ x: 1100 }}
+                scroll={{ x: 1350 }}
               />
             ) : (
               <EmptyState description={`当前分类下暂无候选人（${tab.label}）`} />

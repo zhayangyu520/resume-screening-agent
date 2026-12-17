@@ -82,6 +82,9 @@ export type TaskStatus =
 
 export interface TaskStatusResponse {
   task_id: string;
+  job_code: string;
+  job_title: string;
+  job_version_no: number;
   status: TaskStatus;
   /** 后端为 0–1 小数，页面展示百分比时乘以 100。 */
   progress: number;

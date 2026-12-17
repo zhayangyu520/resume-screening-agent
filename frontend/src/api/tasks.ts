@@ -9,6 +9,13 @@ export async function listScreeningTasks(params: { page?: number; page_size?: nu
   return (await apiClient.get<ScreeningTaskListPage>('/screening-tasks', { params })).data;
 }
 
+/** 读取单个筛选任务详情，包含冻结的岗位/JD版本与模型快照。 */
+export async function getScreeningTask(taskId: string) {
+  return (
+    await apiClient.get<TaskStatusResponse>('/screening-tasks/' + encodeURIComponent(taskId))
+  ).data;
+}
+
 /** 取消排队中或运行中的筛选任务。 */
 export async function cancelScreeningTask(taskId: string) {
   return (

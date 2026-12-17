@@ -24,6 +24,7 @@ import { useState, type ReactNode } from 'react';
 import { Link, useSearchParams, useParams } from 'react-router-dom';
 import { apiClient } from '../api/client';
 import { downloadCandidateSourceFile } from '../api/files';
+import { getScreeningTask } from '../api/tasks';
 import { getInterviewQuestions, getReviewComment, getTaskAudit } from '../api/review';
 import { apiErrorMessage } from '../api/types';
 import type { CandidateDetail, EvidenceRef, InterviewQuestion, ResumeItem, ReviewComment, ScreeningResult } from '../api/types';
@@ -237,6 +238,13 @@ export default function CandidatePage() {
     },
     enabled: Boolean(candidateCode),
   });
+  const effectiveTaskCode = taskCode || query.data?.result.task_id || '';
+  const taskQuery = useQuery({
+    queryKey: ['candidate-task', effectiveTaskCode],
+    queryFn: () => getScreeningTask(effectiveTaskCode),
+    enabled: Boolean(effectiveTaskCode),
+    retry: false,
+  });
 
   if (query.isLoading) return <LoadingState tip="正在加载候选人详情…" />;
   if (query.isError || !query.data) {
@@ -250,6 +258,10 @@ export default function CandidatePage() {
 
   const result: ScreeningResult = query.data.result;
   const resume = query.data.resume;
+  const screeningTask = taskQuery.data;
+  const jdLabel = screeningTask
+    ? `${screeningTask.job_title}（${screeningTask.job_code} · JD v${screeningTask.job_version_no}）`
+    : taskQuery.isLoading ? '加载中…' : '-';
   const scores = result.scores;
   const evidence = result.evidence ?? [];
   const evidenceIds = evidence.map((e) => e.evidence_id);
@@ -267,6 +279,7 @@ export default function CandidatePage() {
             <Descriptions.Item label="系统状态"><StatusTag status={result.eligibility} /></Descriptions.Item>
             <Descriptions.Item label="人工处置"><StatusTag status={result.human_disposition} /></Descriptions.Item>
             <Descriptions.Item label="筛选任务">{result.task_id}</Descriptions.Item>
+            <Descriptions.Item label="筛选岗位 / JD版本" span={2}>{jdLabel}</Descriptions.Item>
             <Descriptions.Item label="证据覆盖率">
               {Math.round((result.evidence_coverage ?? 0) * 100)}%
             </Descriptions.Item>
@@ -475,7 +488,7 @@ export default function CandidatePage() {
     <Space direction="vertical" size={20} style={{ width: '100%' }}>
       <PageHeader
         title="候选人详情"
-        subtitle={`${result.candidate_code} · 任务 ${result.task_id} · 仅展示安全字段与原文证据`}
+        subtitle={`${result.candidate_code} · 任务 ${result.task_id} · ${jdLabel} · 仅展示安全字段与原文证据`}
         extra={
           <Button type="primary" loading={downloading} onClick={() => void downloadSourceFile()}>
             下载原始简历

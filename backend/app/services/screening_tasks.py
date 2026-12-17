@@ -325,6 +325,9 @@ def task_to_response(db: Session, task: ScreeningTask) -> TaskStatusResponse:
         raise TaskServiceError("任务关联数据不完整", 500)
     return TaskStatusResponse(
         task_id=task.task_code,
+        job_code=job.job_code,
+        job_title=job.title,
+        job_version_no=job_version.version_no,
         status=TaskStatus(task.status),
         progress=float(task.progress),
         snapshot=TaskSnapshot(

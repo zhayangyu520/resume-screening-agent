@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { createInterviewQuestions, getInterviewQuestions, getReviewComment, getReviewDetail, getTaskResults } from '../api/review';
+import { getScreeningTask } from '../api/tasks';
 import type { InterviewQuestion, ReviewComment, ReviewDetail, ReviewTarget, ScreeningResult } from '../api/types';
 import PageHeader from '../components/PageHeader';
 import EmptyState from '../components/EmptyState';
@@ -46,10 +47,25 @@ function Picker() {
       );
     },
   });
+  const taskMeta = useQuery({
+    queryKey: ['wp09-task-meta', task],
+    enabled: !!task,
+    retry: false,
+    gcTime: 0,
+    queryFn: () => getScreeningTask(task),
+  });
+  const taskJobLabel = taskMeta.data
+    ? `${taskMeta.data.job_title}（${taskMeta.data.job_code} · JD v${taskMeta.data.job_version_no}）`
+    : '岗位/JD 信息加载中…';
   return (
-    <Card title="选择任务与候选人">
+    <Card title={task ? `选择任务与候选人 · ${taskJobLabel}` : '选择任务与候选人'}>
       <Space direction="vertical" size={16} style={{ width: '100%' }}>
-        <Alert type="info" message="请从复核队列进入，或输入任务编号查询对应的筛选结果。" />
+        <Alert
+          type="info"
+          message={taskMeta.data
+            ? `本任务使用岗位 ${taskJobLabel} 筛选，结果如下。`
+            : '请从复核队列进入，或输入任务编号查询对应的筛选结果。'}
+        />
         <Space.Compact>
           <Input placeholder="任务编号" value={input} onChange={(e) => setInput(e.target.value)} />
           <Button
@@ -84,6 +100,7 @@ function Picker() {
               columns={[
                 { title: '候选人', dataIndex: 'candidate_code' },
                 { title: '筛选结果', dataIndex: 'result_id' },
+                { title: '筛选岗位 / JD版本', render: () => taskJobLabel },
                 {
                   title: '操作',
                   render: (_, r) => (

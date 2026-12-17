@@ -444,6 +444,9 @@ class TaskStatusResponse(APIModel):
     """筛选任务状态和进度响应。"""
 
     task_id: str
+    job_code: str
+    job_title: str
+    job_version_no: int
     status: TaskStatus
     progress: float = Field(default=0.0, ge=0, le=1)
     snapshot: TaskSnapshot

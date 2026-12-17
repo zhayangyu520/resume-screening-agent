@@ -146,6 +146,9 @@ def test_task_creation_snapshot_and_idempotency(
     fetched = client.get(f"/api/v1/screening-tasks/{body['task_id']}", headers=recruiter_headers)
     assert fetched.status_code == 200
     assert fetched.json()["task_id"] == body["task_id"]
+    assert fetched.json()["job_code"] == job["job_id"]
+    assert fetched.json()["job_title"] == job["title"]
+    assert fetched.json()["job_version_no"] == 1
 
     results = client.get(
         f"/api/v1/screening-tasks/{body['task_id']}/results", headers=recruiter_headers
