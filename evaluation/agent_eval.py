@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +48,30 @@ def _ratio(numerator: int, denominator: int) -> float:
     if not denominator:
         return 0.0
     return round(float(numerator) / float(denominator), 4)
+
+
+def summarize_latencies(values: list[float]) -> dict[str, Any]:
+    """汇总时延指标，使用 nearest-rank 计算 P50/P95，空样本返回 0。"""
+
+    clean = sorted(
+        round(float(value), 2)
+        for value in values
+        if isinstance(value, (int, float)) and value >= 0
+    )
+    if not clean:
+        return {"count": 0, "mean": 0.0, "p50": 0.0, "p95": 0.0, "max": 0.0}
+
+    def percentile(percent: int) -> float:
+        index = max(0, math.ceil(percent / 100 * len(clean)) - 1)
+        return clean[index]
+
+    return {
+        "count": len(clean),
+        "mean": round(sum(clean) / len(clean), 2),
+        "p50": percentile(50),
+        "p95": percentile(95),
+        "max": clean[-1],
+    }
 
 
 def validate_agent_cases(items: Any) -> list[dict[str, Any]]:
@@ -204,6 +229,9 @@ def _flatten_metrics(report: dict[str, Any]) -> list[tuple[str, str, Any]]:
     for name, threshold in (metrics.get("thresholds") or {}).items():
         rows.append((name, "target", threshold.get("target", 0.0)))
         rows.append((name, "threshold_passed", threshold.get("passed", False)))
+    for section, stats in (report.get("performance") or {}).items():
+        for metric in ("count", "mean", "p50", "p95", "max"):
+            rows.append(("performance." + section, metric, stats.get(metric, 0)))
     return rows
 
 
@@ -256,7 +284,25 @@ def _write_markdown(report: dict[str, Any], path: Path) -> None:
             f"{stats.get('passed', 0)} | {stats.get('accuracy', 0.0)} | "
             f"{threshold.get('target', 0.0)} | {'达标' if threshold.get('passed') else '未达标'} |"
         )
-    lines.extend(["", "## 2. 失败用例", ""])
+    performance = report.get("performance") or {}
+    if performance:
+        lines.extend(
+            [
+                "",
+                "## 2. 时延采样（单位 ms）",
+                "",
+                "| 类型 | 样本数 | 平均 | P50 | P95 | 最大 |",
+                "|---|---:|---:|---:|---:|---:|",
+            ]
+        )
+        for name, stats in performance.items():
+            lines.append(
+                f"| {name} | {stats.get('count', 0)} | {stats.get('mean', 0.0)} | "
+                f"{stats.get('p50', 0.0)} | {stats.get('p95', 0.0)} | {stats.get('max', 0.0)} |"
+            )
+    failure_number = 3 if performance else 2
+    limitation_number = failure_number + 1
+    lines.extend(["", f"## {failure_number}. 失败用例", ""])
     failures = metrics.get("failures") or []
     if not failures:
         lines.append("无失败用例。")
@@ -277,7 +323,7 @@ def _write_markdown(report: dict[str, Any], path: Path) -> None:
     lines.extend(
         [
             "",
-            "## 3. 评测口径与限制",
+            f"## {limitation_number}. 评测口径与限制",
             "",
             "- 用例集固定为 `evaluation/agent_cases.json`，失败用例保留，不通过改标签掩盖问题。",
             "- 写操作只验证确认卡片、参数绑定和不自动写入，不在评测中自动确认写入。",

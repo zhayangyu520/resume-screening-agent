@@ -12,6 +12,7 @@ from evaluation.agent_eval import (
     AgentEvaluationDataError,
     compute_agent_metrics,
     load_agent_cases,
+    summarize_latencies,
     validate_agent_cases,
     write_agent_reports,
 )
@@ -157,3 +158,13 @@ def test_agent_report_writes_json_csv_and_markdown(tmp_path: Path) -> None:
     assert payload["metrics"]["total_cases"] == 1
     assert "Agent 自动评测报告" in paths["md"].read_text(encoding="utf-8")
     assert "intent_accuracy" in paths["csv"].read_text(encoding="utf-8")
+
+
+def test_summarize_latencies_handles_empty_and_percentiles() -> None:
+    assert summarize_latencies([]) == {"count": 0, "mean": 0.0, "p50": 0.0, "p95": 0.0, "max": 0.0}
+    summary = summarize_latencies([10, 20, 30, 40, 50])
+    assert summary["count"] == 5
+    assert summary["mean"] == 30.0
+    assert summary["p50"] == 30.0
+    assert summary["p95"] == 50.0
+    assert summary["max"] == 50.0

@@ -10,6 +10,7 @@ import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 import requests
@@ -20,6 +21,7 @@ sys.path.insert(0, str(ROOT))
 from evaluation.agent_eval import (  # noqa: E402
     compute_agent_metrics,
     load_agent_cases,
+    summarize_latencies,
     write_agent_reports,
 )
 
@@ -277,6 +279,7 @@ def _evaluate_case(
 
     thread = _json(session.post(f"{base}/api/v1/agent/threads", json={}), 201)
     thread_id = thread["thread_id"]
+    started = perf_counter()
     response = _json(
         session.post(
             f"{base}/api/v1/agent/threads/{thread_id}/messages",
@@ -284,6 +287,7 @@ def _evaluate_case(
         ),
         200,
     )
+    agent_latency_ms = round((perf_counter() - started) * 1000, 2)
     detail = _json(
         session.get(f"{base}/api/v1/agent/threads/{thread_id}"),
         200,
@@ -308,6 +312,8 @@ def _evaluate_case(
         "evidence_ids": list(response.get("evidence_ids") or []),
         "tool_status": invocation.get("status") if invocation else None,
         "answer": response.get("answer") or "",
+        "agent_latency_ms": agent_latency_ms,
+        "tool_duration_ms": invocation.get("duration_ms") if invocation else None,
     }
 
     category = case["category"]
@@ -499,6 +505,18 @@ def main() -> None:
 
     dataset_bytes = args.cases.read_bytes()
     llm_mode = str(health.get("llm_mode") or "unknown")
+    performance = {
+        "agent_message_ms": summarize_latencies(
+            [float(item["actual"]["agent_latency_ms"]) for item in results]
+        ),
+        "tool_call_ms": summarize_latencies(
+            [
+                float(item["actual"]["tool_duration_ms"])
+                for item in results
+                if isinstance(item["actual"].get("tool_duration_ms"), (int, float))
+            ]
+        ),
+    }
     report = {
         "metadata": {
             "run_at": datetime.now(UTC).isoformat(),
@@ -524,6 +542,7 @@ def main() -> None:
             "preview_no_side_effects": no_side_effects,
         },
         "metrics": metrics,
+        "performance": performance,
         "cases": results,
     }
     paths = write_agent_reports(report, args.reports_dir)
@@ -537,6 +556,7 @@ def main() -> None:
             key: value["accuracy"] for key, value in metrics["metrics"].items()
         },
         "preview_no_side_effects": no_side_effects,
+        "performance": performance,
         "reports": {key: str(value) for key, value in paths.items()},
     }
     print("AGENT_EVALUATION_COMPLETE " + json.dumps(summary, ensure_ascii=False, sort_keys=True))
