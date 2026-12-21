@@ -56,22 +56,88 @@ def _codes(pattern: re.Pattern[str], message: str) -> list[str]:
     return codes
 
 
-def _extract_limit(message: str) -> int | None:
-    """从“前 3 名 / 3 条 / limit=3”等表达中提取返回数量。"""
+_CN_DIGITS = {
+    "零": 0,
+    "〇": 0,
+    "一": 1,
+    "二": 2,
+    "两": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+    "八": 8,
+    "九": 9,
+}
+_CN_COUNT_TOKEN = r"[0-9]+|[零〇一二两三四五六七八九十]+"
+_JOB_KEYWORD_STOPWORDS = {"岗位", "职位", "工作", "岗位信息", "职位信息", "在招", "招聘"}
 
-    for pattern in (
-        r"前\s*(\d+)",
-        r"(\d+)\s*(?:名|个|条|位|道|题)",
-        r"limit\s*[=:]\s*(\d+)",
-    ):
-        match = re.search(pattern, message, flags=re.IGNORECASE)
-        if match:
-            return max(1, min(50, int(match.group(1))))
+
+def _parse_count_token(token: str) -> int | None:
+    """解析阿拉伯数字或 0~99 的中文数量词，例如“五”“十五”“二十五”。"""
+
+    cleaned = token.strip()
+    if cleaned.isdigit():
+        return int(cleaned)
+    if "十" in cleaned:
+        left, right = cleaned.split("十", 1)
+        if len(left) > 1 or len(right) > 1:
+            return None
+        tens = 1 if not left else _CN_DIGITS.get(left)
+        ones = 0 if not right else _CN_DIGITS.get(right)
+        if tens is None or ones is None:
+            return None
+        return tens * 10 + ones
+    if len(cleaned) == 1:
+        return _CN_DIGITS.get(cleaned)
     return None
 
 
+def _extract_limit(message: str) -> int | None:
+    """从“前五名 / 8 套 / 3 条 / limit=3”等表达中提取返回数量。"""
+
+    patterns = (
+        rf"前\s*({_CN_COUNT_TOKEN})",
+        rf"({_CN_COUNT_TOKEN})\s*(?:名|位|个|条|道|题|套)",
+        rf"limit\s*[=:]\s*({_CN_COUNT_TOKEN})",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, message, flags=re.IGNORECASE)
+        if not match:
+            continue
+        parsed = _parse_count_token(match.group(1))
+        if parsed is not None:
+            return max(1, min(50, parsed))
+    return None
+
+
+def _clean_job_keyword(raw: str) -> str | None:
+    """清理岗位搜索关键词前后的口语填充词，只保留业务关键词。"""
+
+    value = re.sub(r"\s+", " ", raw.strip())
+    for _ in range(3):
+        next_value = re.sub(
+            r"^(?:一下|一个|一些|有关|相关|关于|和|跟|与)\s*",
+            "",
+            value,
+        ).strip()
+        if next_value == value:
+            break
+        value = next_value
+    for _ in range(4):
+        next_value = re.sub(r"(?:相关|有关|的|类|方向|类型|方面)$", "", value).strip()
+        if next_value == value:
+            break
+        value = next_value
+    value = re.sub(r"\s+", " ", value).strip()
+    if not value or value in _JOB_KEYWORD_STOPWORDS:
+        return None
+    return value[:40]
+
+
 def _extract_keyword(message: str) -> str | None:
-    """从“搜索 Java 岗位”等短语中提取岗位搜索关键词。"""
+    """从“搜索 Java 岗位”等短语中提取并清理岗位搜索关键词。"""
 
     patterns = (
         r"(?:搜索|查找|查|找)(?:一下)?\s*([A-Za-z0-9\u4e00-\u9fff+#._ -]{1,40}?)(?:岗位|职位)",
@@ -80,7 +146,7 @@ def _extract_keyword(message: str) -> str | None:
     for pattern in patterns:
         match = re.search(pattern, message)
         if match:
-            keyword = match.group(1).strip()
+            keyword = _clean_job_keyword(match.group(1))
             if keyword:
                 return keyword
     return None
