@@ -1,0 +1,49 @@
+[
+  {
+    "case_id": "RC-001",
+    "message": "有没有适合我的前端工作",
+    "context": {},
+    "expected_intent": "search_jobs",
+    "llm_intent": "search_jobs"
+  },
+  {
+    "case_id": "RC-002",
+    "message": "帮我物色几个前端开发的坑位",
+    "context": {},
+    "expected_intent": "search_jobs",
+    "llm_intent": "search_jobs"
+  },
+  {
+    "case_id": "RC-003",
+    "message": "这波候选人里谁最值得先聊",
+    "context": {"task_id": "TASK-RC-001"},
+    "expected_intent": "query_rankings",
+    "llm_intent": "query_rankings"
+  },
+  {
+    "case_id": "RC-004",
+    "message": "帮我把刚传上来的材料统一过一下",
+    "context": {
+      "job_id": "JOB-RC-001",
+      "batch_code": "BATCH-RC-001",
+      "job_version_no": 1,
+      "weight_profile_id": "weights-v1"
+    },
+    "expected_intent": "start_screening",
+    "llm_intent": "start_screening"
+  },
+  {
+    "case_id": "RC-005",
+    "message": "这份履历适合我们吗",
+    "context": {"task_id": "TASK-RC-001", "candidate_code": "CAND-RC-001"},
+    "expected_intent": "explain_candidate",
+    "llm_intent": "explain_candidate"
+  },
+  {
+    "case_id": "RC-006",
+    "message": "有没有适合我的后端工作",
+    "context": {},
+    "expected_intent": "search_jobs",
+    "llm_intent": "search_jobs"
+  }
+]
