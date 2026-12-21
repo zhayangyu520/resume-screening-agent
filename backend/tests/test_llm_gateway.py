@@ -5,12 +5,18 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
+import openai
+import pytest
+
 from app.core.config import settings
+from app.services import llm_gateway as llm_gateway_module
 from app.services.llm_gateway import (
     LLMUsage,
     OpenAICompatibleJSONClient,
     clear_default_llm_client_cache,
     get_default_llm_client,
+    warm_default_llm_client,
 )
 
 
@@ -63,3 +69,97 @@ def test_default_llm_client_is_cached(monkeypatch) -> None:
         assert first is second
     finally:
         clear_default_llm_client_cache()
+def _flaky_openai_client(
+    content: str,
+    usage: Any,
+    exceptions: list[Exception],
+) -> tuple[Any, list[int]]:
+    calls: list[int] = []
+
+    class Completions:
+        def create(self, **kwargs):
+            calls.append(1)
+            if len(calls) <= len(exceptions):
+                raise exceptions[len(calls) - 1]
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=content))],
+                usage=usage,
+            )
+
+    return SimpleNamespace(chat=SimpleNamespace(completions=Completions())), calls
+
+
+def test_transport_timeout_is_retried_once_without_sdk_hidden_retry() -> None:
+    """APITimeoutError 应按显式预算重试一次，并保留第二次成功的 usage。"""
+
+    request = httpx.Request("POST", "https://example.invalid")
+    timeout_error = openai.APITimeoutError(request=request)
+    fake, calls = _flaky_openai_client(
+        '{"intent":"search_jobs","confidence":0.9}',
+        SimpleNamespace(prompt_tokens=10, completion_tokens=5, total_tokens=15),
+        [timeout_error],
+    )
+    client = OpenAICompatibleJSONClient(
+        base_url="https://example.invalid",
+        api_key="test-key",
+        model="test-model",
+        max_retries=1,
+        retry_backoff_seconds=0,
+        client=fake,
+    )
+    content, usage = client.complete_json_with_usage(
+        system_prompt="system",
+        user_prompt="user",
+    )
+    assert content == '{"intent":"search_jobs","confidence":0.9}'
+    assert usage == LLMUsage(prompt_tokens=10, completion_tokens=5, total_tokens=15)
+    assert len(calls) == 2
+
+
+def test_non_retryable_error_is_not_retried() -> None:
+    """非法参数/业务错误不属于传输瞬态，不能自动重试。"""
+
+    fake, calls = _flaky_openai_client(
+        '{"ok":true}',
+        None,
+        [ValueError("bad request")],
+    )
+    client = OpenAICompatibleJSONClient(
+        base_url="https://example.invalid",
+        api_key="test-key",
+        model="test-model",
+        max_retries=1,
+        retry_backoff_seconds=0,
+        client=fake,
+    )
+    with pytest.raises(llm_gateway_module.LLMClientError):
+        client.complete_json_with_usage(system_prompt="system", user_prompt="user")
+    assert len(calls) == 1
+
+
+def test_usage_estimated_cost_uses_configurable_per_million_rates() -> None:
+    """成本公式按输入/输出百万 Token 费率计算，默认费率为 0。"""
+
+    usage = LLMUsage(prompt_tokens=1_000_000, completion_tokens=500_000, total_tokens=1_500_000)
+    assert usage.estimated_cost(2.0, 4.0) == 4.0
+    assert usage.estimated_cost() == 0.0
+
+
+def test_warm_default_llm_client_only_builds_in_real_mode(monkeypatch) -> None:
+    """启动预热只构造客户端连接池，mock 模式不发请求也不构建客户端。"""
+
+    calls = 0
+
+    def fake_get(config):
+        nonlocal calls
+        calls += 1
+        return object()
+
+    monkeypatch.setattr(llm_gateway_module, "get_default_llm_client", fake_get)
+    monkeypatch.setattr(settings, "llm_mode", "real")
+    assert warm_default_llm_client(settings) is not None
+    assert calls == 1
+
+    monkeypatch.setattr(settings, "llm_mode", "mock")
+    assert warm_default_llm_client(settings) is None
+    assert calls == 1

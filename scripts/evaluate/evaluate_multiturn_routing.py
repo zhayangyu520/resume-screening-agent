@@ -6,6 +6,7 @@ import argparse
 import csv
 import hashlib
 import json
+import math
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -18,6 +19,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 from app.agent.graph import INTENT_TOOL_MAP, classify_intent  # noqa: E402
 from app.core.config import settings  # noqa: E402
+from app.services.llm_gateway import warm_default_llm_client  # noqa: E402
 
 
 def _git_commit() -> str:
@@ -72,12 +74,12 @@ def _ratio(numerator: int, denominator: int) -> float:
     return round(numerator / denominator, 4) if denominator else 0.0
 
 
-def _p95(values: list[float]) -> float:
+def _percentile(values: list[float], percentile: float) -> float:
     if not values:
         return 0.0
     ordered = sorted(values)
-    index = max(0, min(len(ordered) - 1, int(0.95 * len(ordered) + 0.999999) - 1))
-    return round(ordered[index], 4)
+    rank = max(1, math.ceil(percentile / 100 * len(ordered)))
+    return round(ordered[min(len(ordered) - 1, rank - 1)], 4)
 
 
 def _scripted_router(turn_map: dict[str, dict[str, Any]]):
@@ -202,10 +204,18 @@ def _compute_metrics(sequences: list[dict[str, Any]]) -> dict[str, Any]:
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "total_tokens": total_tokens,
+            "estimated_cost": round(
+                (prompt_tokens / 1_000_000) * settings.llm_input_cost_per_million
+                + (completion_tokens / 1_000_000) * settings.llm_output_cost_per_million,
+                8,
+            ),
         },
         "classification_latency_ms": {
             "mean": round(sum(latencies) / len(latencies), 4) if latencies else 0.0,
-            "p95": _p95(latencies),
+            "p50": _percentile(latencies, 50),
+            "p95": _percentile(latencies, 95),
+            "p99": _percentile(latencies, 99),
+            "max": round(max(latencies), 4) if latencies else 0.0,
         },
         "failures": [item for item in turns if not item["passed"]],
     }
@@ -271,7 +281,10 @@ def _write_reports(report: dict[str, Any], output_dir: Path, prefix: str) -> dic
         f"- 模型调用次数：{metrics['model_calls']}",
         f"- Token Usage：{json.dumps(metrics['token_usage'], ensure_ascii=False)}",
         f"- 分类耗时：平均 {metrics['classification_latency_ms']['mean']} ms / "
-        f"P95 {metrics['classification_latency_ms']['p95']} ms",
+        f"P50 {metrics['classification_latency_ms']['p50']} ms / "
+        f"P95 {metrics['classification_latency_ms']['p95']} ms / "
+        f"P99 {metrics['classification_latency_ms']['p99']} ms / "
+        f"Max {metrics['classification_latency_ms']['max']} ms",
         "",
         "| 序列 | 轮次 | 期望意图 | 实际意图 | 路由来源 | 通过 |",
         "|---|---|---|---|---|---:|",
@@ -320,6 +333,8 @@ def main() -> None:
         llm_router = _scripted_router(turn_map)
 
     originals = _configure_mode(args.mode)
+    if args.mode == "full" and args.llm_provider == "real":
+        warm_default_llm_client(settings)
     # 预热语义向量，避免首个轮次承担初始化抖动。
     classify_intent(
         {
@@ -347,6 +362,10 @@ def main() -> None:
             "mode": args.mode,
             "llm_provider": args.llm_provider,
             "llm_mode": settings.llm_mode,
+            "llm_cost_rates": {
+                "input_per_million": settings.llm_input_cost_per_million,
+                "output_per_million": settings.llm_output_cost_per_million,
+            },
             "dataset_path": _dataset_path_label(args.cases),
             "dataset_hash": hashlib.sha256(dataset_bytes).hexdigest(),
         },

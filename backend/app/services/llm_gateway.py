@@ -4,12 +4,19 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Generic, Protocol, TypeVar
 
-from openai import OpenAI
+from openai import (
+    APIConnectionError,
+    APITimeoutError,
+    InternalServerError,
+    OpenAI,
+    RateLimitError,
+)
 from pydantic import ValidationError
 
 from app.core.config import Settings, settings
@@ -26,6 +33,21 @@ class LLMUsage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
+
+    def estimated_cost(
+        self,
+        input_cost_per_million_tokens: float = 0.0,
+        output_cost_per_million_tokens: float = 0.0,
+    ) -> float:
+        """按可配置的百万 Token 费率计算估算成本；未配置费率时返回 0。"""
+
+        input_cost = max(0.0, float(input_cost_per_million_tokens))
+        output_cost = max(0.0, float(output_cost_per_million_tokens))
+        return round(
+            (self.prompt_tokens / 1_000_000) * input_cost
+            + (self.completion_tokens / 1_000_000) * output_cost,
+            8,
+        )
 
 
 def _read_usage(response: Any) -> LLMUsage | None:
@@ -82,6 +104,24 @@ class StructuredOutputError(LLMClientError):
         self.last_raw_response = last_raw_response
 
 
+def _is_retryable_transport_exception(exc: Exception) -> bool:
+    """只重试网络、限流、5xx 和空响应；参数/权限错误不重试。"""
+
+    if isinstance(
+        exc,
+        (APITimeoutError, APIConnectionError, RateLimitError, InternalServerError),
+    ):
+        return True
+    status_code = getattr(exc, "status_code", None)
+    if isinstance(status_code, int) and (status_code == 429 or status_code >= 500):
+        return True
+    if isinstance(exc, LLMClientError) and any(
+        token in str(exc) for token in ("空响应", "响应结构不完整")
+    ):
+        return True
+    return False
+
+
 class OpenAICompatibleJSONClient:
     """DeepSeek/OpenAI 兼容的 Chat Completions JSON 客户端。"""
 
@@ -92,13 +132,18 @@ class OpenAICompatibleJSONClient:
         api_key: str,
         model: str,
         timeout_seconds: float = 45.0,
+        max_retries: int = 1,
+        retry_backoff_seconds: float = 0.5,
         client: Any | None = None,
     ) -> None:
         self.model = model
+        self.max_retries = max(0, min(3, int(max_retries)))
+        self.retry_backoff_seconds = max(0.0, float(retry_backoff_seconds))
         self._client = client or OpenAI(
             api_key=api_key,
             base_url=base_url,
             timeout=timeout_seconds,
+            max_retries=0,
         )
 
     def complete_json_with_usage(
@@ -107,27 +152,46 @@ class OpenAICompatibleJSONClient:
         system_prompt: str,
         user_prompt: str,
     ) -> tuple[str, LLMUsage | None]:
-        """调用 JSON 模式并返回文本和 usage，避免共享可变状态造成并发串用。"""
+        """显式调用 JSON 模式，按策略重试传输错误并返回 usage。"""
 
-        try:
-            response = self._client.chat.completions.create(
-                model=self.model,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                temperature=0,
-                response_format={"type": "json_object"},
-            )
-        except Exception as exc:
-            raise LLMClientError(f"模型请求失败：{type(exc).__name__}") from exc
-        try:
-            content = response.choices[0].message.content
-        except (AttributeError, IndexError, TypeError) as exc:
-            raise LLMClientError("模型响应结构不完整") from exc
-        if not isinstance(content, str) or not content.strip():
-            raise LLMClientError("模型返回了空响应")
-        return content, _read_usage(response)
+        attempts = self.max_retries + 1
+        last_error: Exception | None = None
+        for attempt in range(attempts):
+            try:
+                response = self._client.chat.completions.create(
+                    model=self.model,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    temperature=0,
+                    response_format={"type": "json_object"},
+                )
+                try:
+                    content = response.choices[0].message.content
+                except (AttributeError, IndexError, TypeError) as exc:
+                    raise LLMClientError("模型响应结构不完整") from exc
+                if not isinstance(content, str) or not content.strip():
+                    raise LLMClientError("模型返回了空响应")
+                return content, _read_usage(response)
+            except Exception as exc:
+                last_error = exc
+                retryable = _is_retryable_transport_exception(exc)
+                if retryable and attempt + 1 < attempts:
+                    logger.warning(
+                        "LLM 传输失败，准备重试 trace_id=%s attempt=%s error=%s",
+                        get_trace_id(),
+                        attempt + 1,
+                        type(exc).__name__,
+                    )
+                    if self.retry_backoff_seconds > 0:
+                        time.sleep(self.retry_backoff_seconds * (attempt + 1))
+                    continue
+                if isinstance(exc, LLMClientError):
+                    raise
+                raise LLMClientError(f"模型请求失败：{type(exc).__name__}") from exc
+        error_name = type(last_error).__name__ if last_error is not None else "unknown"
+        raise LLMClientError(f"模型请求重试耗尽：{error_name}")
 
     def complete_json(self, *, system_prompt: str, user_prompt: str) -> str:
         """兼容最小 LLMClient 协议，只返回原始文本。"""
@@ -139,19 +203,22 @@ class OpenAICompatibleJSONClient:
         return content
 
 
-
 @lru_cache(maxsize=4)
 def _get_cached_default_llm_client(
     base_url: str,
     api_key: str,
     model: str,
     timeout_seconds: float,
+    max_retries: int,
+    retry_backoff_seconds: float,
 ) -> OpenAICompatibleJSONClient:
     return OpenAICompatibleJSONClient(
         base_url=base_url,
         api_key=api_key,
         model=model,
         timeout_seconds=timeout_seconds,
+        max_retries=max_retries,
+        retry_backoff_seconds=retry_backoff_seconds,
     )
 
 
@@ -174,8 +241,22 @@ def get_default_llm_client(config: Settings | None = None) -> LLMClient | None:
         active.llm_api_key,
         active.llm_model,
         active.llm_request_timeout_seconds,
+        active.llm_max_retries,
+        active.llm_retry_backoff_seconds,
     )
 
+
+def warm_default_llm_client(config: Settings | None = None) -> LLMClient | None:
+    """在启动阶段预初始化客户端连接池；不发送付费模型请求。"""
+
+    active = config or settings
+    if active.llm_mode != "real":
+        return None
+    try:
+        return get_default_llm_client(active)
+    except LLMClientError as exc:
+        logger.warning("LLM 路由客户端预热失败: %s", type(exc).__name__)
+        return None
 
 
 def parse_json_object(raw: str) -> dict[str, Any]:

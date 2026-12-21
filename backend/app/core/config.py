@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = "deepseek-chat"
     llm_request_timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
+    llm_max_retries: int = Field(default=1, ge=0, le=3)
+    llm_retry_backoff_seconds: float = Field(default=0.5, ge=0.0, le=10.0)
+    llm_input_cost_per_million: float = Field(default=0.0, ge=0.0, le=10000.0)
+    llm_output_cost_per_million: float = Field(default=0.0, ge=0.0, le=10000.0)
 
     # Agent 只读工具瞬态故障最多自动重试次数；写操作和权限错误永不自动重试。
     agent_read_tool_max_retries: int = Field(default=1, ge=0, le=2)

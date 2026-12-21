@@ -16,11 +16,13 @@ from app.core.request_context import (
     set_trace_id,
 )
 from app.core.storage import ensure_bucket
+from app.services.llm_gateway import warm_default_llm_client
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     ensure_bucket()
+    warm_default_llm_client()
     yield
 
 
