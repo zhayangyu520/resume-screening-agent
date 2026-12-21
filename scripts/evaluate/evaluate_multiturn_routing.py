@@ -180,6 +180,7 @@ def _compute_metrics(sequences: list[dict[str, Any]]) -> dict[str, Any]:
     completion_tokens = 0
     total_tokens = 0
     model_calls = 0
+    llm_latencies: list[float] = []
     for item in turns:
         actual = item["actual"]
         source = actual["routing_source"]
@@ -189,6 +190,8 @@ def _compute_metrics(sequences: list[dict[str, Any]]) -> dict[str, Any]:
         completion_tokens += int(actual["completion_tokens"])
         total_tokens += int(actual["total_tokens"])
         model_calls += int(actual["model_calls"])
+        if int(actual["model_calls"]) > 0:
+            llm_latencies.append(float(actual["latency_ms"]))
     return {
         "total_sequences": len(sequences),
         "passed_sequences": sum(1 for sequence in sequences if sequence["passed"]),
@@ -216,6 +219,16 @@ def _compute_metrics(sequences: list[dict[str, Any]]) -> dict[str, Any]:
             "p95": _percentile(latencies, 95),
             "p99": _percentile(latencies, 99),
             "max": round(max(latencies), 4) if latencies else 0.0,
+        },
+        "llm_latency_ms": {
+            "count": len(llm_latencies),
+            "mean": round(sum(llm_latencies) / len(llm_latencies), 4)
+            if llm_latencies
+            else 0.0,
+            "p50": _percentile(llm_latencies, 50),
+            "p95": _percentile(llm_latencies, 95),
+            "p99": _percentile(llm_latencies, 99),
+            "max": round(max(llm_latencies), 4) if llm_latencies else 0.0,
         },
         "failures": [item for item in turns if not item["passed"]],
     }
@@ -285,6 +298,11 @@ def _write_reports(report: dict[str, Any], output_dir: Path, prefix: str) -> dic
         f"P95 {metrics['classification_latency_ms']['p95']} ms / "
         f"P99 {metrics['classification_latency_ms']['p99']} ms / "
         f"Max {metrics['classification_latency_ms']['max']} ms",
+        f"- LLM 专属耗时：{metrics['llm_latency_ms']['count']} 次 / "
+        f"P50 {metrics['llm_latency_ms']['p50']} ms / "
+        f"P95 {metrics['llm_latency_ms']['p95']} ms / "
+        f"P99 {metrics['llm_latency_ms']['p99']} ms / "
+        f"Max {metrics['llm_latency_ms']['max']} ms",
         "",
         "| 序列 | 轮次 | 期望意图 | 实际意图 | 路由来源 | 通过 |",
         "|---|---|---|---|---|---:|",
@@ -313,6 +331,7 @@ def main() -> None:
         choices=["scripted", "real"],
         default="scripted",
     )
+    parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--output-dir", type=Path, default=ROOT / "evaluation" / "reports")
     parser.add_argument("--prefix", default="agent_multiturn_latest")
     args = parser.parse_args()
@@ -350,7 +369,17 @@ def main() -> None:
         }
     )
     try:
-        results = [_run_sequence(sequence, args.mode, llm_router) for sequence in sequences]
+        repeat = max(1, min(10, int(args.repeat)))
+        results = []
+        for round_index in range(repeat):
+            for sequence in sequences:
+                result = _run_sequence(sequence, args.mode, llm_router)
+                if repeat > 1:
+                    result["sequence_id"] = f"{result['sequence_id']}-R{round_index + 1}"
+                    result["name"] = f"{result['name']}（第{round_index + 1}轮）"
+                    for turn in result["turns"]:
+                        turn["sequence_id"] = result["sequence_id"]
+                results.append(result)
     finally:
         _restore_mode(originals)
     metrics = _compute_metrics(results)
@@ -360,6 +389,7 @@ def main() -> None:
             "run_at": datetime.now(UTC).isoformat(),
             "git_commit": _git_commit(),
             "mode": args.mode,
+            "repeat": repeat,
             "llm_provider": args.llm_provider,
             "llm_mode": settings.llm_mode,
             "llm_cost_rates": {
@@ -388,6 +418,7 @@ def main() -> None:
                 "model_calls": metrics["model_calls"],
                 "token_usage": metrics["token_usage"],
                 "classification_latency_ms": metrics["classification_latency_ms"],
+                "llm_latency_ms": metrics["llm_latency_ms"],
                 "llm_provider": args.llm_provider,
                 "llm_mode": settings.llm_mode,
                 "reports": paths,
