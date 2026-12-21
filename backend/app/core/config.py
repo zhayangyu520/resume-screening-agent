@@ -37,6 +37,14 @@ class Settings(BaseSettings):
     agent_read_tool_max_retries: int = Field(default=1, ge=0, le=2)
     agent_read_tool_retry_backoff_ms: int = Field(default=50, ge=0, le=1000)
 
+    # V5 三层意图路由：规则 -> 轻量语义 -> LLM 兜底。
+    agent_semantic_routing_enabled: bool = True
+    agent_semantic_threshold: float = Field(default=0.45, ge=0, le=1)
+    agent_semantic_margin: float = Field(default=0.08, ge=0, le=1)
+    agent_semantic_unknown_threshold: float = Field(default=0.35, ge=0, le=1)
+    agent_llm_routing_enabled: bool = True
+    agent_llm_confidence_threshold: float = Field(default=0.60, ge=0, le=1)
+
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://localhost:5173"]
     )

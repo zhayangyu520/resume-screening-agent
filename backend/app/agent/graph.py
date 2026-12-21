@@ -10,6 +10,14 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from app.agent.executors import execute_read_tool
+from app.agent.intent_router import (
+    IntentDecision,
+    build_default_llm_router,
+    infer_intent_from_context,
+    is_blocked_direct_write,
+    route_with_llm,
+    semantic_route,
+)
 from app.agent.tool_resilience import (
     classify_tool_exception,
     is_retryable_result,
@@ -50,6 +58,10 @@ class AgentGraphState(TypedDict, total=False):
     on_tool_start: Any
     on_tool_complete: Any
     tool_invocation_id: int | None
+    llm_router: Any
+    routing_source: str
+    routing_score: float
+    routing_latency_ms: float
 
 
 def _codes(pattern: re.Pattern[str], message: str) -> list[str]:
@@ -420,19 +432,56 @@ def _intent_scores(
 
 
 def classify_intent(state: AgentGraphState) -> dict[str, Any]:
-    """用表驱动规则评分选择唯一意图，再由固定映射得到高层业务工具。"""
+    """三层意图路由：规则优先，语义向量分流，LLM 结构化兜底。"""
 
+    started = perf_counter()
     message = str(state.get("message") or "").strip()
     context = state.get("context") or {}
     lower = message.lower()
     scores = _intent_scores(message, lower, context)
     best_intent = max(scores, key=lambda intent: scores[intent])
     best_score = scores[best_intent]
-    if best_score < 6:
-        best_intent = AgentIntent.UNKNOWN
+
+    decision: IntentDecision | None = None
+    if best_score >= 6:
+        decision = IntentDecision(
+            intent=best_intent,
+            source="rule",
+            score=float(best_score),
+            confidence=min(1.0, best_score / 12.0),
+        )
+    elif is_blocked_direct_write(message):
+        decision = IntentDecision(intent=AgentIntent.UNKNOWN, source="guardrail")
+    else:
+        decision = infer_intent_from_context(message, context)
+        if decision is None and settings.agent_semantic_routing_enabled:
+            decision = semantic_route(
+                message,
+                threshold=settings.agent_semantic_threshold,
+                margin=settings.agent_semantic_margin,
+                unknown_threshold=settings.agent_semantic_unknown_threshold,
+            )
+        if decision is None and settings.agent_llm_routing_enabled:
+            router = state.get("llm_router")
+            if not callable(router):
+                router = build_default_llm_router(settings)
+            if callable(router):
+                decision = route_with_llm(
+                    router,
+                    message,
+                    context,
+                    confidence_threshold=settings.agent_llm_confidence_threshold,
+                )
+
+    if decision is None:
+        decision = IntentDecision(intent=AgentIntent.UNKNOWN, source="unknown")
+    latency_ms = round((perf_counter() - started) * 1000, 4)
     return {
-        "intent": best_intent.value,
-        "tool_name": INTENT_TOOL_MAP[best_intent],
+        "intent": decision.intent.value,
+        "tool_name": INTENT_TOOL_MAP[decision.intent],
+        "routing_source": decision.source,
+        "routing_score": round(float(decision.score), 6),
+        "routing_latency_ms": latency_ms,
         "step_count": int(state.get("step_count") or 0) + 1,
     }
 
