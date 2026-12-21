@@ -11,7 +11,7 @@
 
 ### 1.1 LLM 客户端复用与超时
 
-- `llm_gateway.py` 增加 OpenAI-compatible 客户端缓存（按 base_url、key 摘要、model、timeout 复用，最多缓存 4 个配置）；
+- `llm_gateway.py` 增加 OpenAI-compatible 客户端缓存（按 base_url、API Key、model、timeout 缓存，最多缓存 4 个配置；仅驻留进程内存，不落盘）；
 - 新增 `LLM_REQUEST_TIMEOUT_SECONDS=15`，默认请求超时 15 秒；
 - 每次请求的 `usage` 通过 `complete_json_with_usage()` 返回，原有 `complete_json()` 保持兼容。
 
