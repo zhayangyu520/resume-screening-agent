@@ -1,0 +1,21 @@
+sequence_id,turn_id,message,passed,expected_intent,actual_intent,routing_source,latency_ms,prompt_tokens,completion_tokens,total_tokens,model_calls
+MT-001,MT-001-1,之前那批简历处理得怎么样了,True,get_task_status,get_task_status,semantic,0.4272,0,0,0,0
+MT-001,MT-001-2,把得分靠前的人给我列出来,True,query_rankings,query_rankings,semantic,0.3688,0,0,0,0
+MT-001,MT-001-3,继续,True,query_rankings,query_rankings,history,0.0703,0,0,0,0
+MT-001,MT-001-4,再解释一下,True,explain_candidate,explain_candidate,rule,0.0572,0,0,0,0
+MT-002,MT-002-1,搜索 Java 岗位,True,search_jobs,search_jobs,rule,0.059,0,0,0,0
+MT-002,MT-002-2,不是查排名，是解释一下这个候选人,True,explain_candidate,explain_candidate,rule,0.0545,0,0,0,0
+MT-002,MT-002-3,不要生成面试题，我要评语草稿,True,generate_comment_draft,generate_comment_draft,rule,0.0744,0,0,0,0
+MT-003,MT-003-1,帮我把这波简历过一遍,True,start_screening,start_screening,semantic,0.5295,0,0,0,0
+MT-003,MT-003-2,继续,True,unknown,unknown,write_followup_guard,0.0736,0,0,0,0
+MT-003,MT-003-3,那先看看得分靠前的人,True,query_rankings,query_rankings,semantic,0.3642,0,0,0,0
+MT-004,MT-004-1,之前那批简历处理得怎么样了,True,get_task_status,get_task_status,semantic,0.358,0,0,0,0
+MT-004,MT-004-2,先看前 3 名，再解释第一名,True,unknown,unknown,mixed_intent,0.0727,0,0,0,0
+MT-004,MT-004-3,那先只解释第一名,True,explain_candidate,explain_candidate,rule,0.0481,0,0,0,0
+MT-005,MT-005-1,把张三丰的简历档案调出来,True,get_candidate_detail,get_candidate_detail,semantic,0.5382,0,0,0,0
+MT-005,MT-005-2,帮我看看这个,True,unknown,unknown,semantic_unknown,0.6095,0,0,0,0
+MT-005,MT-005-3,那再看看得分靠前的人,True,query_rankings,query_rankings,semantic,0.6,0,0,0,0
+MT-006,MT-006-1,有没有适合我的前端工作,True,search_jobs,search_jobs,llm,14001.4819,608,44,652,1
+MT-006,MT-006-2,那这个岗位具体做什么,True,get_job,get_job,rule,0.1336,0,0,0,0
+MT-006,MT-006-3,帮我把刚传上来的材料统一过一下,True,start_screening,start_screening,llm,679.0044,767,72,839,1
+MT-006,MT-006-4,这份履历适合我们吗,True,explain_candidate,explain_candidate,llm,428.613,834,64,898,1
