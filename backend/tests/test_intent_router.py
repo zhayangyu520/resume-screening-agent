@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
+from app.agent import intent_router as intent_router_module
 from app.agent.graph import classify_intent
 from app.agent.intent_router import (
     build_default_llm_router,
@@ -186,3 +188,50 @@ def test_mock_mode_does_not_build_real_llm_router(monkeypatch) -> None:
 
     monkeypatch.setattr(settings, "llm_mode", "mock")
     assert build_default_llm_router(settings) is None
+class _FakeLLMClient:
+    def __init__(self, responses: list[str]) -> None:
+        self.responses = list(responses)
+        self.calls: list[tuple[str, str]] = []
+
+    def complete_json(self, *, system_prompt: str, user_prompt: str) -> str:
+        self.calls.append((system_prompt, user_prompt))
+        return self.responses.pop(0)
+
+
+def test_real_router_prompt_prefers_context_and_repairs_bad_json(monkeypatch) -> None:
+    """真实路由器应带上下文优先提示，并能修复一次坏 JSON 后成功返回。"""
+
+    fake_client = _FakeLLMClient(
+        [
+            "not-json",
+            json.dumps(
+                {
+                    "intent": "start_screening",
+                    "confidence": 0.91,
+                    "needs_clarification": False,
+                    "reason": "已有岗位和批次上下文",
+                },
+                ensure_ascii=False,
+            ),
+        ]
+    )
+    monkeypatch.setattr(
+        intent_router_module,
+        "get_default_llm_client",
+        lambda config: fake_client,
+    )
+    monkeypatch.setattr(settings, "llm_mode", "real")
+    monkeypatch.setattr(settings, "llm_api_key", "test-key")
+    router = build_default_llm_router(settings)
+    assert router is not None
+
+    decision = router(
+        "帮我把刚传上来的材料统一过一下",
+        {"job_id": "JOB-1", "batch_code": "BATCH-1"},
+    )
+    assert decision["intent"] == "start_screening"
+    assert decision["needs_clarification"] is False
+    assert len(fake_client.calls) == 2
+    assert "不要追问已经提供的信息" in fake_client.calls[0][0]
+    assert "start_screening" in fake_client.calls[0][0]
+    assert "JOB-1" in fake_client.calls[0][1]
