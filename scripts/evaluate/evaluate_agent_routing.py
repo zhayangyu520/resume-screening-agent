@@ -82,12 +82,10 @@ def _p95(values: list[float]) -> float:
     return round(ordered[index], 4)
 
 
-def _run_case(
-    case: dict[str, Any],
-    mode: str,
-    case_map: dict[str, dict[str, Any]],
-) -> dict[str, Any]:
-    def scripted_llm_router(message: str, context: dict[str, Any]) -> dict[str, Any]:
+def _scripted_router(case_map: dict[str, dict[str, Any]]):
+    """测试用假 LLM：只验证兜底接口和阈值，不代表真实模型能力。"""
+
+    def router(message: str, context: dict[str, Any]) -> dict[str, Any]:
         target = case_map.get(message) or {}
         if target.get("llm_intent"):
             return {
@@ -103,16 +101,24 @@ def _run_case(
             "reason": "scripted unknown",
         }
 
+    return router
+
+
+def _run_case(
+    case: dict[str, Any],
+    mode: str,
+    llm_router: Any | None = None,
+) -> dict[str, Any]:
     started = perf_counter()
-    result = classify_intent(
-        {
-            "message": case["message"],
-            "context": case.get("context") or {},
-            "user": None,
-            "step_count": 0,
-            "llm_router": scripted_llm_router,
-        }
-    )
+    state: dict[str, Any] = {
+        "message": case["message"],
+        "context": case.get("context") or {},
+        "user": None,
+        "step_count": 0,
+    }
+    if llm_router is not None:
+        state["llm_router"] = llm_router
+    result = classify_intent(state)
     latency_ms = round((perf_counter() - started) * 1000, 4)
     actual_intent = str(result.get("intent") or "unknown")
     actual_tool = result.get("tool_name")
@@ -247,12 +253,25 @@ def main() -> None:
         default=ROOT / "evaluation" / "agent_routing_cases.json",
     )
     parser.add_argument("--mode", choices=["rules", "semantic", "full"], default="full")
+    parser.add_argument(
+        "--llm-provider",
+        choices=["scripted", "real"],
+        default="scripted",
+    )
     parser.add_argument("--output-dir", type=Path, default=ROOT / "evaluation" / "reports")
     parser.add_argument("--prefix", default="agent_routing_latest")
     args = parser.parse_args()
 
     cases = json.loads(args.cases.read_text(encoding="utf-8"))
     case_map = {case["message"]: case for case in cases}
+    llm_router: Any | None = None
+    if args.mode == "full" and args.llm_provider == "real":
+        if settings.llm_mode != "real":
+            raise SystemExit("--llm-provider real 需要 LLM_MODE=real")
+        if not settings.llm_api_key.strip():
+            raise SystemExit("--llm-provider real 需要 LLM_API_KEY")
+    elif args.mode == "full":
+        llm_router = _scripted_router(case_map)
     originals = _configure_mode(args.mode)
     # 预热分词和语义向量，避免首个样本承担初始化抖动。
     classify_intent(
@@ -268,7 +287,7 @@ def main() -> None:
         }
     )
     try:
-        results = [_run_case(case, args.mode, case_map) for case in cases]
+        results = [_run_case(case, args.mode, llm_router) for case in cases]
     finally:
         _restore_mode(originals)
     metrics = _compute_metrics(results)
@@ -278,6 +297,8 @@ def main() -> None:
             "run_at": datetime.now(UTC).isoformat(),
             "git_commit": _git_commit(),
             "mode": args.mode,
+            "llm_provider": args.llm_provider,
+            "llm_mode": settings.llm_mode,
             "dataset_path": _dataset_path_label(args.cases),
             "dataset_hash": hashlib.sha256(dataset_bytes).hexdigest(),
         },
@@ -294,6 +315,8 @@ def main() -> None:
                 "overall_accuracy": metrics["overall_accuracy"],
                 "intent_accuracy": metrics["intent_accuracy"],
                 "tool_selection_accuracy": metrics["tool_selection_accuracy"],
+                "llm_provider": args.llm_provider,
+                "llm_mode": settings.llm_mode,
                 "routing_source_counts": metrics["routing_source_counts"],
                 "classification_latency_ms": metrics["classification_latency_ms"],
                 "reports": paths,
