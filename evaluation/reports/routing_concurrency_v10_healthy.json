@@ -1,0 +1,139 @@
+{
+  "metadata": {
+    "run_at": "2026-12-21T12:50:21.828554+00:00",
+    "git_commit": "88d1e3f",
+    "llm_provider": "scripted",
+    "llm_mode": "mock",
+    "delay_ms": 150,
+    "queue_timeout_ms": 50,
+    "simulate_failures": 0,
+    "dataset_path": "evaluation/routing_concurrency_cases.json",
+    "dataset_hash": "cf09d088af59c2ea6ecec3ef2bf452d8bc2b1a70065b60429302867e59c9fa21",
+    "cost_rates": {
+      "input_per_million": 0.0,
+      "output_per_million": 0.0
+    }
+  },
+  "metrics": {
+    "concurrency": 2,
+    "max_concurrency_limit": 2,
+    "max_concurrent_tasks": 2,
+    "max_in_flight_llm": 2,
+    "total_cases": 6,
+    "correct_cases": 6,
+    "passed_cases": 6,
+    "overall_accuracy": 1.0,
+    "routing_source_counts": {
+      "llm": 6
+    },
+    "model_calls": 0,
+    "token_usage": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "total_tokens": 0,
+      "estimated_cost": 0.0
+    },
+    "latency_ms": {
+      "count": 6,
+      "mean": 151.822,
+      "p50": 150.8841,
+      "p95": 156.7777,
+      "p99": 156.7777,
+      "max": 156.7777
+    },
+    "wall_ms": 460.4262,
+    "throughput_cases_per_second": 13.0314
+  },
+  "cases": [
+    {
+      "case_id": "RC-001",
+      "message": "有没有适合我的前端工作",
+      "expected_intent": "search_jobs",
+      "actual_intent": "search_jobs",
+      "routing_source": "llm",
+      "tool_name": "search_jobs",
+      "latency_ms": 156.7777,
+      "model_calls": 0,
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "total_tokens": 0,
+      "intent_correct": true,
+      "passed": true
+    },
+    {
+      "case_id": "RC-002",
+      "message": "帮我物色几个前端开发的坑位",
+      "expected_intent": "search_jobs",
+      "actual_intent": "search_jobs",
+      "routing_source": "llm",
+      "tool_name": "search_jobs",
+      "latency_ms": 150.9706,
+      "model_calls": 0,
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "total_tokens": 0,
+      "intent_correct": true,
+      "passed": true
+    },
+    {
+      "case_id": "RC-003",
+      "message": "这波候选人里谁最值得先聊",
+      "expected_intent": "query_rankings",
+      "actual_intent": "query_rankings",
+      "routing_source": "llm",
+      "tool_name": "get_rankings",
+      "latency_ms": 150.8841,
+      "model_calls": 0,
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "total_tokens": 0,
+      "intent_correct": true,
+      "passed": true
+    },
+    {
+      "case_id": "RC-004",
+      "message": "帮我把刚传上来的材料统一过一下",
+      "expected_intent": "start_screening",
+      "actual_intent": "start_screening",
+      "routing_source": "llm",
+      "tool_name": "start_screening",
+      "latency_ms": 150.8916,
+      "model_calls": 0,
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "total_tokens": 0,
+      "intent_correct": true,
+      "passed": true
+    },
+    {
+      "case_id": "RC-005",
+      "message": "这份履历适合我们吗",
+      "expected_intent": "explain_candidate",
+      "actual_intent": "explain_candidate",
+      "routing_source": "llm",
+      "tool_name": "explain_candidate",
+      "latency_ms": 150.8218,
+      "model_calls": 0,
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "total_tokens": 0,
+      "intent_correct": true,
+      "passed": true
+    },
+    {
+      "case_id": "RC-006",
+      "message": "有没有适合我的后端工作",
+      "expected_intent": "search_jobs",
+      "actual_intent": "search_jobs",
+      "routing_source": "llm",
+      "tool_name": "search_jobs",
+      "latency_ms": 150.5863,
+      "model_calls": 0,
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "total_tokens": 0,
+      "intent_correct": true,
+      "passed": true
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+case_id,message,expected_intent,actual_intent,routing_source,latency_ms,model_calls,total_tokens,passed
+RC-001,有没有适合我的前端工作,search_jobs,search_jobs,llm,156.7777,0,0,True
+RC-002,帮我物色几个前端开发的坑位,search_jobs,search_jobs,llm,150.9706,0,0,True
+RC-003,这波候选人里谁最值得先聊,query_rankings,query_rankings,llm,150.8841,0,0,True
+RC-004,帮我把刚传上来的材料统一过一下,start_screening,start_screening,llm,150.8916,0,0,True
+RC-005,这份履历适合我们吗,explain_candidate,explain_candidate,llm,150.8218,0,0,True
+RC-006,有没有适合我的后端工作,search_jobs,search_jobs,llm,150.5863,0,0,True
