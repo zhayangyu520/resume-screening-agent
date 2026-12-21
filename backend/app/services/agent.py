@@ -282,6 +282,25 @@ def process_agent_message(
     thread = get_owned_agent_thread(db, thread_code, current_user.id)
     context = _merge_context(db, thread, payload)
 
+    history_rows = list(
+        db.scalars(
+            select(AgentMessage)
+            .where(AgentMessage.thread_id == thread.id)
+            .order_by(AgentMessage.id.desc())
+            .limit(6)
+        )
+    )
+    conversation_history = [
+        {
+            "role": row.role,
+            "content": row.content[:300],
+            "intent": row.intent,
+            "tool_name": row.tool_name,
+        }
+        for row in reversed(history_rows)
+    ]
+
+
     db.add(AgentMessage(thread_id=thread.id, role="user", content=payload.message))
     db.flush()
 
@@ -381,6 +400,7 @@ def process_agent_message(
         {
             "message": payload.message,
             "context": context,
+            "conversation_history": conversation_history,
             "step_count": 0,
             "tool_call_count": 0,
             "db": db,

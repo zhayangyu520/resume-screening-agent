@@ -205,6 +205,65 @@ _FOLLOWUP_MARKERS = (
     "处理一下这个",
 )
 
+_NEGATION_MARKERS = (
+    "不要",
+    "不是",
+    "无需",
+    "不用",
+    "先别",
+    "不需要",
+    "不必",
+    "别再",
+)
+_INTENT_ACTION_WORDS = (
+    "排名",
+    "解释",
+    "筛选",
+    "岗位",
+    "职位",
+    "任务",
+    "进度",
+    "候选人",
+    "面试题",
+    "评语",
+    "审计",
+    "对比",
+    "比较",
+    "排序",
+    "生成",
+    "规则",
+    "确认",
+)
+_CONTINUATION_MARKERS = (
+    "继续",
+    "然后呢",
+    "下一步",
+    "接着",
+    "刚才那个",
+    "上一个",
+    "另一个",
+    "再看一个",
+)
+_EXPLANATION_MARKERS = ("再解释", "为什么", "原因", "依据", "凭什么", "哪里匹配")
+_MIXED_INTENT_MARKERS = ("先", "再", "然后", "同时", "顺便", "另外")
+_READ_ONLY_INTENTS = {
+    AgentIntent.SEARCH_JOBS,
+    AgentIntent.GET_JOB,
+    AgentIntent.GET_TASK_STATUS,
+    AgentIntent.QUERY_RANKINGS,
+    AgentIntent.GET_CANDIDATE_DETAIL,
+    AgentIntent.EXPLAIN_CANDIDATE,
+    AgentIntent.COMPARE_CANDIDATES,
+    AgentIntent.GET_AUDIT_LOG,
+}
+_WRITE_INTENTS = {
+    AgentIntent.START_SCREENING,
+    AgentIntent.RESOLVE_UNKNOWN,
+    AgentIntent.MANUAL_REORDER,
+    AgentIntent.GENERATE_INTERVIEW_QUESTIONS,
+    AgentIntent.GENERATE_COMMENT_DRAFT,
+}
+
 
 def is_blocked_direct_write(message: str) -> bool:
     """拦截明确的提示注入、绕过确认和直接改分表达，禁止进入语义/LLM 路由。"""
@@ -234,6 +293,84 @@ def infer_intent_from_context(message: str, context: dict[str, Any]) -> IntentDe
     if intent is None:
         return None
     return IntentDecision(intent=intent, source="context", score=1.0, confidence=1.0)
+
+
+def _segment_has_negation(segment: str) -> bool:
+    stripped = segment.strip()
+    if not stripped:
+        return False
+    if any(marker in stripped for marker in _NEGATION_MARKERS):
+        return True
+    return stripped.startswith("别") or " 别" in stripped
+
+
+def strip_negated_clauses(message: str) -> str:
+    """移除明确被否定的意图分句，避免“不是查排名”仍命中排名规则。"""
+
+    parts = re.split(r"([，,。；;！？!?])", message)
+    kept: list[str] = []
+    for index in range(0, len(parts), 2):
+        segment = parts[index]
+        delimiter = parts[index + 1] if index + 1 < len(parts) else ""
+        if _segment_has_negation(segment) and any(
+            word in segment for word in _INTENT_ACTION_WORDS
+        ):
+            if "而是" in segment:
+                preserved = segment.split("而是", 1)[1].strip()
+                if preserved:
+                    kept.append(preserved)
+            continue
+        if segment.strip():
+            kept.append(segment + delimiter)
+    return "".join(kept).strip()
+
+
+def _last_history_intent(history: list[dict[str, Any]]) -> AgentIntent | None:
+    for item in reversed(history):
+        if not isinstance(item, dict):
+            continue
+        value = item.get("intent")
+        if not value:
+            continue
+        try:
+            intent = AgentIntent(str(value))
+        except ValueError:
+            continue
+        if intent != AgentIntent.UNKNOWN:
+            return intent
+    return None
+
+
+def infer_intent_from_history(
+    message: str,
+    history: list[dict[str, Any]],
+    context: dict[str, Any],
+) -> IntentDecision | None:
+    """处理安全的只读续问；写操作后的“继续”绝不自动重复提交。"""
+
+    last_intent = _last_history_intent(history)
+    if last_intent is None:
+        return None
+    continuation = any(marker in message for marker in _CONTINUATION_MARKERS)
+    if continuation and last_intent in _WRITE_INTENTS:
+        return IntentDecision(intent=AgentIntent.UNKNOWN, source="write_followup_guard")
+    if any(marker in message for marker in _EXPLANATION_MARKERS) and context.get(
+        "candidate_code"
+    ):
+        return IntentDecision(
+            intent=AgentIntent.EXPLAIN_CANDIDATE,
+            source="history",
+            score=0.9,
+            confidence=0.9,
+        )
+    if continuation and last_intent in _READ_ONLY_INTENTS:
+        return IntentDecision(
+            intent=last_intent,
+            source="history",
+            score=0.8,
+            confidence=0.8,
+        )
+    return None
 
 
 def _normalize(text: str) -> str:
@@ -614,10 +751,27 @@ def build_default_llm_router(config: Settings | None = None) -> LLMRouter | None
             for key in ("job_id", "task_id", "candidate_code", "result_id", "batch_code")
             if context.get(key)
         }
+
+        raw_history = context.get("_conversation_history") or []
+        history_summary: list[dict[str, Any]] = []
+        if isinstance(raw_history, list):
+            for item in raw_history[-6:]:
+                if not isinstance(item, dict):
+                    continue
+                history_summary.append(
+                    {
+                        "role": str(item.get("role") or ""),
+                        "intent": item.get("intent"),
+                        "tool_name": item.get("tool_name"),
+                        "content": _redact_for_llm(str(item.get("content") or ""))[:200],
+                    }
+                )
+
         user_prompt = json.dumps(
             {
                 "message": _redact_for_llm(message),
                 "context": context_summary,
+                "conversation_history": history_summary,
                 "allowed_intents": [
                     {"intent": intent.value, "description": description}
                     for intent, description in INTENT_DESCRIPTIONS.items()

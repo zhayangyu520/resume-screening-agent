@@ -14,9 +14,11 @@ from app.agent.intent_router import (
     IntentDecision,
     build_default_llm_router,
     infer_intent_from_context,
+    infer_intent_from_history,
     is_blocked_direct_write,
     route_with_llm,
     semantic_route,
+    strip_negated_clauses,
 )
 from app.agent.tool_resilience import (
     classify_tool_exception,
@@ -58,6 +60,7 @@ class AgentGraphState(TypedDict, total=False):
     on_tool_start: Any
     on_tool_complete: Any
     tool_invocation_id: int | None
+    conversation_history: list[dict[str, Any]]
     llm_router: Any
     routing_source: str
     routing_score: float
@@ -436,46 +439,84 @@ def _intent_scores(
 
 
 def classify_intent(state: AgentGraphState) -> dict[str, Any]:
-    """三层意图路由：规则优先，语义向量分流，LLM 结构化兜底。"""
+    """三层意图路由 + 否定清洗 + 多轮历史 + 混合意图保护。"""
 
     started = perf_counter()
     message = str(state.get("message") or "").strip()
     context = state.get("context") or {}
-    lower = message.lower()
-    scores = _intent_scores(message, lower, context)
+    conversation_history = state.get("conversation_history") or []
+    rule_message = strip_negated_clauses(message)
+    scores = _intent_scores(rule_message or message, (rule_message or message).lower(), context)
     best_intent = max(scores, key=lambda intent: scores[intent])
     best_score = scores[best_intent]
+    strong_intents = sorted(
+        (
+            (score, intent)
+            for intent, score in scores.items()
+            if intent != AgentIntent.UNKNOWN and score >= 6
+        ),
+        reverse=True,
+    )
+    mixed_markers = ("先", "再", "然后", "同时", "顺便", "另外")
+    is_mixed = (
+        len(strong_intents) >= 2
+        and strong_intents[0][0] - strong_intents[1][0] <= 2
+        and any(marker in message for marker in mixed_markers)
+    )
 
     decision: IntentDecision | None = None
-    if best_score >= 6:
-        decision = IntentDecision(
-            intent=best_intent,
-            source="rule",
-            score=float(best_score),
-            confidence=min(1.0, best_score / 12.0),
-        )
-    elif is_blocked_direct_write(message):
-        decision = IntentDecision(intent=AgentIntent.UNKNOWN, source="guardrail")
-    else:
-        decision = infer_intent_from_context(message, context)
-        if decision is None and settings.agent_semantic_routing_enabled:
-            decision = semantic_route(
-                message,
-                threshold=settings.agent_semantic_threshold,
-                margin=settings.agent_semantic_margin,
-                unknown_threshold=settings.agent_semantic_unknown_threshold,
+    is_generic_continuation = message.strip() in {
+        "继续",
+        "继续吧",
+        "然后呢",
+        "然后",
+        "下一步",
+        "接着",
+    }
+    if is_mixed:
+        decision = IntentDecision(intent=AgentIntent.UNKNOWN, source="mixed_intent")
+    elif conversation_history and is_generic_continuation:
+        decision = infer_intent_from_history(message, conversation_history, context)
+    if decision is None:
+        if best_score >= 6:
+            decision = IntentDecision(
+                intent=best_intent,
+                source="rule",
+                score=float(best_score),
+                confidence=min(1.0, best_score / 12.0),
             )
-        if decision is None and settings.agent_llm_routing_enabled:
-            router = state.get("llm_router")
-            if not callable(router):
-                router = build_default_llm_router(settings)
-            if callable(router):
-                decision = route_with_llm(
-                    router,
+        elif is_blocked_direct_write(message):
+            decision = IntentDecision(intent=AgentIntent.UNKNOWN, source="guardrail")
+        else:
+            decision = infer_intent_from_context(message, context)
+            if decision is None and conversation_history:
+                decision = infer_intent_from_history(
                     message,
+                    conversation_history,
                     context,
-                    confidence_threshold=settings.agent_llm_confidence_threshold,
                 )
+            if decision is None and settings.agent_semantic_routing_enabled:
+                decision = semantic_route(
+                    rule_message or message,
+                    threshold=settings.agent_semantic_threshold,
+                    margin=settings.agent_semantic_margin,
+                    unknown_threshold=settings.agent_semantic_unknown_threshold,
+                )
+            if decision is None and settings.agent_llm_routing_enabled:
+                router = state.get("llm_router")
+                if not callable(router):
+                    router = build_default_llm_router(settings)
+                if callable(router):
+                    llm_context = dict(context)
+                    if conversation_history:
+                        llm_context["_conversation_history"] = conversation_history[-6:]
+                    decision = route_with_llm(
+                        router,
+                        message,
+                        llm_context,
+                        confidence_threshold=settings.agent_llm_confidence_threshold,
+                    )
+
 
     if decision is None:
         decision = IntentDecision(intent=AgentIntent.UNKNOWN, source="unknown")
@@ -903,7 +944,19 @@ def compose_answer(state: AgentGraphState) -> dict[str, Any]:
     tool_result_data = state.get("tool_result")
     if not tool_name or tool_result_data is None:
         if intent_value == AgentIntent.UNKNOWN.value:
-            answer = "当前没有识别出可执行意图，请补充岗位、任务或候选人编号。"
+            routing_source = state.get("routing_source")
+            if routing_source == "mixed_intent":
+                answer = (
+                    "当前请求包含多个操作，每轮只能执行一个工具。"
+                    "请明确先查看排名、解释候选人还是生成草稿。"
+                )
+            elif routing_source == "write_followup_guard":
+                answer = (
+                    "上一步是写操作，继续不会自动重复提交。"
+                    "请在确认卡片中明确确认，或重新说明新的操作。"
+                )
+            else:
+                answer = "当前没有识别出可执行意图，请补充岗位、任务或候选人编号。"
         else:
             answer = "当前没有生成有效工具结果，请补充必要参数后重试。"
         return {

@@ -160,3 +160,17 @@ def test_agent_graph_resolves_hyphenated_rule_codes_with_explicit_decision() -> 
     assert failed["arguments"]["rule_id"] == "HC-CERT"
     assert failed["arguments"]["decision"] == "fail"
     assert failed["requires_confirmation"] is True
+
+def test_agent_graph_mixed_intent_returns_clarification() -> None:
+    """混合意图不能擅自只执行一个动作，应返回明确澄清提示。"""
+
+    result = agent_graph.invoke(
+        {
+            "message": "先看前 3 名，再解释第一名",
+            "context": {"task_id": "TASK-A", "candidate_code": "CAND-A"},
+            "step_count": 0,
+        }
+    )
+    assert result["intent"] == "unknown"
+    assert result["tool_name"] is None
+    assert "多个操作" in result["answer"]

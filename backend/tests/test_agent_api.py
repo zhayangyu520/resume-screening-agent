@@ -1149,3 +1149,44 @@ def test_agent_transient_tool_failure_retries_and_persists_trace(
         )
     )
     assert len(audit_events) == 2
+
+def test_agent_continuation_uses_persisted_history(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+) -> None:
+    """同一线程的“继续”应从持久化消息历史继承上一步只读意图，而不是重猜上下文。"""
+
+    seeded = _seed_agent_data(db_session)
+    thread_id = _create_thread(client, recruiter_headers)
+
+    first = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={
+            "message": "把得分靠前的人给我列出来",
+            "context": {"task_id": seeded["task_code"]},
+        },
+    )
+    assert first.status_code == 200
+    assert first.json()["intent"] == "query_rankings"
+    assert seeded["candidate_code"] in first.json()["answer"]
+
+    second = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={"message": "继续", "context": {}},
+    )
+    assert second.status_code == 200
+    body = second.json()
+    assert body["intent"] == "query_rankings"
+    assert body["tool_name"] == "get_rankings"
+    assert seeded["candidate_code"] in body["answer"]
+
+    thread = db_session.scalar(select(AgentThread).where(AgentThread.thread_code == thread_id))
+    assert thread is not None
+    events = list_agent_events(db_session, thread.id)
+    agent_events = [event for event in events if event.event_type == "agent_message"]
+    assert agent_events
+    assert agent_events[-1].payload_json is not None
+    assert agent_events[-1].payload_json["routing_source"] == "history"

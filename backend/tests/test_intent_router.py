@@ -33,11 +33,13 @@ def _invoke(
     message: str,
     context: dict[str, Any] | None = None,
     llm_router=None,
+    conversation_history: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     return classify_intent(
         {
             "message": message,
             "context": context or {},
+            "conversation_history": conversation_history or [],
             "step_count": 0,
             "llm_router": llm_router,
         }
@@ -240,7 +242,13 @@ def test_real_router_prompt_prefers_context_and_repairs_bad_json(monkeypatch) ->
 
     decision = router(
         "帮我把刚传上来的材料统一过一下",
-        {"job_id": "JOB-1", "batch_code": "BATCH-1"},
+        {
+            "job_id": "JOB-1",
+            "batch_code": "BATCH-1",
+            "_conversation_history": [
+                {"role": "user", "content": "上次说的是前端岗位", "intent": None}
+            ],
+        },
     )
     assert decision["intent"] == "start_screening"
     assert decision["needs_clarification"] is False
@@ -248,6 +256,7 @@ def test_real_router_prompt_prefers_context_and_repairs_bad_json(monkeypatch) ->
     assert "不要追问已经提供的信息" in fake_client.calls[0][0]
     assert "start_screening" in fake_client.calls[0][0]
     assert "JOB-1" in fake_client.calls[0][1]
+    assert "上次说的是前端岗位" in fake_client.calls[0][1]
 class _UsageFakeLLMClient(_FakeLLMClient):
     def complete_json_with_usage(self, *, system_prompt: str, user_prompt: str):
         content = self.complete_json(system_prompt=system_prompt, user_prompt=user_prompt)
@@ -347,3 +356,92 @@ def test_circuit_breaker_opens_and_recovers_after_cooldown(monkeypatch) -> None:
     assert recovered.source == "llm"
     assert success_calls == 1
     assert breaker.is_open is False
+def test_negated_clauses_do_not_route_to_negated_intent() -> None:
+    """否定分句不能参与意图评分，应路由到后面的肯定意图。"""
+
+    first = _invoke(
+        "不是查排名，是解释一下这个候选人",
+        {"task_id": "TASK-1", "candidate_code": "CAND-1"},
+    )
+    assert first["intent"] == "explain_candidate"
+    assert first["routing_source"] == "rule"
+
+    second = _invoke(
+        "不要生成面试题，我要评语草稿",
+        {"task_id": "TASK-1", "candidate_code": "CAND-1", "result_id": "RESULT-1"},
+    )
+    assert second["intent"] == "generate_comment_draft"
+    assert second["routing_source"] == "rule"
+
+
+def test_short_continuation_reuses_last_read_only_intent() -> None:
+    """有会话历史时，“继续”应继承上一步只读意图，而不是按当前上下文重猜。"""
+
+    history = [
+        {"role": "user", "content": "把得分靠前的人给我列出来", "intent": None},
+        {
+            "role": "assistant",
+            "content": "已识别意图：query_rankings",
+            "intent": "query_rankings",
+            "tool_name": "get_rankings",
+        },
+    ]
+    result = _invoke("继续", {"task_id": "TASK-1"}, conversation_history=history)
+    assert result["intent"] == "query_rankings"
+    assert result["routing_source"] == "history"
+
+
+def test_write_continuation_is_blocked_to_prevent_duplicate_execution() -> None:
+    """上一步是写操作时，“继续”不允许自动重复发起写工具。"""
+
+    history = [
+        {
+            "role": "assistant",
+            "content": "已识别意图：start_screening",
+            "intent": "start_screening",
+            "tool_name": "start_screening",
+        }
+    ]
+    result = _invoke(
+        "继续",
+        {"job_id": "JOB-1", "batch_code": "BATCH-1"},
+        conversation_history=history,
+    )
+    assert result["intent"] == "unknown"
+    assert result["tool_name"] is None
+    assert result["routing_source"] == "write_followup_guard"
+
+
+def test_mixed_intent_returns_clarification_without_guessing() -> None:
+    """同一条消息包含两个动作时返回澄清而不是擅自只执行一个。"""
+
+    result = _invoke(
+        "先看前 3 名，再解释第一名",
+        {"task_id": "TASK-1", "candidate_code": "CAND-1"},
+    )
+    assert result["intent"] == "unknown"
+    assert result["routing_source"] == "mixed_intent"
+
+
+def test_llm_fallback_receives_conversation_history_context() -> None:
+    """进入 LLM 兜底时，路由上下文必须携带最近会话历史，供多轮指代判断。"""
+
+    captured: dict[str, Any] = {}
+
+    def router(message: str, context: dict[str, Any]) -> dict[str, Any]:
+        captured.update(context)
+        return {"intent": "search_jobs", "confidence": 0.93}
+
+    history = [
+        {"role": "user", "content": "上次想找前端岗位", "intent": None},
+        {"role": "assistant", "content": "已识别意图：search_jobs", "intent": "search_jobs"},
+    ]
+    result = _invoke(
+        "有没有适合我的前端工作",
+        {},
+        router,
+        conversation_history=history,
+    )
+    assert result["intent"] == "search_jobs"
+    assert result["routing_source"] == "llm"
+    assert captured["_conversation_history"][0]["content"] == "上次想找前端岗位"
