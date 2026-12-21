@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import re
+import time
 from time import perf_counter
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
 from app.agent.executors import execute_read_tool
+from app.agent.tool_resilience import (
+    classify_tool_exception,
+    is_retryable_result,
+    validation_error_code,
+)
 from app.agent.tools import TOOLS_BY_NAME
+from app.core.config import settings
 from app.schemas.contracts import AgentIntent, ToolResult, ToolStatus
 
 MAX_DECISION_STEPS = 8
@@ -579,8 +586,19 @@ def validate_arguments(state: AgentGraphState) -> dict[str, Any]:
     return {"validation_error": None}
 
 
+def _exhausted_transient_message(retry_count: int) -> str:
+    """生成瞬态故障最终失败提示，明确重试次数与无副作用。"""
+
+    if retry_count > 0:
+        return (
+            f"工具执行遇到临时故障，已自动重试 {retry_count} 次仍未成功，"
+            "请稍后重试；当前未修改任何数据。"
+        )
+    return "工具执行遇到临时故障，当前未自动重试，请稍后重试；当前未修改任何数据。"
+
+
 def execute_tool(state: AgentGraphState) -> dict[str, Any]:
-    """执行只读工具；写工具只返回人工确认要求，并通过回调记录真实轨迹。"""
+    """执行只读工具并按瞬态故障策略有限重试；写工具仍需人工确认。"""
 
     tool_name = state.get("tool_name")
     if not tool_name:
@@ -588,16 +606,16 @@ def execute_tool(state: AgentGraphState) -> dict[str, Any]:
 
     arguments = state.get("arguments") or {}
     task_id = str(arguments.get("task_id") or "") or None
-    tool_call_count = int(state.get("tool_call_count") or 0) + 1
+    current_tool_call_count = int(state.get("tool_call_count") or 0)
     on_start = state.get("on_tool_start")
     on_complete = state.get("on_tool_complete")
 
-    def start_invocation() -> int | None:
+    def start_attempt() -> int | None:
         if callable(on_start):
             return on_start(tool_name, arguments)
         return None
 
-    def finish_invocation(
+    def finish_attempt(
         invocation_id: int | None,
         result: ToolResult,
         duration_ms: int,
@@ -612,7 +630,7 @@ def execute_tool(state: AgentGraphState) -> dict[str, Any]:
     ) -> dict[str, Any]:
         return {
             "tool_result": result.model_dump(mode="json"),
-            "tool_call_count": tool_call_count,
+            "tool_call_count": current_tool_call_count,
             "tool_duration_ms": duration_ms,
             "tool_invocation_id": invocation_id,
         }
@@ -623,10 +641,11 @@ def execute_tool(state: AgentGraphState) -> dict[str, Any]:
             success=False,
             task_id=task_id,
             status=ToolStatus.FAILED,
+            error_code=validation_error_code(validation_error),
             message=validation_error,
         )
-        invocation_id = start_invocation()
-        finish_invocation(invocation_id, result, 0)
+        invocation_id = start_attempt()
+        finish_attempt(invocation_id, result, 0)
         return build_response(result, 0, invocation_id)
 
     tool = TOOLS_BY_NAME.get(tool_name)
@@ -638,8 +657,8 @@ def execute_tool(state: AgentGraphState) -> dict[str, Any]:
             requires_human_confirmation=True,
             message="该操作属于写操作，需要人工明确确认后才会执行；当前没有修改任何数据。",
         )
-        invocation_id = start_invocation()
-        finish_invocation(invocation_id, result, 0)
+        invocation_id = start_attempt()
+        finish_attempt(invocation_id, result, 0)
         return build_response(result, 0, invocation_id)
 
     db = state.get("db")
@@ -649,18 +668,87 @@ def execute_tool(state: AgentGraphState) -> dict[str, Any]:
             success=False,
             task_id=task_id,
             status=ToolStatus.FAILED,
-            message="当前 Agent 未连接业务数据库，无法执行查询工具。",
+            error_code="internal_error",
+            message="当前 Agent 未连接业务数据库，无法执行查询工具；当前未修改任何数据。",
         )
-        invocation_id = start_invocation()
-        finish_invocation(invocation_id, result, 0)
+        invocation_id = start_attempt()
+        finish_attempt(invocation_id, result, 0)
         return build_response(result, 0, invocation_id)
 
-    invocation_id = start_invocation()
-    started = perf_counter()
-    result = execute_read_tool(db, user, tool_name, arguments)
-    duration_ms = int((perf_counter() - started) * 1000)
-    finish_invocation(invocation_id, result, duration_ms)
-    return build_response(result, duration_ms, invocation_id)
+    max_retries = max(0, min(2, int(settings.agent_read_tool_max_retries)))
+    backoff_ms = max(0, min(1000, int(settings.agent_read_tool_retry_backoff_ms)))
+    backoff_seconds = backoff_ms / 1000.0
+    retries_done = 0
+    total_duration_ms = 0
+    attempt_invocation_id: int | None = None
+    attempt_result: ToolResult | None = None
+
+    while True:
+        current_tool_call_count += 1
+        attempt_invocation_id = start_attempt()
+        started = perf_counter()
+        try:
+            attempt_result = execute_read_tool(db, user, tool_name, arguments)
+        except Exception as exc:
+            failure = classify_tool_exception(exc)
+            attempt_result = ToolResult(
+                success=False,
+                task_id=task_id,
+                status=ToolStatus.FAILED,
+                error_code=failure.error_code,
+                message=failure.message,
+            )
+        duration_ms = int((perf_counter() - started) * 1000)
+        total_duration_ms += duration_ms
+        attempt_result = attempt_result.model_copy(update={"retry_count": retries_done})
+
+        if not attempt_result.success and is_retryable_result(attempt_result):
+            if retries_done >= max_retries:
+                attempt_result = attempt_result.model_copy(
+                    update={"message": _exhausted_transient_message(retries_done)}
+                )
+                finish_attempt(attempt_invocation_id, attempt_result, duration_ms)
+                break
+            if current_tool_call_count >= MAX_TOOL_CALLS:
+                attempt_result = attempt_result.model_copy(
+                    update={
+                        "error_code": "budget_exceeded",
+                        "message": (
+                            "工具执行遇到临时故障，但单会话工具调用次数达到上限，"
+                            "未继续自动重试；当前未修改任何数据。"
+                        ),
+                    }
+                )
+                finish_attempt(attempt_invocation_id, attempt_result, duration_ms)
+                break
+            finish_attempt(attempt_invocation_id, attempt_result, duration_ms)
+            retries_done += 1
+            rollback = getattr(db, "rollback", None)
+            if callable(rollback):
+                try:
+                    rollback()
+                except Exception:
+                    pass
+            if backoff_seconds > 0:
+                time.sleep(backoff_seconds)
+            continue
+
+        if not attempt_result.success and "未修改任何数据" not in attempt_result.message:
+            attempt_result = attempt_result.model_copy(
+                update={"message": f"{attempt_result.message} 当前未修改任何数据。"}
+            )
+        finish_attempt(attempt_invocation_id, attempt_result, duration_ms)
+        break
+
+    if attempt_result is None:
+        attempt_result = ToolResult(
+            success=False,
+            task_id=task_id,
+            status=ToolStatus.FAILED,
+            error_code="internal_error",
+            message="工具执行未产生结果，已安全停止；当前未修改任何数据。",
+        )
+    return build_response(attempt_result, total_duration_ms, attempt_invocation_id)
 
 
 def _format_number(value: Any, digits: int = 1) -> str:
@@ -775,6 +863,8 @@ def compose_answer(state: AgentGraphState) -> dict[str, Any]:
         )
     elif result.success:
         answer = _compose_success_answer(tool_name, result)
+        if result.retry_count > 0:
+            answer += f" 工具曾临时失败，已自动重试 {result.retry_count} 次后恢复。"
         if result.evidence_ids and "证据" not in answer:
             answer += f" 已关联 {len(result.evidence_ids)} 条原文证据。"
     else:

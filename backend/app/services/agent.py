@@ -250,6 +250,8 @@ def _mark_confirmation_unavailable(
                 {
                     "success": False,
                     "status": ToolStatus.FAILED.value,
+                    "error_code": "confirmation_unavailable",
+                    "retry_count": 0,
                     "message": message[:500],
                 }
             )
@@ -323,7 +325,7 @@ def process_agent_message(
         invocation.error_code = (
             None
             if result.status == ToolStatus.WAITING_CONFIRMATION or result.success
-            else "tool_failed"
+            else (result.error_code or "tool_failed")
         )
         if result.status == ToolStatus.SUCCESS:
             append_agent_event(
@@ -337,6 +339,7 @@ def process_agent_message(
                     "duration_ms": duration_ms,
                     "task_id": result.task_id,
                     "evidence_ids": result.evidence_ids[:20],
+                    "retry_count": result.retry_count,
                     "message": result.message[:500],
                 },
                 commit=False,
@@ -351,6 +354,8 @@ def process_agent_message(
                     "tool_name": invocation.tool_name,
                     "status": status_value,
                     "duration_ms": duration_ms,
+                    "error_code": invocation.error_code,
+                    "retry_count": result.retry_count,
                     "message": result.message[:500],
                 },
                 commit=False,
@@ -365,6 +370,8 @@ def process_agent_message(
                 "tool_name": invocation.tool_name,
                 "status": status_value,
                 "duration_ms": duration_ms,
+                "error_code": invocation.error_code,
+                "retry_count": result.retry_count,
             },
             commit=False,
         )

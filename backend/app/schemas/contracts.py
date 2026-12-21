@@ -483,6 +483,8 @@ class ToolResult(APIModel):
     evidence_ids: list[str] = Field(default_factory=list)
     audit_id: str | None = None
     requires_human_confirmation: bool = False
+    error_code: str | None = None
+    retry_count: int = Field(default=0, ge=0, le=2)
     message: str
 
 

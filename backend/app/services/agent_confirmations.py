@@ -143,6 +143,8 @@ def mask_tool_result(tool_result: dict[str, Any] | None) -> dict[str, Any] | Non
         "success": bool(tool_result.get("success")),
         "status": tool_result.get("status"),
         "task_id": tool_result.get("task_id"),
+        "error_code": tool_result.get("error_code"),
+        "retry_count": int(tool_result.get("retry_count") or 0),
         "message": str(tool_result.get("message") or "")[:500],
         "evidence_ids": list(evidence_ids)[:20],
         "data_keys": data_keys,

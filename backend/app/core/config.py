@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = "deepseek-chat"
 
+    # Agent 只读工具瞬态故障最多自动重试次数；写操作和权限错误永不自动重试。
+    agent_read_tool_max_retries: int = Field(default=1, ge=0, le=2)
+    agent_read_tool_retry_backoff_ms: int = Field(default=50, ge=0, le=1000)
+
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://localhost:5173"]
     )

@@ -67,6 +67,8 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      AGENT_READ_TOOL_MAX_RETRIES: ${AGENT_READ_TOOL_MAX_RETRIES:-1}
+      AGENT_READ_TOOL_RETRY_BACKOFF_MS: ${AGENT_READ_TOOL_RETRY_BACKOFF_MS:-50}
     ports:
       - "8000:8000"
     depends_on:

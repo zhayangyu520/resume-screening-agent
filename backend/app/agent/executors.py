@@ -52,7 +52,12 @@ def _success(
     )
 
 
-def _failure(message: str, *, task_id: str | None = None) -> ToolResult:
+def _failure(
+    message: str,
+    *,
+    task_id: str | None = None,
+    error_code: str = "business_error",
+) -> ToolResult:
     """构造失败的 ToolResult。"""
 
     return ToolResult(
@@ -61,6 +66,7 @@ def _failure(message: str, *, task_id: str | None = None) -> ToolResult:
         status=ToolStatus.FAILED,
         data=None,
         evidence_ids=[],
+        error_code=error_code,
         message=message,
     )
 
@@ -301,10 +307,10 @@ def execute_read_tool(
     }
     handler = handlers.get(tool_name)
     if handler is None:
-        return _failure(f"不支持的只读工具：{tool_name}")
+        return _failure(f"不支持的只读工具：{tool_name}", error_code="unsupported_tool")
     try:
         return handler()
     except (JobServiceError, TaskServiceError, CandidateServiceError, AuditServiceError) as exc:
         return _failure(getattr(exc, "message", str(exc)))
     except ValueError as exc:
-        return _failure(f"工具参数无效：{exc}")
+        return _failure(f"工具参数无效：{exc}", error_code="invalid_arguments")

@@ -9,6 +9,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.agent import graph as agent_graph_module
 from app.db.session import get_db
 from app.main import app
 from app.models import Base
@@ -1078,3 +1079,73 @@ def test_agent_resolves_recent_task_and_top_ranked_result(
     assert pending["arguments"]["result_id"] == f"RESULT-{result.id}"
     assert pending["arguments"]["candidate_code"] == CANDIDATE_CODE
     assert pending["arguments"]["count"] == 6
+def test_agent_transient_tool_failure_retries_and_persists_trace(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+    monkeypatch,
+) -> None:
+    """只读工具瞬态失败应重试一次，并在调用表、SSE 事件和审计中留下两段轨迹。"""
+
+    _seed_agent_data(db_session)
+    thread_id = _create_thread(client, recruiter_headers)
+    original_execute = agent_graph_module.execute_read_tool
+    calls = 0
+
+    def flaky_execute(db, user, tool_name, arguments):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise TimeoutError("模拟数据库连接超时")
+        return original_execute(db, user, tool_name, arguments)
+
+    monkeypatch.setattr(agent_graph_module, "execute_read_tool", flaky_execute)
+    monkeypatch.setattr(agent_graph_module.settings, "agent_read_tool_retry_backoff_ms", 0)
+
+    response = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={"message": "搜索 Java 岗位", "context": {}},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["intent"] == "search_jobs"
+    assert body["tool_name"] == "search_jobs"
+    assert "Java 后端工程师" in body["answer"]
+    assert "自动重试 1 次后恢复" in body["answer"]
+    assert calls == 2
+
+    thread = db_session.scalar(select(AgentThread).where(AgentThread.thread_code == thread_id))
+    assert thread is not None
+    db_session.expire_all()
+    invocations = list(
+        db_session.scalars(
+            select(ToolInvocation)
+            .where(ToolInvocation.thread_id == thread.id)
+            .order_by(ToolInvocation.id.asc())
+        )
+    )
+    assert len(invocations) == 2
+    assert invocations[0].status == "failed"
+    assert invocations[0].error_code == "transient_error"
+    assert invocations[0].result_masked_json is not None
+    assert invocations[0].result_masked_json["retry_count"] == 0
+    assert invocations[1].status == "success"
+    assert invocations[1].error_code is None
+    assert invocations[1].result_masked_json is not None
+    assert invocations[1].result_masked_json["retry_count"] == 1
+
+    events = list_agent_events(db_session, thread.id)
+    assert [event.event_type for event in events] == [
+        "tool_started",
+        "tool_failed",
+        "tool_started",
+        "tool_completed",
+        "agent_message",
+    ]
+    audit_events = list(
+        db_session.scalars(
+            select(AuditEvent).where(AuditEvent.action == "agent.tool_invoked")
+        )
+    )
+    assert len(audit_events) == 2
