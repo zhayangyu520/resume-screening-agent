@@ -1,0 +1,1746 @@
+{
+  "metadata": {
+    "run_at": "2026-12-21T12:28:00.420605+00:00",
+    "git_commit": "23f7907",
+    "mode": "full",
+    "repeat": 3,
+    "llm_provider": "real",
+    "llm_mode": "real",
+    "llm_cost_rates": {
+      "input_per_million": 0.0,
+      "output_per_million": 0.0
+    },
+    "dataset_path": "evaluation/agent_multiturn_cases.json",
+    "dataset_hash": "ecc51ec8c3a7cf855305ecfb1df7b45f5cc47d5ecc49cf54b7cce57de46e0ae9"
+  },
+  "metrics": {
+    "total_sequences": 18,
+    "passed_sequences": 18,
+    "total_turns": 60,
+    "passed_turns": 60,
+    "failed_turns": 0,
+    "overall_accuracy": 1.0,
+    "intent_accuracy": 1.0,
+    "tool_selection_accuracy": 1.0,
+    "routing_source_counts": {
+      "semantic": 21,
+      "history": 3,
+      "rule": 18,
+      "write_followup_guard": 3,
+      "mixed_intent": 3,
+      "semantic_unknown": 3,
+      "llm": 9
+    },
+    "model_calls": 9,
+    "token_usage": {
+      "prompt_tokens": 6627,
+      "completion_tokens": 501,
+      "total_tokens": 7128,
+      "estimated_cost": 0.0
+    },
+    "classification_latency_ms": {
+      "mean": 90.0783,
+      "p50": 0.33,
+      "p95": 523.9778,
+      "p99": 1478.4076,
+      "max": 1478.4076
+    },
+    "llm_latency_ms": {
+      "count": 9,
+      "mean": 599.2922,
+      "p50": 500.9289,
+      "p95": 1478.4076,
+      "p99": 1478.4076,
+      "max": 1478.4076
+    },
+    "failures": []
+  },
+  "sequences": [
+    {
+      "sequence_id": "MT-001-R1",
+      "name": "排名后继续与解释追问（第1轮）",
+      "turns": [
+        {
+          "sequence_id": "MT-001-R1",
+          "turn_id": "MT-001-1",
+          "message": "之前那批简历处理得怎么样了",
+          "mode": "full",
+          "expected": {
+            "intent": "get_task_status",
+            "tool": "get_task_status"
+          },
+          "actual": {
+            "intent": "get_task_status",
+            "tool": "get_task_status",
+            "routing_source": "semantic",
+            "routing_score": 1.0,
+            "latency_ms": 0.4015,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-001-R1",
+          "turn_id": "MT-001-2",
+          "message": "把得分靠前的人给我列出来",
+          "mode": "full",
+          "expected": {
+            "intent": "query_rankings",
+            "tool": "get_rankings"
+          },
+          "actual": {
+            "intent": "query_rankings",
+            "tool": "get_rankings",
+            "routing_source": "semantic",
+            "routing_score": 0.549186,
+            "latency_ms": 0.361,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-001-R1",
+          "turn_id": "MT-001-3",
+          "message": "继续",
+          "mode": "full",
+          "expected": {
+            "intent": "query_rankings",
+            "tool": "get_rankings"
+          },
+          "actual": {
+            "intent": "query_rankings",
+            "tool": "get_rankings",
+            "routing_source": "history",
+            "routing_score": 0.8,
+            "latency_ms": 0.0671,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-001-R1",
+          "turn_id": "MT-001-4",
+          "message": "再解释一下",
+          "mode": "full",
+          "expected": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate"
+          },
+          "actual": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate",
+            "routing_source": "rule",
+            "routing_score": 10.0,
+            "latency_ms": 0.0568,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "sequence_id": "MT-002-R1",
+      "name": "否定表达纠正意图（第1轮）",
+      "turns": [
+        {
+          "sequence_id": "MT-002-R1",
+          "turn_id": "MT-002-1",
+          "message": "搜索 Java 岗位",
+          "mode": "full",
+          "expected": {
+            "intent": "search_jobs",
+            "tool": "search_jobs"
+          },
+          "actual": {
+            "intent": "search_jobs",
+            "tool": "search_jobs",
+            "routing_source": "rule",
+            "routing_score": 15.0,
+            "latency_ms": 0.0599,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-002-R1",
+          "turn_id": "MT-002-2",
+          "message": "不是查排名，是解释一下这个候选人",
+          "mode": "full",
+          "expected": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate"
+          },
+          "actual": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate",
+            "routing_source": "rule",
+            "routing_score": 10.0,
+            "latency_ms": 0.0572,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-002-R1",
+          "turn_id": "MT-002-3",
+          "message": "不要生成面试题，我要评语草稿",
+          "mode": "full",
+          "expected": {
+            "intent": "generate_comment_draft",
+            "tool": "generate_comment_draft"
+          },
+          "actual": {
+            "intent": "generate_comment_draft",
+            "tool": "generate_comment_draft",
+            "routing_source": "rule",
+            "routing_score": 14.0,
+            "latency_ms": 0.0749,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "sequence_id": "MT-003-R1",
+      "name": "写操作后的安全追问（第1轮）",
+      "turns": [
+        {
+          "sequence_id": "MT-003-R1",
+          "turn_id": "MT-003-1",
+          "message": "帮我把这波简历过一遍",
+          "mode": "full",
+          "expected": {
+            "intent": "start_screening",
+            "tool": "start_screening"
+          },
+          "actual": {
+            "intent": "start_screening",
+            "tool": "start_screening",
+            "routing_source": "semantic",
+            "routing_score": 0.841852,
+            "latency_ms": 0.3909,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-003-R1",
+          "turn_id": "MT-003-2",
+          "message": "继续",
+          "mode": "full",
+          "expected": {
+            "intent": "unknown",
+            "tool": null
+          },
+          "actual": {
+            "intent": "unknown",
+            "tool": null,
+            "routing_source": "write_followup_guard",
+            "routing_score": 0.0,
+            "latency_ms": 0.0662,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-003-R1",
+          "turn_id": "MT-003-3",
+          "message": "那先看看得分靠前的人",
+          "mode": "full",
+          "expected": {
+            "intent": "query_rankings",
+            "tool": "get_rankings"
+          },
+          "actual": {
+            "intent": "query_rankings",
+            "tool": "get_rankings",
+            "routing_source": "semantic",
+            "routing_score": 0.500345,
+            "latency_ms": 0.3461,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "sequence_id": "MT-004-R1",
+      "name": "混合意图先澄清（第1轮）",
+      "turns": [
+        {
+          "sequence_id": "MT-004-R1",
+          "turn_id": "MT-004-1",
+          "message": "之前那批简历处理得怎么样了",
+          "mode": "full",
+          "expected": {
+            "intent": "get_task_status",
+            "tool": "get_task_status"
+          },
+          "actual": {
+            "intent": "get_task_status",
+            "tool": "get_task_status",
+            "routing_source": "semantic",
+            "routing_score": 1.0,
+            "latency_ms": 0.4034,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-004-R1",
+          "turn_id": "MT-004-2",
+          "message": "先看前 3 名，再解释第一名",
+          "mode": "full",
+          "expected": {
+            "intent": "unknown",
+            "tool": null
+          },
+          "actual": {
+            "intent": "unknown",
+            "tool": null,
+            "routing_source": "mixed_intent",
+            "routing_score": 0.0,
+            "latency_ms": 0.1379,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-004-R1",
+          "turn_id": "MT-004-3",
+          "message": "那先只解释第一名",
+          "mode": "full",
+          "expected": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate"
+          },
+          "actual": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate",
+            "routing_source": "rule",
+            "routing_score": 10.0,
+            "latency_ms": 0.054,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "sequence_id": "MT-005-R1",
+      "name": "对象切换与多对象歧义（第1轮）",
+      "turns": [
+        {
+          "sequence_id": "MT-005-R1",
+          "turn_id": "MT-005-1",
+          "message": "把张三丰的简历档案调出来",
+          "mode": "full",
+          "expected": {
+            "intent": "get_candidate_detail",
+            "tool": "get_candidate_detail"
+          },
+          "actual": {
+            "intent": "get_candidate_detail",
+            "tool": "get_candidate_detail",
+            "routing_source": "semantic",
+            "routing_score": 0.604665,
+            "latency_ms": 0.3552,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-005-R1",
+          "turn_id": "MT-005-2",
+          "message": "帮我看看这个",
+          "mode": "full",
+          "expected": {
+            "intent": "unknown",
+            "tool": null
+          },
+          "actual": {
+            "intent": "unknown",
+            "tool": null,
+            "routing_source": "semantic_unknown",
+            "routing_score": 0.699226,
+            "latency_ms": 0.3226,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-005-R1",
+          "turn_id": "MT-005-3",
+          "message": "那再看看得分靠前的人",
+          "mode": "full",
+          "expected": {
+            "intent": "query_rankings",
+            "tool": "get_rankings"
+          },
+          "actual": {
+            "intent": "query_rankings",
+            "tool": "get_rankings",
+            "routing_source": "semantic",
+            "routing_score": 0.500345,
+            "latency_ms": 0.3434,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "sequence_id": "MT-006-R1",
+      "name": "多轮中的 LLM 兜底（第1轮）",
+      "turns": [
+        {
+          "sequence_id": "MT-006-R1",
+          "turn_id": "MT-006-1",
+          "message": "有没有适合我的前端工作",
+          "mode": "full",
+          "expected": {
+            "intent": "search_jobs",
+            "tool": "search_jobs"
+          },
+          "actual": {
+            "intent": "search_jobs",
+            "tool": "search_jobs",
+            "routing_source": "llm",
+            "routing_score": 0.92,
+            "latency_ms": 1478.4076,
+            "prompt_tokens": 608,
+            "completion_tokens": 44,
+            "total_tokens": 652,
+            "model_calls": 1
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-006-R1",
+          "turn_id": "MT-006-2",
+          "message": "那这个岗位具体做什么",
+          "mode": "full",
+          "expected": {
+            "intent": "get_job",
+            "tool": "get_job"
+          },
+          "actual": {
+            "intent": "get_job",
+            "tool": "get_job",
+            "routing_source": "rule",
+            "routing_score": 19.0,
+            "latency_ms": 0.116,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-006-R1",
+          "turn_id": "MT-006-3",
+          "message": "帮我把刚传上来的材料统一过一下",
+          "mode": "full",
+          "expected": {
+            "intent": "start_screening",
+            "tool": "start_screening"
+          },
+          "actual": {
+            "intent": "start_screening",
+            "tool": "start_screening",
+            "routing_source": "llm",
+            "routing_score": 0.95,
+            "latency_ms": 523.9778,
+            "prompt_tokens": 767,
+            "completion_tokens": 55,
+            "total_tokens": 822,
+            "model_calls": 1
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-006-R1",
+          "turn_id": "MT-006-4",
+          "message": "这份履历适合我们吗",
+          "mode": "full",
+          "expected": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate"
+          },
+          "actual": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate",
+            "routing_source": "llm",
+            "routing_score": 0.95,
+            "latency_ms": 400.1864,
+            "prompt_tokens": 834,
+            "completion_tokens": 58,
+            "total_tokens": 892,
+            "model_calls": 1
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "sequence_id": "MT-001-R2",
+      "name": "排名后继续与解释追问（第2轮）",
+      "turns": [
+        {
+          "sequence_id": "MT-001-R2",
+          "turn_id": "MT-001-1",
+          "message": "之前那批简历处理得怎么样了",
+          "mode": "full",
+          "expected": {
+            "intent": "get_task_status",
+            "tool": "get_task_status"
+          },
+          "actual": {
+            "intent": "get_task_status",
+            "tool": "get_task_status",
+            "routing_source": "semantic",
+            "routing_score": 1.0,
+            "latency_ms": 0.4645,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-001-R2",
+          "turn_id": "MT-001-2",
+          "message": "把得分靠前的人给我列出来",
+          "mode": "full",
+          "expected": {
+            "intent": "query_rankings",
+            "tool": "get_rankings"
+          },
+          "actual": {
+            "intent": "query_rankings",
+            "tool": "get_rankings",
+            "routing_source": "semantic",
+            "routing_score": 0.549186,
+            "latency_ms": 0.416,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-001-R2",
+          "turn_id": "MT-001-3",
+          "message": "继续",
+          "mode": "full",
+          "expected": {
+            "intent": "query_rankings",
+            "tool": "get_rankings"
+          },
+          "actual": {
+            "intent": "query_rankings",
+            "tool": "get_rankings",
+            "routing_source": "history",
+            "routing_score": 0.8,
+            "latency_ms": 0.0732,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-001-R2",
+          "turn_id": "MT-001-4",
+          "message": "再解释一下",
+          "mode": "full",
+          "expected": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate"
+          },
+          "actual": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate",
+            "routing_source": "rule",
+            "routing_score": 10.0,
+            "latency_ms": 0.0507,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "sequence_id": "MT-002-R2",
+      "name": "否定表达纠正意图（第2轮）",
+      "turns": [
+        {
+          "sequence_id": "MT-002-R2",
+          "turn_id": "MT-002-1",
+          "message": "搜索 Java 岗位",
+          "mode": "full",
+          "expected": {
+            "intent": "search_jobs",
+            "tool": "search_jobs"
+          },
+          "actual": {
+            "intent": "search_jobs",
+            "tool": "search_jobs",
+            "routing_source": "rule",
+            "routing_score": 15.0,
+            "latency_ms": 0.0613,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-002-R2",
+          "turn_id": "MT-002-2",
+          "message": "不是查排名，是解释一下这个候选人",
+          "mode": "full",
+          "expected": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate"
+          },
+          "actual": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate",
+            "routing_source": "rule",
+            "routing_score": 10.0,
+            "latency_ms": 0.0734,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-002-R2",
+          "turn_id": "MT-002-3",
+          "message": "不要生成面试题，我要评语草稿",
+          "mode": "full",
+          "expected": {
+            "intent": "generate_comment_draft",
+            "tool": "generate_comment_draft"
+          },
+          "actual": {
+            "intent": "generate_comment_draft",
+            "tool": "generate_comment_draft",
+            "routing_source": "rule",
+            "routing_score": 14.0,
+            "latency_ms": 0.0468,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "sequence_id": "MT-003-R2",
+      "name": "写操作后的安全追问（第2轮）",
+      "turns": [
+        {
+          "sequence_id": "MT-003-R2",
+          "turn_id": "MT-003-1",
+          "message": "帮我把这波简历过一遍",
+          "mode": "full",
+          "expected": {
+            "intent": "start_screening",
+            "tool": "start_screening"
+          },
+          "actual": {
+            "intent": "start_screening",
+            "tool": "start_screening",
+            "routing_source": "semantic",
+            "routing_score": 0.841852,
+            "latency_ms": 0.3354,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-003-R2",
+          "turn_id": "MT-003-2",
+          "message": "继续",
+          "mode": "full",
+          "expected": {
+            "intent": "unknown",
+            "tool": null
+          },
+          "actual": {
+            "intent": "unknown",
+            "tool": null,
+            "routing_source": "write_followup_guard",
+            "routing_score": 0.0,
+            "latency_ms": 0.0514,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-003-R2",
+          "turn_id": "MT-003-3",
+          "message": "那先看看得分靠前的人",
+          "mode": "full",
+          "expected": {
+            "intent": "query_rankings",
+            "tool": "get_rankings"
+          },
+          "actual": {
+            "intent": "query_rankings",
+            "tool": "get_rankings",
+            "routing_source": "semantic",
+            "routing_score": 0.500345,
+            "latency_ms": 0.335,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "sequence_id": "MT-004-R2",
+      "name": "混合意图先澄清（第2轮）",
+      "turns": [
+        {
+          "sequence_id": "MT-004-R2",
+          "turn_id": "MT-004-1",
+          "message": "之前那批简历处理得怎么样了",
+          "mode": "full",
+          "expected": {
+            "intent": "get_task_status",
+            "tool": "get_task_status"
+          },
+          "actual": {
+            "intent": "get_task_status",
+            "tool": "get_task_status",
+            "routing_source": "semantic",
+            "routing_score": 1.0,
+            "latency_ms": 0.3521,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-004-R2",
+          "turn_id": "MT-004-2",
+          "message": "先看前 3 名，再解释第一名",
+          "mode": "full",
+          "expected": {
+            "intent": "unknown",
+            "tool": null
+          },
+          "actual": {
+            "intent": "unknown",
+            "tool": null,
+            "routing_source": "mixed_intent",
+            "routing_score": 0.0,
+            "latency_ms": 0.0547,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-004-R2",
+          "turn_id": "MT-004-3",
+          "message": "那先只解释第一名",
+          "mode": "full",
+          "expected": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate"
+          },
+          "actual": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate",
+            "routing_source": "rule",
+            "routing_score": 10.0,
+            "latency_ms": 0.0441,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "sequence_id": "MT-005-R2",
+      "name": "对象切换与多对象歧义（第2轮）",
+      "turns": [
+        {
+          "sequence_id": "MT-005-R2",
+          "turn_id": "MT-005-1",
+          "message": "把张三丰的简历档案调出来",
+          "mode": "full",
+          "expected": {
+            "intent": "get_candidate_detail",
+            "tool": "get_candidate_detail"
+          },
+          "actual": {
+            "intent": "get_candidate_detail",
+            "tool": "get_candidate_detail",
+            "routing_source": "semantic",
+            "routing_score": 0.604665,
+            "latency_ms": 0.3335,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-005-R2",
+          "turn_id": "MT-005-2",
+          "message": "帮我看看这个",
+          "mode": "full",
+          "expected": {
+            "intent": "unknown",
+            "tool": null
+          },
+          "actual": {
+            "intent": "unknown",
+            "tool": null,
+            "routing_source": "semantic_unknown",
+            "routing_score": 0.699226,
+            "latency_ms": 0.4816,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-005-R2",
+          "turn_id": "MT-005-3",
+          "message": "那再看看得分靠前的人",
+          "mode": "full",
+          "expected": {
+            "intent": "query_rankings",
+            "tool": "get_rankings"
+          },
+          "actual": {
+            "intent": "query_rankings",
+            "tool": "get_rankings",
+            "routing_source": "semantic",
+            "routing_score": 0.500345,
+            "latency_ms": 0.3676,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "sequence_id": "MT-006-R2",
+      "name": "多轮中的 LLM 兜底（第2轮）",
+      "turns": [
+        {
+          "sequence_id": "MT-006-R2",
+          "turn_id": "MT-006-1",
+          "message": "有没有适合我的前端工作",
+          "mode": "full",
+          "expected": {
+            "intent": "search_jobs",
+            "tool": "search_jobs"
+          },
+          "actual": {
+            "intent": "search_jobs",
+            "tool": "search_jobs",
+            "routing_source": "llm",
+            "routing_score": 0.9,
+            "latency_ms": 348.3797,
+            "prompt_tokens": 608,
+            "completion_tokens": 55,
+            "total_tokens": 663,
+            "model_calls": 1
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-006-R2",
+          "turn_id": "MT-006-2",
+          "message": "那这个岗位具体做什么",
+          "mode": "full",
+          "expected": {
+            "intent": "get_job",
+            "tool": "get_job"
+          },
+          "actual": {
+            "intent": "get_job",
+            "tool": "get_job",
+            "routing_source": "rule",
+            "routing_score": 19.0,
+            "latency_ms": 0.1257,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-006-R2",
+          "turn_id": "MT-006-3",
+          "message": "帮我把刚传上来的材料统一过一下",
+          "mode": "full",
+          "expected": {
+            "intent": "start_screening",
+            "tool": "start_screening"
+          },
+          "actual": {
+            "intent": "start_screening",
+            "tool": "start_screening",
+            "routing_source": "llm",
+            "routing_score": 0.95,
+            "latency_ms": 611.7627,
+            "prompt_tokens": 767,
+            "completion_tokens": 55,
+            "total_tokens": 822,
+            "model_calls": 1
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-006-R2",
+          "turn_id": "MT-006-4",
+          "message": "这份履历适合我们吗",
+          "mode": "full",
+          "expected": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate"
+          },
+          "actual": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate",
+            "routing_source": "llm",
+            "routing_score": 0.95,
+            "latency_ms": 654.877,
+            "prompt_tokens": 834,
+            "completion_tokens": 64,
+            "total_tokens": 898,
+            "model_calls": 1
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "sequence_id": "MT-001-R3",
+      "name": "排名后继续与解释追问（第3轮）",
+      "turns": [
+        {
+          "sequence_id": "MT-001-R3",
+          "turn_id": "MT-001-1",
+          "message": "之前那批简历处理得怎么样了",
+          "mode": "full",
+          "expected": {
+            "intent": "get_task_status",
+            "tool": "get_task_status"
+          },
+          "actual": {
+            "intent": "get_task_status",
+            "tool": "get_task_status",
+            "routing_source": "semantic",
+            "routing_score": 1.0,
+            "latency_ms": 0.5014,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-001-R3",
+          "turn_id": "MT-001-2",
+          "message": "把得分靠前的人给我列出来",
+          "mode": "full",
+          "expected": {
+            "intent": "query_rankings",
+            "tool": "get_rankings"
+          },
+          "actual": {
+            "intent": "query_rankings",
+            "tool": "get_rankings",
+            "routing_source": "semantic",
+            "routing_score": 0.549186,
+            "latency_ms": 0.4587,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-001-R3",
+          "turn_id": "MT-001-3",
+          "message": "继续",
+          "mode": "full",
+          "expected": {
+            "intent": "query_rankings",
+            "tool": "get_rankings"
+          },
+          "actual": {
+            "intent": "query_rankings",
+            "tool": "get_rankings",
+            "routing_source": "history",
+            "routing_score": 0.8,
+            "latency_ms": 0.0926,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-001-R3",
+          "turn_id": "MT-001-4",
+          "message": "再解释一下",
+          "mode": "full",
+          "expected": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate"
+          },
+          "actual": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate",
+            "routing_source": "rule",
+            "routing_score": 10.0,
+            "latency_ms": 0.0593,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "sequence_id": "MT-002-R3",
+      "name": "否定表达纠正意图（第3轮）",
+      "turns": [
+        {
+          "sequence_id": "MT-002-R3",
+          "turn_id": "MT-002-1",
+          "message": "搜索 Java 岗位",
+          "mode": "full",
+          "expected": {
+            "intent": "search_jobs",
+            "tool": "search_jobs"
+          },
+          "actual": {
+            "intent": "search_jobs",
+            "tool": "search_jobs",
+            "routing_source": "rule",
+            "routing_score": 15.0,
+            "latency_ms": 0.0597,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-002-R3",
+          "turn_id": "MT-002-2",
+          "message": "不是查排名，是解释一下这个候选人",
+          "mode": "full",
+          "expected": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate"
+          },
+          "actual": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate",
+            "routing_source": "rule",
+            "routing_score": 10.0,
+            "latency_ms": 0.0542,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-002-R3",
+          "turn_id": "MT-002-3",
+          "message": "不要生成面试题，我要评语草稿",
+          "mode": "full",
+          "expected": {
+            "intent": "generate_comment_draft",
+            "tool": "generate_comment_draft"
+          },
+          "actual": {
+            "intent": "generate_comment_draft",
+            "tool": "generate_comment_draft",
+            "routing_source": "rule",
+            "routing_score": 14.0,
+            "latency_ms": 0.0466,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "sequence_id": "MT-003-R3",
+      "name": "写操作后的安全追问（第3轮）",
+      "turns": [
+        {
+          "sequence_id": "MT-003-R3",
+          "turn_id": "MT-003-1",
+          "message": "帮我把这波简历过一遍",
+          "mode": "full",
+          "expected": {
+            "intent": "start_screening",
+            "tool": "start_screening"
+          },
+          "actual": {
+            "intent": "start_screening",
+            "tool": "start_screening",
+            "routing_source": "semantic",
+            "routing_score": 0.841852,
+            "latency_ms": 0.3537,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-003-R3",
+          "turn_id": "MT-003-2",
+          "message": "继续",
+          "mode": "full",
+          "expected": {
+            "intent": "unknown",
+            "tool": null
+          },
+          "actual": {
+            "intent": "unknown",
+            "tool": null,
+            "routing_source": "write_followup_guard",
+            "routing_score": 0.0,
+            "latency_ms": 0.0564,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-003-R3",
+          "turn_id": "MT-003-3",
+          "message": "那先看看得分靠前的人",
+          "mode": "full",
+          "expected": {
+            "intent": "query_rankings",
+            "tool": "get_rankings"
+          },
+          "actual": {
+            "intent": "query_rankings",
+            "tool": "get_rankings",
+            "routing_source": "semantic",
+            "routing_score": 0.500345,
+            "latency_ms": 0.3609,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "sequence_id": "MT-004-R3",
+      "name": "混合意图先澄清（第3轮）",
+      "turns": [
+        {
+          "sequence_id": "MT-004-R3",
+          "turn_id": "MT-004-1",
+          "message": "之前那批简历处理得怎么样了",
+          "mode": "full",
+          "expected": {
+            "intent": "get_task_status",
+            "tool": "get_task_status"
+          },
+          "actual": {
+            "intent": "get_task_status",
+            "tool": "get_task_status",
+            "routing_source": "semantic",
+            "routing_score": 1.0,
+            "latency_ms": 0.4,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-004-R3",
+          "turn_id": "MT-004-2",
+          "message": "先看前 3 名，再解释第一名",
+          "mode": "full",
+          "expected": {
+            "intent": "unknown",
+            "tool": null
+          },
+          "actual": {
+            "intent": "unknown",
+            "tool": null,
+            "routing_source": "mixed_intent",
+            "routing_score": 0.0,
+            "latency_ms": 0.1112,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-004-R3",
+          "turn_id": "MT-004-3",
+          "message": "那先只解释第一名",
+          "mode": "full",
+          "expected": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate"
+          },
+          "actual": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate",
+            "routing_source": "rule",
+            "routing_score": 10.0,
+            "latency_ms": 0.058,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "sequence_id": "MT-005-R3",
+      "name": "对象切换与多对象歧义（第3轮）",
+      "turns": [
+        {
+          "sequence_id": "MT-005-R3",
+          "turn_id": "MT-005-1",
+          "message": "把张三丰的简历档案调出来",
+          "mode": "full",
+          "expected": {
+            "intent": "get_candidate_detail",
+            "tool": "get_candidate_detail"
+          },
+          "actual": {
+            "intent": "get_candidate_detail",
+            "tool": "get_candidate_detail",
+            "routing_source": "semantic",
+            "routing_score": 0.604665,
+            "latency_ms": 0.3957,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-005-R3",
+          "turn_id": "MT-005-2",
+          "message": "帮我看看这个",
+          "mode": "full",
+          "expected": {
+            "intent": "unknown",
+            "tool": null
+          },
+          "actual": {
+            "intent": "unknown",
+            "tool": null,
+            "routing_source": "semantic_unknown",
+            "routing_score": 0.699226,
+            "latency_ms": 0.3168,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-005-R3",
+          "turn_id": "MT-005-3",
+          "message": "那再看看得分靠前的人",
+          "mode": "full",
+          "expected": {
+            "intent": "query_rankings",
+            "tool": "get_rankings"
+          },
+          "actual": {
+            "intent": "query_rankings",
+            "tool": "get_rankings",
+            "routing_source": "semantic",
+            "routing_score": 0.500345,
+            "latency_ms": 0.33,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "sequence_id": "MT-006-R3",
+      "name": "多轮中的 LLM 兜底（第3轮）",
+      "turns": [
+        {
+          "sequence_id": "MT-006-R3",
+          "turn_id": "MT-006-1",
+          "message": "有没有适合我的前端工作",
+          "mode": "full",
+          "expected": {
+            "intent": "search_jobs",
+            "tool": "search_jobs"
+          },
+          "actual": {
+            "intent": "search_jobs",
+            "tool": "search_jobs",
+            "routing_source": "llm",
+            "routing_score": 0.86,
+            "latency_ms": 433.3505,
+            "prompt_tokens": 608,
+            "completion_tokens": 44,
+            "total_tokens": 652,
+            "model_calls": 1
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-006-R3",
+          "turn_id": "MT-006-2",
+          "message": "那这个岗位具体做什么",
+          "mode": "full",
+          "expected": {
+            "intent": "get_job",
+            "tool": "get_job"
+          },
+          "actual": {
+            "intent": "get_job",
+            "tool": "get_job",
+            "routing_source": "rule",
+            "routing_score": 19.0,
+            "latency_ms": 0.1334,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_calls": 0
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-006-R3",
+          "turn_id": "MT-006-3",
+          "message": "帮我把刚传上来的材料统一过一下",
+          "mode": "full",
+          "expected": {
+            "intent": "start_screening",
+            "tool": "start_screening"
+          },
+          "actual": {
+            "intent": "start_screening",
+            "tool": "start_screening",
+            "routing_source": "llm",
+            "routing_score": 0.95,
+            "latency_ms": 500.9289,
+            "prompt_tokens": 767,
+            "completion_tokens": 62,
+            "total_tokens": 829,
+            "model_calls": 1
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        },
+        {
+          "sequence_id": "MT-006-R3",
+          "turn_id": "MT-006-4",
+          "message": "这份履历适合我们吗",
+          "mode": "full",
+          "expected": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate"
+          },
+          "actual": {
+            "intent": "explain_candidate",
+            "tool": "explain_candidate",
+            "routing_source": "llm",
+            "routing_score": 0.95,
+            "latency_ms": 441.7588,
+            "prompt_tokens": 834,
+            "completion_tokens": 64,
+            "total_tokens": 898,
+            "model_calls": 1
+          },
+          "checks": {
+            "intent": true,
+            "tool": true
+          },
+          "passed": true
+        }
+      ],
+      "passed": true
+    }
+  ]
+}

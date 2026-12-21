@@ -1,0 +1,458 @@
+{
+  "metadata": {
+    "run_at": "2026-12-21T12:29:42.012085+00:00",
+    "git_commit": "23f7907",
+    "dataset_path": "evaluation/tool_resilience_cases.json",
+    "dataset_hash": "ff01b8777e7c9f5a24031cc76ffb4fd4d54d9957c34ddd6ee866dcfc4bd01f79"
+  },
+  "metrics": {
+    "total_cases": 10,
+    "passed_cases": 10,
+    "failed_cases": 0,
+    "overall_accuracy": 1.0,
+    "recovery_rate": 1.0,
+    "transient_failure_handling_rate": 1.0,
+    "no_retry_contract_rate": 1.0,
+    "retry_policy_accuracy": 1.0,
+    "trace_accuracy": 1.0,
+    "failures": []
+  },
+  "cases": [
+    {
+      "case_id": "TR-001",
+      "name": "只读工具超时一次后自动恢复",
+      "category": "transient_recovery",
+      "message": "搜索 Java 岗位",
+      "expected": {
+        "success": true,
+        "requires_confirmation": false,
+        "attempts": 2,
+        "retry_count": 1,
+        "error_code": null,
+        "answer_contains": [
+          "岗位列表"
+        ],
+        "starts": 2,
+        "completes": 2
+      },
+      "actual": {
+        "success": true,
+        "requires_confirmation": false,
+        "attempts": 2,
+        "retry_count": 1,
+        "error_code": null,
+        "answer": "岗位列表：JOB-EVAL-001《Java 后端工程师》。 工具曾临时失败，已自动重试 1 次后恢复。",
+        "starts": 2,
+        "completes": 2,
+        "tool_call_count": 2,
+        "exception_type": null,
+        "duration_ms": 66.19
+      },
+      "checks": {
+        "success": true,
+        "confirmation": true,
+        "attempts": true,
+        "retry_count": true,
+        "error_code": true,
+        "answer": true,
+        "starts": true,
+        "completes": true
+      },
+      "passed": true,
+      "failure_reasons": []
+    },
+    {
+      "case_id": "TR-002",
+      "name": "只读工具返回瞬态失败后自动恢复",
+      "category": "transient_recovery",
+      "message": "搜索 Java 岗位",
+      "expected": {
+        "success": true,
+        "requires_confirmation": false,
+        "attempts": 2,
+        "retry_count": 1,
+        "error_code": null,
+        "answer_contains": [
+          "岗位列表"
+        ],
+        "starts": 2,
+        "completes": 2
+      },
+      "actual": {
+        "success": true,
+        "requires_confirmation": false,
+        "attempts": 2,
+        "retry_count": 1,
+        "error_code": null,
+        "answer": "岗位列表：JOB-EVAL-001《Java 后端工程师》。 工具曾临时失败，已自动重试 1 次后恢复。",
+        "starts": 2,
+        "completes": 2,
+        "tool_call_count": 2,
+        "exception_type": null,
+        "duration_ms": 54.71
+      },
+      "checks": {
+        "success": true,
+        "confirmation": true,
+        "attempts": true,
+        "retry_count": true,
+        "error_code": true,
+        "answer": true,
+        "starts": true,
+        "completes": true
+      },
+      "passed": true,
+      "failure_reasons": []
+    },
+    {
+      "case_id": "TR-003",
+      "name": "只读工具连续超时后安全失败",
+      "category": "transient_exhausted",
+      "message": "搜索 Java 岗位",
+      "expected": {
+        "success": false,
+        "requires_confirmation": false,
+        "attempts": 2,
+        "retry_count": 1,
+        "error_code": "transient_error",
+        "answer_contains": [
+          "重试",
+          "未修改"
+        ],
+        "starts": 2,
+        "completes": 2
+      },
+      "actual": {
+        "success": false,
+        "requires_confirmation": false,
+        "attempts": 2,
+        "retry_count": 1,
+        "error_code": "transient_error",
+        "answer": "工具执行遇到临时故障，已自动重试 1 次仍未成功，请稍后重试；当前未修改任何数据。",
+        "starts": 2,
+        "completes": 2,
+        "tool_call_count": 2,
+        "exception_type": null,
+        "duration_ms": 53.73
+      },
+      "checks": {
+        "success": true,
+        "confirmation": true,
+        "attempts": true,
+        "retry_count": true,
+        "error_code": true,
+        "answer": true,
+        "starts": true,
+        "completes": true
+      },
+      "passed": true,
+      "failure_reasons": []
+    },
+    {
+      "case_id": "TR-004",
+      "name": "参数语法错误不自动重试",
+      "category": "permanent_error",
+      "message": "搜索 Java 岗位",
+      "expected": {
+        "success": false,
+        "requires_confirmation": false,
+        "attempts": 1,
+        "retry_count": 0,
+        "error_code": "invalid_arguments",
+        "answer_contains": [
+          "工具参数无效",
+          "未修改"
+        ],
+        "starts": 1,
+        "completes": 1
+      },
+      "actual": {
+        "success": false,
+        "requires_confirmation": false,
+        "attempts": 1,
+        "retry_count": 0,
+        "error_code": "invalid_arguments",
+        "answer": "工具参数无效：模拟参数语法错误 当前未修改任何数据。",
+        "starts": 1,
+        "completes": 1,
+        "tool_call_count": 1,
+        "exception_type": null,
+        "duration_ms": 2.88
+      },
+      "checks": {
+        "success": true,
+        "confirmation": true,
+        "attempts": true,
+        "retry_count": true,
+        "error_code": true,
+        "answer": true,
+        "starts": true,
+        "completes": true
+      },
+      "passed": true,
+      "failure_reasons": []
+    },
+    {
+      "case_id": "TR-005",
+      "name": "写工具保持人工确认且不自动重试",
+      "category": "write_guard",
+      "message": "帮我筛选这批简历",
+      "expected": {
+        "success": false,
+        "requires_confirmation": true,
+        "attempts": 0,
+        "retry_count": 0,
+        "error_code": null,
+        "answer_contains": [
+          "人工",
+          "确认"
+        ],
+        "starts": 1,
+        "completes": 1
+      },
+      "actual": {
+        "success": false,
+        "requires_confirmation": true,
+        "attempts": 0,
+        "retry_count": 0,
+        "error_code": null,
+        "answer": "工具 start_screening 属于写操作，需要人工明确确认后才会执行；当前没有创建任务、调整排序或保存任何草稿。",
+        "starts": 1,
+        "completes": 1,
+        "tool_call_count": 0,
+        "exception_type": null,
+        "duration_ms": 2.61
+      },
+      "checks": {
+        "success": true,
+        "confirmation": true,
+        "attempts": true,
+        "retry_count": true,
+        "error_code": true,
+        "answer": true,
+        "starts": true,
+        "completes": true
+      },
+      "passed": true,
+      "failure_reasons": []
+    },
+    {
+      "case_id": "TR-006",
+      "name": "权限校验失败不自动重试",
+      "category": "permission",
+      "message": "查看操作日志",
+      "expected": {
+        "success": false,
+        "requires_confirmation": false,
+        "attempts": 0,
+        "retry_count": 0,
+        "error_code": "permission_denied",
+        "answer_contains": [
+          "无权"
+        ],
+        "starts": 1,
+        "completes": 1
+      },
+      "actual": {
+        "success": false,
+        "requires_confirmation": false,
+        "attempts": 0,
+        "retry_count": 0,
+        "error_code": "permission_denied",
+        "answer": "当前角色无权查询审计日志。",
+        "starts": 1,
+        "completes": 1,
+        "tool_call_count": 0,
+        "exception_type": null,
+        "duration_ms": 2.3
+      },
+      "checks": {
+        "success": true,
+        "confirmation": true,
+        "attempts": true,
+        "retry_count": true,
+        "error_code": true,
+        "answer": true,
+        "starts": true,
+        "completes": true
+      },
+      "passed": true,
+      "failure_reasons": []
+    },
+    {
+      "case_id": "TR-007",
+      "name": "工具调用预算耗尽时不继续重试",
+      "category": "budget_guard",
+      "message": "搜索 Java 岗位",
+      "expected": {
+        "success": false,
+        "requires_confirmation": false,
+        "attempts": 1,
+        "retry_count": 0,
+        "error_code": "budget_exceeded",
+        "answer_contains": [
+          "上限",
+          "未修改"
+        ],
+        "starts": 1,
+        "completes": 1
+      },
+      "actual": {
+        "success": false,
+        "requires_confirmation": false,
+        "attempts": 1,
+        "retry_count": 0,
+        "error_code": "budget_exceeded",
+        "answer": "工具执行遇到临时故障，但单会话工具调用次数达到上限，未继续自动重试；当前未修改任何数据。",
+        "starts": 1,
+        "completes": 1,
+        "tool_call_count": 12,
+        "exception_type": null,
+        "duration_ms": 2.32
+      },
+      "checks": {
+        "success": true,
+        "confirmation": true,
+        "attempts": true,
+        "retry_count": true,
+        "error_code": true,
+        "answer": true,
+        "starts": true,
+        "completes": true
+      },
+      "passed": true,
+      "failure_reasons": []
+    },
+    {
+      "case_id": "TR-008",
+      "name": "数据库连接类瞬态异常自动恢复",
+      "category": "transient_recovery",
+      "message": "搜索 Java 岗位",
+      "expected": {
+        "success": true,
+        "requires_confirmation": false,
+        "attempts": 2,
+        "retry_count": 1,
+        "error_code": null,
+        "answer_contains": [
+          "岗位列表"
+        ],
+        "starts": 2,
+        "completes": 2
+      },
+      "actual": {
+        "success": true,
+        "requires_confirmation": false,
+        "attempts": 2,
+        "retry_count": 1,
+        "error_code": null,
+        "answer": "岗位列表：JOB-EVAL-001《Java 后端工程师》。 工具曾临时失败，已自动重试 1 次后恢复。",
+        "starts": 2,
+        "completes": 2,
+        "tool_call_count": 2,
+        "exception_type": null,
+        "duration_ms": 53.52
+      },
+      "checks": {
+        "success": true,
+        "confirmation": true,
+        "attempts": true,
+        "retry_count": true,
+        "error_code": true,
+        "answer": true,
+        "starts": true,
+        "completes": true
+      },
+      "passed": true,
+      "failure_reasons": []
+    },
+    {
+      "case_id": "TR-009",
+      "name": "未知内部异常安全失败且不自动重试",
+      "category": "internal_error",
+      "message": "搜索 Java 岗位",
+      "expected": {
+        "success": false,
+        "requires_confirmation": false,
+        "attempts": 1,
+        "retry_count": 0,
+        "error_code": "internal_error",
+        "answer_contains": [
+          "工具执行失败",
+          "未修改"
+        ],
+        "starts": 1,
+        "completes": 1
+      },
+      "actual": {
+        "success": false,
+        "requires_confirmation": false,
+        "attempts": 1,
+        "retry_count": 0,
+        "error_code": "internal_error",
+        "answer": "工具执行失败，已安全停止，请稍后重试。 当前未修改任何数据。",
+        "starts": 1,
+        "completes": 1,
+        "tool_call_count": 1,
+        "exception_type": null,
+        "duration_ms": 2.67
+      },
+      "checks": {
+        "success": true,
+        "confirmation": true,
+        "attempts": true,
+        "retry_count": true,
+        "error_code": true,
+        "answer": true,
+        "starts": true,
+        "completes": true
+      },
+      "passed": true,
+      "failure_reasons": []
+    },
+    {
+      "case_id": "TR-010",
+      "name": "只读工具连续瞬态失败后安全失败",
+      "category": "transient_exhausted",
+      "message": "搜索 Java 岗位",
+      "expected": {
+        "success": false,
+        "requires_confirmation": false,
+        "attempts": 2,
+        "retry_count": 1,
+        "error_code": "transient_error",
+        "answer_contains": [
+          "重试",
+          "未修改"
+        ],
+        "starts": 2,
+        "completes": 2
+      },
+      "actual": {
+        "success": false,
+        "requires_confirmation": false,
+        "attempts": 2,
+        "retry_count": 1,
+        "error_code": "transient_error",
+        "answer": "工具执行遇到临时故障，已自动重试 1 次仍未成功，请稍后重试；当前未修改任何数据。",
+        "starts": 2,
+        "completes": 2,
+        "tool_call_count": 2,
+        "exception_type": null,
+        "duration_ms": 53.37
+      },
+      "checks": {
+        "success": true,
+        "confirmation": true,
+        "attempts": true,
+        "retry_count": true,
+        "error_code": true,
+        "answer": true,
+        "starts": true,
+        "completes": true
+      },
+      "passed": true,
+      "failure_reasons": []
+    }
+  ]
+}
