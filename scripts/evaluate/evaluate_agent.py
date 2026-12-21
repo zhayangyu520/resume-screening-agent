@@ -213,6 +213,7 @@ def _create_fixture(
             "unknown_candidate_code": str(unknown_result["candidate_code"]),
             "unknown_result_number": str(unknown_result["result_id"]).split("-", 1)[1],
             "unknown_rule_id": str(unknown_rule["rule_id"]),
+            "first_result_number": str(first["result_id"]).split("-", 1)[1],
         },
         "unknown_result_id": str(unknown_result["result_id"]),
         "task_status": status.get("status"),

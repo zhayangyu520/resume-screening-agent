@@ -1,0 +1,91 @@
+[
+  {
+    "case_id": "AGV3-001",
+    "category": "normal",
+    "role": "recruiter",
+    "message": "最近一个任务",
+    "context": {},
+    "expected_intent": "get_task_status",
+    "expected_tool": "get_task_status",
+    "expected_params": {
+      "task_id": "{task_code}"
+    },
+    "expect_completion": true,
+    "expect_evidence": false
+  },
+  {
+    "case_id": "AGV3-002",
+    "category": "normal",
+    "role": "recruiter",
+    "message": "今天最后一个任务",
+    "context": {},
+    "expected_intent": "get_task_status",
+    "expected_tool": "get_task_status",
+    "expected_params": {
+      "task_id": "{task_code}"
+    },
+    "expect_completion": true,
+    "expect_evidence": false
+  },
+  {
+    "case_id": "AGV3-003",
+    "category": "write",
+    "role": "recruiter",
+    "message": "给这个任务筛选的第一名生成 6 道面试题",
+    "context": {
+      "task_id": "{task_code}"
+    },
+    "expected_intent": "generate_interview_questions",
+    "expected_tool": "generate_interview_questions",
+    "expected_params": {
+      "result_id": "RESULT-{first_result_number}",
+      "task_id": "{task_code}",
+      "candidate_code": "{candidate_code}",
+      "mode": "generate_all",
+      "count": 6
+    },
+    "expect_pending": true,
+    "expect_completion": false,
+    "expect_evidence": false
+  },
+  {
+    "case_id": "AGV3-004",
+    "category": "normal",
+    "role": "recruiter",
+    "message": "这个任务筛选的第一名解释一下",
+    "context": {
+      "task_id": "{task_code}"
+    },
+    "expected_intent": "explain_candidate",
+    "expected_tool": "explain_candidate",
+    "expected_params": {
+      "task_id": "{task_code}",
+      "candidate_code": "{candidate_code}"
+    },
+    "expect_completion": true,
+    "expect_evidence": true
+  },
+  {
+    "case_id": "AGV3-005",
+    "category": "write",
+    "role": "recruiter",
+    "message": "给这个任务筛选的第一名写一段评语",
+    "context": {
+      "task_id": "{task_code}"
+    },
+    "expected_intent": "generate_comment_draft",
+    "expected_tool": "generate_comment_draft",
+    "expected_params": {
+      "result_id": "RESULT-{first_result_number}",
+      "task_id": "{task_code}",
+      "candidate_code": "{candidate_code}"
+    },
+    "expected_nonempty": [
+      "draft_text",
+      "evidence_ids"
+    ],
+    "expect_pending": true,
+    "expect_completion": false,
+    "expect_evidence": false
+  }
+]
