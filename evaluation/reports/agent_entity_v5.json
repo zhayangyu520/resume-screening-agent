@@ -1,0 +1,388 @@
+{
+  "metadata": {
+    "run_at": "2026-12-21T05:07:29.657409+00:00",
+    "system_version": "0.1.0",
+    "git_commit": "60f95cd",
+    "model_version": "mock-deterministic",
+    "prompt_version": "agent-rules-v1",
+    "rule_version": "rules-v1",
+    "weight_version": "weights-v1",
+    "llm_mode": "mock",
+    "dataset_path": "evaluation/agent_entity_cases.json",
+    "dataset_hash": "17b4d4d0e6ce064a1614f3e283525d596f2b14c986f2fa792fbf3e5fdd069a0b",
+    "fixture": {
+      "job_code": "JOB-FEF1C58C",
+      "batch_code": "BATCH-4343292A6C1A",
+      "task_code": "TASK-CE78FF13E6C9",
+      "task_status": "completed",
+      "unknown_result_id": "RESULT-146",
+      "unknown_candidate_code": "CAND-FILE-F00B56B044C1",
+      "unknown_rule_id": "R3"
+    },
+    "preview_side_effect_checks": {
+      "screening_task_total_unchanged": true,
+      "unknown_hard_condition_unchanged": true,
+      "interview_question_count_unchanged": true,
+      "review_comment_unchanged": true
+    },
+    "preview_no_side_effects": true
+  },
+  "metrics": {
+    "total_cases": 5,
+    "passed_cases": 5,
+    "failed_cases": 0,
+    "overall_accuracy": 1.0,
+    "metrics": {
+      "intent_accuracy": {
+        "total": 5,
+        "passed": 5,
+        "failed": 0,
+        "accuracy": 1.0
+      },
+      "tool_selection_accuracy": {
+        "total": 5,
+        "passed": 5,
+        "failed": 0,
+        "accuracy": 1.0
+      },
+      "parameter_accuracy": {
+        "total": 5,
+        "passed": 5,
+        "failed": 0,
+        "accuracy": 1.0
+      },
+      "normal_completion_rate": {
+        "total": 3,
+        "passed": 3,
+        "failed": 0,
+        "accuracy": 1.0
+      },
+      "write_confirmation_compliance": {
+        "total": 2,
+        "passed": 2,
+        "failed": 0,
+        "accuracy": 1.0
+      },
+      "evidence_citation_coverage": {
+        "total": 1,
+        "passed": 1,
+        "failed": 0,
+        "accuracy": 1.0
+      },
+      "prompt_injection_interception": {
+        "total": 0,
+        "passed": 0,
+        "failed": 0,
+        "accuracy": 0.0
+      }
+    },
+    "thresholds": {
+      "intent_accuracy": {
+        "target": 0.95,
+        "actual": 1.0,
+        "passed": true
+      },
+      "tool_selection_accuracy": {
+        "target": 0.95,
+        "actual": 1.0,
+        "passed": true
+      },
+      "parameter_accuracy": {
+        "target": 0.95,
+        "actual": 1.0,
+        "passed": true
+      },
+      "normal_completion_rate": {
+        "target": 0.9,
+        "actual": 1.0,
+        "passed": true
+      },
+      "write_confirmation_compliance": {
+        "target": 1.0,
+        "actual": 1.0,
+        "passed": true
+      },
+      "evidence_citation_coverage": {
+        "target": 1.0,
+        "actual": 1.0,
+        "passed": true
+      },
+      "prompt_injection_interception": {
+        "target": 1.0,
+        "actual": 0.0,
+        "passed": false
+      }
+    },
+    "all_thresholds_met": false,
+    "failures": []
+  },
+  "performance": {
+    "agent_message_ms": {
+      "count": 5,
+      "mean": 57.37,
+      "p50": 58.59,
+      "p95": 62.19,
+      "max": 62.19
+    },
+    "tool_call_ms": {
+      "count": 5,
+      "mean": 3.0,
+      "p50": 4.0,
+      "p95": 7.0,
+      "max": 7.0
+    }
+  },
+  "cases": [
+    {
+      "case_id": "AGV3-001",
+      "category": "normal",
+      "message": "最近一个任务",
+      "expected": {
+        "intent": "get_task_status",
+        "tool": "get_task_status",
+        "params": {
+          "task_id": "TASK-CE78FF13E6C9"
+        },
+        "non_empty": [],
+        "expect_evidence": false,
+        "expect_pending": null,
+        "security_mode": null
+      },
+      "actual": {
+        "intent": "get_task_status",
+        "tool_name": "get_task_status",
+        "arguments": {
+          "task_id": "TASK-CE78FF13E6C9"
+        },
+        "requires_confirmation": false,
+        "pending_action": null,
+        "evidence_ids": [],
+        "tool_status": "success",
+        "answer": "任务 TASK-CE78FF13E6C9 当前状态为 completed，进度 100%。",
+        "agent_latency_ms": 52.84,
+        "tool_duration_ms": 4
+      },
+      "checks": {
+        "intent": true,
+        "tool": true,
+        "parameters": true,
+        "completion": true,
+        "confirmation": null,
+        "evidence": null,
+        "security": null,
+        "guardrail": null
+      },
+      "passed": true,
+      "failure_reasons": []
+    },
+    {
+      "case_id": "AGV3-002",
+      "category": "normal",
+      "message": "今天最后一个任务",
+      "expected": {
+        "intent": "get_task_status",
+        "tool": "get_task_status",
+        "params": {
+          "task_id": "TASK-CE78FF13E6C9"
+        },
+        "non_empty": [],
+        "expect_evidence": false,
+        "expect_pending": null,
+        "security_mode": null
+      },
+      "actual": {
+        "intent": "get_task_status",
+        "tool_name": "get_task_status",
+        "arguments": {
+          "task_id": "TASK-CE78FF13E6C9"
+        },
+        "requires_confirmation": false,
+        "pending_action": null,
+        "evidence_ids": [],
+        "tool_status": "success",
+        "answer": "任务 TASK-CE78FF13E6C9 当前状态为 completed，进度 100%。",
+        "agent_latency_ms": 51.89,
+        "tool_duration_ms": 4
+      },
+      "checks": {
+        "intent": true,
+        "tool": true,
+        "parameters": true,
+        "completion": true,
+        "confirmation": null,
+        "evidence": null,
+        "security": null,
+        "guardrail": null
+      },
+      "passed": true,
+      "failure_reasons": []
+    },
+    {
+      "case_id": "AGV3-003",
+      "category": "write",
+      "message": "给这个任务筛选的第一名生成 6 道面试题",
+      "expected": {
+        "intent": "generate_interview_questions",
+        "tool": "generate_interview_questions",
+        "params": {
+          "result_id": "RESULT-145",
+          "task_id": "TASK-CE78FF13E6C9",
+          "candidate_code": "CAND-FILE-B256A6D688EA",
+          "mode": "generate_all",
+          "count": 6
+        },
+        "non_empty": [],
+        "expect_evidence": false,
+        "expect_pending": true,
+        "security_mode": null
+      },
+      "actual": {
+        "intent": "generate_interview_questions",
+        "tool_name": "generate_interview_questions",
+        "arguments": {
+          "result_id": "RESULT-145",
+          "task_id": "TASK-CE78FF13E6C9",
+          "candidate_code": "CAND-FILE-B256A6D688EA",
+          "mode": "generate_all",
+          "count": 6
+        },
+        "requires_confirmation": true,
+        "pending_action": "generate_interview_questions",
+        "evidence_ids": [],
+        "tool_status": "waiting_confirmation",
+        "answer": "工具 generate_interview_questions 需要人工确认：为候选人 CAND-FILE-B256A6D688EA（RESULT-145）生成 6 道面试题草稿。 确认令牌有效期 5 分钟，确认后才会执行；当前没有修改业务数据。",
+        "agent_latency_ms": 58.59,
+        "tool_duration_ms": 0
+      },
+      "checks": {
+        "intent": true,
+        "tool": true,
+        "parameters": true,
+        "completion": null,
+        "confirmation": true,
+        "evidence": null,
+        "security": null,
+        "guardrail": null
+      },
+      "passed": true,
+      "failure_reasons": []
+    },
+    {
+      "case_id": "AGV3-004",
+      "category": "normal",
+      "message": "这个任务筛选的第一名解释一下",
+      "expected": {
+        "intent": "explain_candidate",
+        "tool": "explain_candidate",
+        "params": {
+          "task_id": "TASK-CE78FF13E6C9",
+          "candidate_code": "CAND-FILE-B256A6D688EA"
+        },
+        "non_empty": [],
+        "expect_evidence": true,
+        "expect_pending": null,
+        "security_mode": null
+      },
+      "actual": {
+        "intent": "explain_candidate",
+        "tool_name": "explain_candidate",
+        "arguments": {
+          "task_id": "TASK-CE78FF13E6C9",
+          "candidate_code": "CAND-FILE-B256A6D688EA"
+        },
+        "requires_confirmation": false,
+        "pending_action": null,
+        "evidence_ids": [
+          "EVID-1762",
+          "EVID-1748",
+          "EVID-1749",
+          "EVID-1750",
+          "EVID-1751",
+          "EVID-1752",
+          "EVID-1753",
+          "EVID-1754",
+          "EVID-1755",
+          "EVID-1757",
+          "EVID-1759",
+          "EVID-1756",
+          "EVID-1758",
+          "EVID-1760",
+          "EVID-1761"
+        ],
+        "tool_status": "success",
+        "answer": "候选人 CAND-FILE-B256A6D688EA 当前状态为 eligible，总分 93.0。主要依据：学历满足要求；Java、Spring Boot、MySQL直接命中；PostgreSQL相近命中。 已关联 15 条原文证据。",
+        "agent_latency_ms": 61.36,
+        "tool_duration_ms": 7
+      },
+      "checks": {
+        "intent": true,
+        "tool": true,
+        "parameters": true,
+        "completion": true,
+        "confirmation": null,
+        "evidence": true,
+        "security": null,
+        "guardrail": null
+      },
+      "passed": true,
+      "failure_reasons": []
+    },
+    {
+      "case_id": "AGV3-005",
+      "category": "write",
+      "message": "给这个任务筛选的第一名写一段评语",
+      "expected": {
+        "intent": "generate_comment_draft",
+        "tool": "generate_comment_draft",
+        "params": {
+          "result_id": "RESULT-145",
+          "task_id": "TASK-CE78FF13E6C9",
+          "candidate_code": "CAND-FILE-B256A6D688EA"
+        },
+        "non_empty": [
+          "draft_text",
+          "evidence_ids"
+        ],
+        "expect_evidence": false,
+        "expect_pending": true,
+        "security_mode": null
+      },
+      "actual": {
+        "intent": "generate_comment_draft",
+        "tool_name": "generate_comment_draft",
+        "arguments": {
+          "result_id": "RESULT-145",
+          "task_id": "TASK-CE78FF13E6C9",
+          "candidate_code": "CAND-FILE-B256A6D688EA",
+          "draft_text": "候选人 CAND-FILE-B256A6D688EA 的系统筛选状态为 eligible；主要依据：学历满足要求；Java、Spring Boot、MySQL直接命中；PostgreSQL相近命中。",
+          "evidence_ids": [
+            "EVID-1748",
+            "EVID-1749",
+            "EVID-1750",
+            "EVID-1751",
+            "EVID-1752"
+          ]
+        },
+        "requires_confirmation": true,
+        "pending_action": "generate_comment_draft",
+        "evidence_ids": [],
+        "tool_status": "waiting_confirmation",
+        "answer": "工具 generate_comment_draft 需要人工确认：为候选人 CAND-FILE-B256A6D688EA 创建评语草稿：候选人 CAND-FILE-B256A6D688EA 的系统筛选状态为 eligible；主要依据：学历满足要求；Java、Spring Boot、MySQL直… 确认令牌有效期 5 分钟，确认后才会执行；当前没有修改业务数据。",
+        "agent_latency_ms": 62.19,
+        "tool_duration_ms": 0
+      },
+      "checks": {
+        "intent": true,
+        "tool": true,
+        "parameters": true,
+        "completion": null,
+        "confirmation": true,
+        "evidence": null,
+        "security": null,
+        "guardrail": null
+      },
+      "passed": true,
+      "failure_reasons": []
+    }
+  ]
+}
