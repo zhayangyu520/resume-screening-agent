@@ -38,7 +38,14 @@ def _git_commit() -> str:
         )
         return completed.stdout.strip() or "unknown"
     except (OSError, subprocess.SubprocessError):
-        return "unknown"
+        try:
+            git_dir = ROOT / ".git"
+            head = (git_dir / "HEAD").read_text(encoding="utf-8").strip()
+            if head.startswith("ref: "):
+                head = (git_dir / head[5:]).read_text(encoding="utf-8").strip()
+            return head[:7] if head else "unknown"
+        except OSError:
+            return "unknown"
 
 
 def _pct(values: list[float], percentile: float) -> float:
