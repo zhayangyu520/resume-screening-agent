@@ -102,6 +102,8 @@ def test_agent_graph_rule_scoring_handles_synonyms_and_ambiguity() -> None:
         ("查看这个任务前五名", {"task_id": "TASK-AGENT-001"}, "query_rankings", "get_rankings"),
         ("哪个候选人分数最高", {"task_id": "TASK-AGENT-001"}, "query_rankings", "get_rankings"),
         ("帮我确认一下 RESULT-82 的 R3 是符合的", {}, "resolve_unknown", "resolve_unknown"),
+        ("帮我确认一下 RESULT-82 的 HC-CERT 是符合的", {}, "resolve_unknown", "resolve_unknown"),
+        ("把 RESULT-82 的规则 HC-CERT 判为不符合", {}, "resolve_unknown", "resolve_unknown"),
         ("帮我筛一下这批简历", {}, "start_screening", "start_screening"),
         ("查看操作日志", {}, "get_audit_log", "get_audit_log"),
     ]
@@ -139,3 +141,22 @@ def test_agent_graph_v2_parses_chinese_counts_and_cleans_keyword() -> None:
     assert search["arguments"]["keyword"] == "Java"
     search = agent_graph.invoke({"message": "帮我找一个 Python 后端的岗位", "step_count": 0})
     assert search["arguments"]["keyword"] == "Python 后端"
+def test_agent_graph_resolves_hyphenated_rule_codes_with_explicit_decision() -> None:
+    """HC-CERT 等带连字符规则编号也应生成 resolve_unknown 确认预览。"""
+
+    passed = agent_graph.invoke(
+        {"message": "帮我确认一下 RESULT-82 的 HC-CERT 是符合的", "step_count": 0}
+    )
+    assert passed["intent"] == "resolve_unknown"
+    assert passed["tool_name"] == "resolve_unknown"
+    assert passed["arguments"]["rule_id"] == "HC-CERT"
+    assert passed["arguments"]["decision"] == "pass"
+    assert passed["requires_confirmation"] is True
+
+    failed = agent_graph.invoke(
+        {"message": "把 RESULT-82 的规则 HC-CERT 判为不符合", "step_count": 0}
+    )
+    assert failed["intent"] == "resolve_unknown"
+    assert failed["arguments"]["rule_id"] == "HC-CERT"
+    assert failed["arguments"]["decision"] == "fail"
+    assert failed["requires_confirmation"] is True

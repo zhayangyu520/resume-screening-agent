@@ -254,7 +254,7 @@ def _intent_scores(
     has_job_code = bool(JOB_CODE_PATTERN.search(message))
     has_task_code = bool(TASK_CODE_PATTERN.search(message))
     has_candidate_code = bool(CANDIDATE_CODE_PATTERN.search(message))
-    rule_code = re.search(r"(?<![A-Za-z0-9-])R\d+(?![A-Za-z0-9-])", message, re.IGNORECASE)
+    rule_id = _extract_rule_id(message)
     decision = _extract_decision(message)
     explain_markers = ("为什么", "解释", "原因", "依据", "没通过", "被淘汰")
     search_verbs = ("搜索", "查找", "找", "列出", "有哪些", "在招", "统计")
@@ -271,7 +271,7 @@ def _intent_scores(
         keyword in lower
         for keyword in ("unknown", "待核验", "确认规则", "确认条件", "条件确认")
     )
-    if decision and (unknown_marker or rule_code):
+    if decision and (unknown_marker or rule_id):
         add(AgentIntent.RESOLVE_UNKNOWN, 12)
     if any(
         keyword in message
