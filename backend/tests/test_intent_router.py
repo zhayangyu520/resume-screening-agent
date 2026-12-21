@@ -5,15 +5,28 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import pytest
+
 from app.agent import intent_router as intent_router_module
 from app.agent.graph import classify_intent
 from app.agent.intent_router import (
+    LLMRouterCircuitBreaker,
     build_default_llm_router,
+    reset_default_circuit_breaker,
+    route_with_llm,
     semantic_route,
     semantic_scores,
 )
 from app.core.config import settings
 from app.schemas.contracts import AgentIntent
+from app.services.llm_gateway import LLMUsage
+
+
+@pytest.fixture(autouse=True)
+def _reset_router_circuit() -> None:
+    reset_default_circuit_breaker()
+    yield
+    reset_default_circuit_breaker()
 
 
 def _invoke(
@@ -235,3 +248,102 @@ def test_real_router_prompt_prefers_context_and_repairs_bad_json(monkeypatch) ->
     assert "不要追问已经提供的信息" in fake_client.calls[0][0]
     assert "start_screening" in fake_client.calls[0][0]
     assert "JOB-1" in fake_client.calls[0][1]
+class _UsageFakeLLMClient(_FakeLLMClient):
+    def complete_json_with_usage(self, *, system_prompt: str, user_prompt: str):
+        content = self.complete_json(system_prompt=system_prompt, user_prompt=user_prompt)
+        return content, LLMUsage(prompt_tokens=12, completion_tokens=8, total_tokens=20)
+
+
+def test_router_captures_client_usage_and_exposes_model_calls(monkeypatch) -> None:
+    """真实客户端返回 usage 时，路由结果应透传 tokens 和模型调用次数。"""
+
+    fake_client = _UsageFakeLLMClient(
+        [
+            json.dumps(
+                {
+                    "intent": "search_jobs",
+                    "confidence": 0.93,
+                    "needs_clarification": False,
+                    "reason": "用户想找工作",
+                },
+                ensure_ascii=False,
+            )
+        ]
+    )
+    monkeypatch.setattr(
+        intent_router_module,
+        "get_default_llm_client",
+        lambda config: fake_client,
+    )
+    monkeypatch.setattr(settings, "llm_mode", "real")
+    monkeypatch.setattr(settings, "llm_api_key", "test-key")
+    router = build_default_llm_router(settings)
+    assert router is not None
+    result = _invoke("有没有适合我的前端工作", {}, router)
+    assert result["intent"] == "search_jobs"
+    assert result["routing_source"] == "llm"
+    assert result["routing_prompt_tokens"] == 12
+    assert result["routing_completion_tokens"] == 8
+    assert result["routing_total_tokens"] == 20
+    assert result["routing_model_calls"] == 1
+
+
+def test_circuit_breaker_opens_and_recovers_after_cooldown(monkeypatch) -> None:
+    """连续失败达到阈值后应短路，冷却后半开探测成功可恢复。"""
+
+    clock = [100.0]
+    monkeypatch.setattr(intent_router_module.time, "monotonic", lambda: clock[0])
+    breaker = LLMRouterCircuitBreaker(failure_threshold=2, recovery_time_seconds=60.0)
+    failing_calls = 0
+
+    def failing_router(message: str, context: dict[str, Any]) -> dict[str, Any]:
+        nonlocal failing_calls
+        failing_calls += 1
+        raise TimeoutError("模拟超时")
+
+    first = route_with_llm(
+        failing_router,
+        "有没有适合我的前端工作",
+        {},
+        confidence_threshold=0.6,
+        circuit_breaker=breaker,
+    )
+    second = route_with_llm(
+        failing_router,
+        "有没有适合我的前端工作",
+        {},
+        confidence_threshold=0.6,
+        circuit_breaker=breaker,
+    )
+    third = route_with_llm(
+        failing_router,
+        "有没有适合我的前端工作",
+        {},
+        confidence_threshold=0.6,
+        circuit_breaker=breaker,
+    )
+    assert first.source == "llm_fallback_error"
+    assert second.source == "llm_fallback_error"
+    assert third.source == "llm_circuit_open"
+    assert failing_calls == 2
+    assert breaker.is_open is True
+
+    clock[0] = 161.0
+    success_calls = 0
+
+    def success_router(message: str, context: dict[str, Any]) -> dict[str, Any]:
+        nonlocal success_calls
+        success_calls += 1
+        return {"intent": "search_jobs", "confidence": 0.92, "_model_calls": 1}
+
+    recovered = route_with_llm(
+        success_router,
+        "有没有适合我的前端工作",
+        {},
+        confidence_threshold=0.6,
+        circuit_breaker=breaker,
+    )
+    assert recovered.intent == AgentIntent.SEARCH_JOBS
+    assert recovered.source == "llm"
+    assert success_calls == 1
+    assert breaker.is_open is False

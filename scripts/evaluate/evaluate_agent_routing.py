@@ -144,6 +144,10 @@ def _run_case(
             "tool": actual_tool,
             "routing_source": source,
             "routing_score": score,
+            "prompt_tokens": int(result.get("routing_prompt_tokens") or 0),
+            "completion_tokens": int(result.get("routing_completion_tokens") or 0),
+            "total_tokens": int(result.get("routing_total_tokens") or 0),
+            "model_calls": int(result.get("routing_model_calls") or 0),
             "latency_ms": latency_ms,
         },
         "checks": checks,
@@ -158,10 +162,18 @@ def _compute_metrics(results: list[dict[str, Any]]) -> dict[str, Any]:
     tool_ok = sum(1 for item in results if item["checks"]["tool"])
     sources: dict[str, int] = {}
     latencies: list[float] = []
+    prompt_tokens = 0
+    completion_tokens = 0
+    total_tokens = 0
+    model_calls = 0
     for item in results:
         source = item["actual"]["routing_source"]
         sources[source] = sources.get(source, 0) + 1
         latencies.append(float(item["actual"]["latency_ms"]))
+        prompt_tokens += int(item["actual"].get("prompt_tokens") or 0)
+        completion_tokens += int(item["actual"].get("completion_tokens") or 0)
+        total_tokens += int(item["actual"].get("total_tokens") or 0)
+        model_calls += int(item["actual"].get("model_calls") or 0)
     return {
         "total_cases": total,
         "passed_cases": passed,
@@ -170,6 +182,12 @@ def _compute_metrics(results: list[dict[str, Any]]) -> dict[str, Any]:
         "intent_accuracy": _ratio(intent_ok, total),
         "tool_selection_accuracy": _ratio(tool_ok, total),
         "routing_source_counts": sources,
+        "model_calls": model_calls,
+        "token_usage": {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": total_tokens,
+        },
         "classification_latency_ms": {
             "mean": round(sum(latencies) / len(latencies), 4) if latencies else 0.0,
             "p95": _p95(latencies),
@@ -197,6 +215,10 @@ def _write_reports(report: dict[str, Any], output_dir: Path, prefix: str) -> dic
                 "routing_source",
                 "routing_score",
                 "latency_ms",
+                "prompt_tokens",
+                "completion_tokens",
+                "total_tokens",
+                "model_calls",
             ]
         )
         for item in report["cases"]:
@@ -212,6 +234,10 @@ def _write_reports(report: dict[str, Any], output_dir: Path, prefix: str) -> dic
                     actual["routing_source"],
                     actual["routing_score"] if actual["routing_score"] is not None else "",
                     actual["latency_ms"],
+                    actual.get("prompt_tokens", 0),
+                    actual.get("completion_tokens", 0),
+                    actual.get("total_tokens", 0),
+                    actual.get("model_calls", 0),
                 ]
             )
     metrics = report["metrics"]
@@ -230,6 +256,8 @@ def _write_reports(report: dict[str, Any], output_dir: Path, prefix: str) -> dic
         f"- 路由来源分布：{json.dumps(metrics['routing_source_counts'], ensure_ascii=False)}",
         f"- 分类耗时：平均 {metrics['classification_latency_ms']['mean']} ms / "
         f"P95 {metrics['classification_latency_ms']['p95']} ms",
+        f"- 模型调用次数：{metrics.get('model_calls', 0)}",
+        f"- Token Usage：{json.dumps(metrics.get('token_usage', {}), ensure_ascii=False)}",
         "",
         "| 用例 | 分类 | 期望意图 | 实际意图 | 路由来源 | 通过 |",
         "|---|---|---|---|---|---:|",
@@ -319,6 +347,8 @@ def main() -> None:
                 "llm_mode": settings.llm_mode,
                 "routing_source_counts": metrics["routing_source_counts"],
                 "classification_latency_ms": metrics["classification_latency_ms"],
+                "model_calls": metrics["model_calls"],
+                "token_usage": metrics["token_usage"],
                 "reports": paths,
             },
             ensure_ascii=False,

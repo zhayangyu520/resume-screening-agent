@@ -6,6 +6,8 @@ import json
 import logging
 import math
 import re
+import threading
+import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -16,6 +18,7 @@ from app.core.config import Settings, settings
 from app.schemas.contracts import AgentIntent
 from app.services.llm_gateway import (
     LLMClientError,
+    LLMUsage,
     generate_validated_json,
     get_default_llm_client,
 )
@@ -35,6 +38,10 @@ class IntentDecision:
     source: str
     score: float = 0.0
     confidence: float = 0.0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    model_calls: int = 0
 
 
 INTENT_EXAMPLES: dict[AgentIntent, tuple[str, ...]] = {
@@ -336,34 +343,163 @@ def semantic_route(
     return None
 
 
+class _UsageCapturingClient:
+    """按单次路由调用收集 usage，避免共享客户端上的并发串用。"""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+        self.usages: list[LLMUsage] = []
+
+    def complete_json(self, *, system_prompt: str, user_prompt: str) -> str:
+        with_usage = getattr(self.inner, "complete_json_with_usage", None)
+        if callable(with_usage):
+            content, usage = with_usage(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+            )
+            if usage is not None:
+                self.usages.append(usage)
+            return content
+        return self.inner.complete_json(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+        )
+
+
+class LLMRouterCircuitBreaker:
+    """进程内轻量熔断器：连续失败后短期停止 LLM 路由调用。"""
+
+    def __init__(
+        self,
+        *,
+        failure_threshold: int = 3,
+        recovery_time_seconds: float = 60.0,
+    ) -> None:
+        self.failure_threshold = max(1, int(failure_threshold))
+        self.recovery_time_seconds = max(0.0, float(recovery_time_seconds))
+        self._failures = 0
+        self._opened_at: float | None = None
+        self._half_open = False
+        self._lock = threading.Lock()
+
+    def allow_request(self) -> bool:
+        with self._lock:
+            if self._opened_at is None:
+                return True
+            elapsed = time.monotonic() - self._opened_at
+            if elapsed >= self.recovery_time_seconds and not self._half_open:
+                self._half_open = True
+                return True
+            return False
+
+    def record_success(self) -> None:
+        with self._lock:
+            self._failures = 0
+            self._opened_at = None
+            self._half_open = False
+
+    def record_failure(self) -> None:
+        with self._lock:
+            if self._half_open:
+                self._half_open = False
+                self._failures = self.failure_threshold
+                self._opened_at = time.monotonic()
+                return
+            self._failures += 1
+            if self._failures >= self.failure_threshold:
+                self._opened_at = time.monotonic()
+
+    @property
+    def is_open(self) -> bool:
+        with self._lock:
+            return self._opened_at is not None and not self._half_open
+
+
+_default_breaker_lock = threading.Lock()
+_default_circuit_breaker: LLMRouterCircuitBreaker | None = None
+
+
+def _get_default_circuit_breaker() -> LLMRouterCircuitBreaker:
+    global _default_circuit_breaker
+    with _default_breaker_lock:
+        if _default_circuit_breaker is None:
+            _default_circuit_breaker = LLMRouterCircuitBreaker(
+                failure_threshold=settings.agent_llm_circuit_failure_threshold,
+                recovery_time_seconds=settings.agent_llm_circuit_recovery_seconds,
+            )
+        return _default_circuit_breaker
+
+
+def reset_default_circuit_breaker() -> None:
+    global _default_circuit_breaker
+    with _default_breaker_lock:
+        _default_circuit_breaker = None
+
+
+def _nonnegative_int(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _decision_with_usage(
+    intent: AgentIntent,
+    source: str,
+    *,
+    score: float = 0.0,
+    confidence: float = 0.0,
+    raw: Any = None,
+) -> IntentDecision:
+    data = raw if isinstance(raw, dict) else {}
+    return IntentDecision(
+        intent=intent,
+        source=source,
+        score=score,
+        confidence=confidence,
+        prompt_tokens=_nonnegative_int(data.get("_prompt_tokens")),
+        completion_tokens=_nonnegative_int(data.get("_completion_tokens")),
+        total_tokens=_nonnegative_int(data.get("_total_tokens")),
+        model_calls=_nonnegative_int(data.get("_model_calls")),
+    )
+
+
 def _coerce_llm_decision(raw: Any) -> IntentDecision:
     if not isinstance(raw, dict):
-        return IntentDecision(intent=AgentIntent.UNKNOWN, source="llm_invalid_output")
+        return _decision_with_usage(AgentIntent.UNKNOWN, "llm_invalid_output")
     intent_value = str(raw.get("intent") or "unknown").strip()
     try:
         intent = AgentIntent(intent_value)
     except ValueError:
-        return IntentDecision(intent=AgentIntent.UNKNOWN, source="llm_invalid_output")
+        return _decision_with_usage(AgentIntent.UNKNOWN, "llm_invalid_output", raw=raw)
     try:
         confidence = float(raw.get("confidence") or 0.0)
     except (TypeError, ValueError):
         confidence = 0.0
     confidence = max(0.0, min(1.0, confidence))
     if bool(raw.get("needs_clarification", False)):
-        return IntentDecision(
-            intent=AgentIntent.UNKNOWN,
-            source="llm_needs_clarification",
+        return _decision_with_usage(
+            AgentIntent.UNKNOWN,
+            "llm_needs_clarification",
             score=confidence,
             confidence=confidence,
+            raw=raw,
         )
     if intent == AgentIntent.UNKNOWN:
-        return IntentDecision(
-            intent=AgentIntent.UNKNOWN,
-            source="llm_unknown",
+        return _decision_with_usage(
+            AgentIntent.UNKNOWN,
+            "llm_unknown",
             score=confidence,
             confidence=confidence,
+            raw=raw,
         )
-    return IntentDecision(intent=intent, source="llm", score=confidence, confidence=confidence)
+    return _decision_with_usage(
+        intent,
+        "llm",
+        score=confidence,
+        confidence=confidence,
+        raw=raw,
+    )
 
 
 def route_with_llm(
@@ -372,14 +508,21 @@ def route_with_llm(
     context: dict[str, Any],
     *,
     confidence_threshold: float,
+    circuit_breaker: LLMRouterCircuitBreaker | None = None,
 ) -> IntentDecision:
-    """调用 LLM 路由并做异常、低置信度和非法输出兜底。"""
+    """调用 LLM 路由并做异常、熔断、低置信度和非法输出兜底。"""
 
+    breaker = circuit_breaker or _get_default_circuit_breaker()
+    if not breaker.allow_request():
+        logger.warning("LLM 路由熔断中，跳过模型调用")
+        return IntentDecision(intent=AgentIntent.UNKNOWN, source="llm_circuit_open")
     try:
         raw = router(message, context)
     except Exception as exc:  # LLM 故障不能影响只读查询和人工确认边界
+        breaker.record_failure()
         logger.warning("LLM 意图路由失败 error=%s", type(exc).__name__)
         return IntentDecision(intent=AgentIntent.UNKNOWN, source="llm_fallback_error")
+    breaker.record_success()
     decision = _coerce_llm_decision(raw)
     if decision.intent == AgentIntent.UNKNOWN:
         return decision
@@ -389,11 +532,17 @@ def route_with_llm(
             source="llm_low_confidence",
             score=decision.confidence,
             confidence=decision.confidence,
+            prompt_tokens=decision.prompt_tokens,
+            completion_tokens=decision.completion_tokens,
+            total_tokens=decision.total_tokens,
+            model_calls=decision.model_calls,
         )
     logger.info(
-        "LLM 意图路由 intent=%s confidence=%.3f",
+        "LLM 意图路由 intent=%s confidence=%.3f total_tokens=%s model_calls=%s",
         decision.intent.value,
         decision.confidence,
+        decision.total_tokens,
+        decision.model_calls,
     )
     return decision
 
@@ -476,12 +625,20 @@ def build_default_llm_router(config: Settings | None = None) -> LLMRouter | None
             },
             ensure_ascii=False,
         )
+        capturing_client = _UsageCapturingClient(client)
         result = generate_validated_json(
-            client,
+            capturing_client,
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             validator=_validate_llm_router_payload,
         )
-        return result.value
+        decision = dict(result.value)
+        decision["_model_calls"] = max(1, result.repair_attempts + 1)
+        decision["_prompt_tokens"] = sum(usage.prompt_tokens for usage in capturing_client.usages)
+        decision["_completion_tokens"] = sum(
+            usage.completion_tokens for usage in capturing_client.usages
+        )
+        decision["_total_tokens"] = sum(usage.total_tokens for usage in capturing_client.usages)
+        return decision
 
     return router

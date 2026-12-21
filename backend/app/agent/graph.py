@@ -62,6 +62,10 @@ class AgentGraphState(TypedDict, total=False):
     routing_source: str
     routing_score: float
     routing_latency_ms: float
+    routing_prompt_tokens: int
+    routing_completion_tokens: int
+    routing_total_tokens: int
+    routing_model_calls: int
 
 
 def _codes(pattern: re.Pattern[str], message: str) -> list[str]:
@@ -482,6 +486,10 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
         "routing_source": decision.source,
         "routing_score": round(float(decision.score), 6),
         "routing_latency_ms": latency_ms,
+        "routing_prompt_tokens": decision.prompt_tokens,
+        "routing_completion_tokens": decision.completion_tokens,
+        "routing_total_tokens": decision.total_tokens,
+        "routing_model_calls": decision.model_calls,
         "step_count": int(state.get("step_count") or 0) + 1,
     }
 

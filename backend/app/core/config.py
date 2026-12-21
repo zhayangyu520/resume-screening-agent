@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.deepseek.com"
     llm_api_key: str = ""
     llm_model: str = "deepseek-chat"
+    llm_request_timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
 
     # Agent 只读工具瞬态故障最多自动重试次数；写操作和权限错误永不自动重试。
     agent_read_tool_max_retries: int = Field(default=1, ge=0, le=2)
@@ -44,6 +45,8 @@ class Settings(BaseSettings):
     agent_semantic_unknown_threshold: float = Field(default=0.35, ge=0, le=1)
     agent_llm_routing_enabled: bool = True
     agent_llm_confidence_threshold: float = Field(default=0.60, ge=0, le=1)
+    agent_llm_circuit_failure_threshold: int = Field(default=3, ge=1, le=20)
+    agent_llm_circuit_recovery_seconds: float = Field(default=60.0, ge=1.0, le=3600.0)
 
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://localhost:5173"]

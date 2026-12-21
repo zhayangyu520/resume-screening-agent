@@ -6,6 +6,7 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Generic, Protocol, TypeVar
 
 from openai import OpenAI
@@ -16,6 +17,36 @@ from app.core.request_context import get_trace_id
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
+
+
+@dataclass(frozen=True)
+class LLMUsage:
+    """单次模型调用的 Token 用量。"""
+
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+
+
+def _read_usage(response: Any) -> LLMUsage | None:
+    """从 OpenAI-compatible 响应提取 usage，兼容对象和字典。"""
+
+    raw = getattr(response, "usage", None)
+    if raw is None:
+        return None
+
+    def value(name: str) -> int:
+        item = raw.get(name, 0) if isinstance(raw, dict) else getattr(raw, name, 0)
+        return max(0, int(item or 0))
+
+    prompt_tokens = value("prompt_tokens")
+    completion_tokens = value("completion_tokens")
+    total_tokens = value("total_tokens") or prompt_tokens + completion_tokens
+    return LLMUsage(
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        total_tokens=total_tokens,
+    )
 
 
 class LLMClientError(RuntimeError):
@@ -70,8 +101,13 @@ class OpenAICompatibleJSONClient:
             timeout=timeout_seconds,
         )
 
-    def complete_json(self, *, system_prompt: str, user_prompt: str) -> str:
-        """调用 Chat Completions JSON 模式并返回原始字符串。"""
+    def complete_json_with_usage(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+    ) -> tuple[str, LLMUsage | None]:
+        """调用 JSON 模式并返回文本和 usage，避免共享可变状态造成并发串用。"""
 
         try:
             response = self._client.chat.completions.create(
@@ -91,22 +127,55 @@ class OpenAICompatibleJSONClient:
             raise LLMClientError("模型响应结构不完整") from exc
         if not isinstance(content, str) or not content.strip():
             raise LLMClientError("模型返回了空响应")
+        return content, _read_usage(response)
+
+    def complete_json(self, *, system_prompt: str, user_prompt: str) -> str:
+        """兼容最小 LLMClient 协议，只返回原始文本。"""
+
+        content, _ = self.complete_json_with_usage(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+        )
         return content
 
 
+
+@lru_cache(maxsize=4)
+def _get_cached_default_llm_client(
+    base_url: str,
+    api_key: str,
+    model: str,
+    timeout_seconds: float,
+) -> OpenAICompatibleJSONClient:
+    return OpenAICompatibleJSONClient(
+        base_url=base_url,
+        api_key=api_key,
+        model=model,
+        timeout_seconds=timeout_seconds,
+    )
+
+
+def clear_default_llm_client_cache() -> None:
+    """测试或配置热切换后清空客户端缓存。"""
+
+    _get_cached_default_llm_client.cache_clear()
+
+
 def get_default_llm_client(config: Settings | None = None) -> LLMClient | None:
-    """根据 LLM_MODE 构造默认客户端；mock 模式返回 None 走确定性本地抽取。"""
+    """按配置返回复用的客户端；mock 模式返回 None。"""
 
     active = config or settings
     if active.llm_mode == "mock":
         return None
     if not active.llm_api_key.strip():
         raise LLMConfigurationError("LLM_MODE=real 时必须配置 LLM_API_KEY")
-    return OpenAICompatibleJSONClient(
-        base_url=active.llm_base_url,
-        api_key=active.llm_api_key,
-        model=active.llm_model,
+    return _get_cached_default_llm_client(
+        active.llm_base_url,
+        active.llm_api_key,
+        active.llm_model,
+        active.llm_request_timeout_seconds,
     )
+
 
 
 def parse_json_object(raw: str) -> dict[str, Any]:
