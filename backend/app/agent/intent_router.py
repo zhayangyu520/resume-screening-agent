@@ -639,6 +639,51 @@ def _coerce_llm_decision(raw: Any) -> IntentDecision:
     )
 
 
+
+
+class LLMRouterConcurrencyGate:
+    """进程内并发闸门：限制同时进行的 LLM 路由调用，超额快速失败。"""
+
+    def __init__(
+        self,
+        *,
+        max_concurrency: int = 4,
+        queue_timeout_seconds: float = 1.0,
+    ) -> None:
+        self.max_concurrency = max(1, min(64, int(max_concurrency)))
+        self.queue_timeout_seconds = max(0.0, float(queue_timeout_seconds))
+        self._semaphore = threading.BoundedSemaphore(self.max_concurrency)
+
+    def acquire(self) -> bool:
+        if self.queue_timeout_seconds <= 0:
+            return self._semaphore.acquire(blocking=False)
+        return self._semaphore.acquire(timeout=self.queue_timeout_seconds)
+
+    def release(self) -> None:
+        self._semaphore.release()
+
+
+_default_gate_lock = threading.Lock()
+_default_router_gate: LLMRouterConcurrencyGate | None = None
+
+
+def _get_default_router_gate() -> LLMRouterConcurrencyGate:
+    global _default_router_gate
+    with _default_gate_lock:
+        if _default_router_gate is None:
+            _default_router_gate = LLMRouterConcurrencyGate(
+                max_concurrency=settings.agent_llm_router_max_concurrency,
+                queue_timeout_seconds=settings.agent_llm_router_queue_timeout_seconds,
+            )
+        return _default_router_gate
+
+
+def reset_default_router_gate() -> None:
+    global _default_router_gate
+    with _default_gate_lock:
+        _default_router_gate = None
+
+
 def route_with_llm(
     router: LLMRouter,
     message: str,
@@ -646,19 +691,26 @@ def route_with_llm(
     *,
     confidence_threshold: float,
     circuit_breaker: LLMRouterCircuitBreaker | None = None,
+    concurrency_gate: LLMRouterConcurrencyGate | None = None,
 ) -> IntentDecision:
-    """调用 LLM 路由并做异常、熔断、低置信度和非法输出兜底。"""
+    """调用 LLM 路由并做异常、熔断、并发限制、低置信度和非法输出兜底。"""
 
     breaker = circuit_breaker or _get_default_circuit_breaker()
     if not breaker.allow_request():
         logger.warning("LLM 路由熔断中，跳过模型调用")
         return IntentDecision(intent=AgentIntent.UNKNOWN, source="llm_circuit_open")
+    gate = concurrency_gate or _get_default_router_gate()
+    if not gate.acquire():
+        logger.warning("LLM 路由并发达到上限，快速回退")
+        return IntentDecision(intent=AgentIntent.UNKNOWN, source="llm_concurrency_limited")
     try:
         raw = router(message, context)
     except Exception as exc:  # LLM 故障不能影响只读查询和人工确认边界
         breaker.record_failure()
         logger.warning("LLM 意图路由失败 error=%s", type(exc).__name__)
         return IntentDecision(intent=AgentIntent.UNKNOWN, source="llm_fallback_error")
+    finally:
+        gate.release()
     breaker.record_success()
     decision = _coerce_llm_decision(raw)
     if decision.intent == AgentIntent.UNKNOWN:

@@ -56,6 +56,8 @@ class Settings(BaseSettings):
     agent_llm_router_timeout_seconds: float = Field(default=5.0, ge=1.0, le=60.0)
     agent_llm_router_max_retries: int = Field(default=1, ge=0, le=2)
     agent_llm_router_retry_backoff_seconds: float = Field(default=0.3, ge=0.0, le=5.0)
+    agent_llm_router_max_concurrency: int = Field(default=4, ge=1, le=32)
+    agent_llm_router_queue_timeout_seconds: float = Field(default=1.0, ge=0.0, le=30.0)
 
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://localhost:5173"]

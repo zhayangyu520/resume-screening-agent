@@ -11,8 +11,10 @@ from app.agent import intent_router as intent_router_module
 from app.agent.graph import classify_intent
 from app.agent.intent_router import (
     LLMRouterCircuitBreaker,
+    LLMRouterConcurrencyGate,
     build_default_llm_router,
     reset_default_circuit_breaker,
+    reset_default_router_gate,
     route_with_llm,
     semantic_route,
     semantic_scores,
@@ -25,8 +27,10 @@ from app.services.llm_gateway import LLMUsage
 @pytest.fixture(autouse=True)
 def _reset_router_circuit() -> None:
     reset_default_circuit_breaker()
+    reset_default_router_gate()
     yield
     reset_default_circuit_breaker()
+    reset_default_router_gate()
 
 
 def _invoke(
@@ -473,3 +477,39 @@ def test_router_uses_dedicated_timeout_and_retry_budget(monkeypatch) -> None:
         "max_retries": 1,
         "retry_backoff_seconds": 0.3,
     }
+def test_concurrency_gate_fast_fails_when_all_slots_busy() -> None:
+    """并发闸门占满时应快速回退，不调用模型；释放后恢复正常。"""
+
+    gate = LLMRouterConcurrencyGate(max_concurrency=1, queue_timeout_seconds=0.01)
+    breaker = LLMRouterCircuitBreaker(failure_threshold=3, recovery_time_seconds=60.0)
+    calls = 0
+
+    def router(message: str, context: dict[str, Any]) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        return {"intent": "search_jobs", "confidence": 0.92}
+
+    assert gate.acquire() is True
+    blocked = route_with_llm(
+        router,
+        "有没有适合我的前端工作",
+        {},
+        confidence_threshold=0.6,
+        circuit_breaker=breaker,
+        concurrency_gate=gate,
+    )
+    assert blocked.source == "llm_concurrency_limited"
+    assert calls == 0
+
+    gate.release()
+    allowed = route_with_llm(
+        router,
+        "有没有适合我的前端工作",
+        {},
+        confidence_threshold=0.6,
+        circuit_breaker=breaker,
+        concurrency_gate=gate,
+    )
+    assert allowed.intent == AgentIntent.SEARCH_JOBS
+    assert allowed.source == "llm"
+    assert calls == 1
