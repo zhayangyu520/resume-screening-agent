@@ -136,6 +136,7 @@ class OpenAICompatibleJSONClient:
         retry_backoff_seconds: float = 0.5,
         client: Any | None = None,
     ) -> None:
+        self.timeout_seconds = float(timeout_seconds)
         self.model = model
         self.max_retries = max(0, min(3, int(max_retries)))
         self.retry_backoff_seconds = max(0.0, float(retry_backoff_seconds))
@@ -228,21 +229,36 @@ def clear_default_llm_client_cache() -> None:
     _get_cached_default_llm_client.cache_clear()
 
 
-def get_default_llm_client(config: Settings | None = None) -> LLMClient | None:
-    """按配置返回复用的客户端；mock 模式返回 None。"""
+def get_default_llm_client(
+    config: Settings | None = None,
+    *,
+    timeout_seconds: float | None = None,
+    max_retries: int | None = None,
+    retry_backoff_seconds: float | None = None,
+) -> LLMClient | None:
+    """按配置返回复用客户端；可选参数用于路由与抽取使用独立预算。"""
 
     active = config or settings
     if active.llm_mode == "mock":
         return None
     if not active.llm_api_key.strip():
         raise LLMConfigurationError("LLM_MODE=real 时必须配置 LLM_API_KEY")
+    resolved_timeout = (
+        active.llm_request_timeout_seconds if timeout_seconds is None else timeout_seconds
+    )
+    resolved_retries = active.llm_max_retries if max_retries is None else max_retries
+    resolved_backoff = (
+        active.llm_retry_backoff_seconds
+        if retry_backoff_seconds is None
+        else retry_backoff_seconds
+    )
     return _get_cached_default_llm_client(
         active.llm_base_url,
         active.llm_api_key,
         active.llm_model,
-        active.llm_request_timeout_seconds,
-        active.llm_max_retries,
-        active.llm_retry_backoff_seconds,
+        resolved_timeout,
+        resolved_retries,
+        resolved_backoff,
     )
 
 

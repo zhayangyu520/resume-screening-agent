@@ -6,6 +6,7 @@ from time import perf_counter
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.agent.intent_router import build_default_llm_router
 from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.request_context import (
@@ -23,6 +24,7 @@ from app.services.llm_gateway import warm_default_llm_client
 async def lifespan(_: FastAPI):
     ensure_bucket()
     warm_default_llm_client()
+    build_default_llm_router(settings)
     yield
 
 

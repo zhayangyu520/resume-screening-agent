@@ -736,7 +736,12 @@ def build_default_llm_router(config: Settings | None = None) -> LLMRouter | None
     if not active.agent_llm_routing_enabled or active.llm_mode != "real":
         return None
     try:
-        client = get_default_llm_client(active)
+        client = get_default_llm_client(
+            active,
+            timeout_seconds=active.agent_llm_router_timeout_seconds,
+            max_retries=active.agent_llm_router_max_retries,
+            retry_backoff_seconds=active.agent_llm_router_retry_backoff_seconds,
+        )
     except LLMClientError as exc:
         logger.warning("LLM 路由客户端不可用: %s", type(exc).__name__)
         return None

@@ -163,3 +163,25 @@ def test_warm_default_llm_client_only_builds_in_real_mode(monkeypatch) -> None:
     monkeypatch.setattr(settings, "llm_mode", "mock")
     assert warm_default_llm_client(settings) is None
     assert calls == 1
+
+def test_default_llm_client_accepts_router_budget_overrides(monkeypatch) -> None:
+    """同一缓存工厂可按覆盖参数构建路由专用客户端预算。"""
+
+    clear_default_llm_client_cache()
+    monkeypatch.setattr(settings, "llm_mode", "real")
+    monkeypatch.setattr(settings, "llm_base_url", "https://example.invalid")
+    monkeypatch.setattr(settings, "llm_api_key", "test-key")
+    monkeypatch.setattr(settings, "llm_model", "test-model")
+    try:
+        client = get_default_llm_client(
+            settings,
+            timeout_seconds=5.0,
+            max_retries=1,
+            retry_backoff_seconds=0.3,
+        )
+        assert client is not None
+        assert client.timeout_seconds == 5.0
+        assert client.max_retries == 1
+        assert client.retry_backoff_seconds == 0.3
+    finally:
+        clear_default_llm_client_cache()

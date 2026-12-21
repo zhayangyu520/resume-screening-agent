@@ -233,7 +233,7 @@ def test_real_router_prompt_prefers_context_and_repairs_bad_json(monkeypatch) ->
     monkeypatch.setattr(
         intent_router_module,
         "get_default_llm_client",
-        lambda config: fake_client,
+        lambda config, **kwargs: fake_client,
     )
     monkeypatch.setattr(settings, "llm_mode", "real")
     monkeypatch.setattr(settings, "llm_api_key", "test-key")
@@ -282,7 +282,7 @@ def test_router_captures_client_usage_and_exposes_model_calls(monkeypatch) -> No
     monkeypatch.setattr(
         intent_router_module,
         "get_default_llm_client",
-        lambda config: fake_client,
+        lambda config, **kwargs: fake_client,
     )
     monkeypatch.setattr(settings, "llm_mode", "real")
     monkeypatch.setattr(settings, "llm_api_key", "test-key")
@@ -445,3 +445,31 @@ def test_llm_fallback_receives_conversation_history_context() -> None:
     assert result["intent"] == "search_jobs"
     assert result["routing_source"] == "llm"
     assert captured["_conversation_history"][0]["content"] == "上次想找前端岗位"
+
+def test_router_uses_dedicated_timeout_and_retry_budget(monkeypatch) -> None:
+    """意图路由应使用独立的 5s/1 次/0.3s 预算，不复用抽取任务的 15s 预算。"""
+
+    captured: dict[str, Any] = {}
+    fake_client = _FakeLLMClient(['{"intent":"unknown","confidence":0.1}'])
+
+    def fake_get_default(config, **kwargs):
+        captured.update(kwargs)
+        return fake_client
+
+    monkeypatch.setattr(
+        intent_router_module,
+        "get_default_llm_client",
+        fake_get_default,
+    )
+    monkeypatch.setattr(settings, "llm_mode", "real")
+    monkeypatch.setattr(settings, "llm_api_key", "test-key")
+    monkeypatch.setattr(settings, "agent_llm_router_timeout_seconds", 5.0)
+    monkeypatch.setattr(settings, "agent_llm_router_max_retries", 1)
+    monkeypatch.setattr(settings, "agent_llm_router_retry_backoff_seconds", 0.3)
+    router = build_default_llm_router(settings)
+    assert router is not None
+    assert captured == {
+        "timeout_seconds": 5.0,
+        "max_retries": 1,
+        "retry_backoff_seconds": 0.3,
+    }
