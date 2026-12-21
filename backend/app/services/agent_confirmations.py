@@ -244,10 +244,17 @@ def _ensure_action_role(action: str, current_user: CurrentUser) -> None:
     if allowed is None:
         raise AgentConfirmationError("该写操作尚未接入执行器，暂不能确认执行。", 409)
     if current_user.role not in allowed:
+        role_value = getattr(current_user.role, "value", current_user.role)
+        role_name = {
+            "recruiter": "招聘人员",
+            "reviewer": "审核人员",
+            "admin": "管理员",
+        }.get(str(role_value), str(role_value))
         message = (
-            "当前角色无权创建筛选任务。"
+            f"当前账号是{role_name}，不能创建筛选任务。"
+            "请切换为招聘人员或管理员账号，选择岗位和批次后重新发起筛选。"
             if action == "start_screening"
-            else "当前角色无权执行该写操作。"
+            else f"当前账号是{role_name}，无权执行该写操作。"
         )
         raise AgentConfirmationError(message, 403)
 

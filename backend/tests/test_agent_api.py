@@ -689,7 +689,8 @@ def test_agent_confirmation_endpoint_validation_expiry_and_roles(
         },
     )
     assert denied.status_code == 403
-    assert "无权" in denied.json()["detail"]
+    assert "审核人员" in denied.json()["detail"]
+    assert "不能创建筛选任务" in denied.json()["detail"]
 
 
 def test_agent_audit_tool_enforces_role_permissions(
@@ -1014,3 +1015,29 @@ def test_mask_arguments_keeps_audit_page_size_for_trace() -> None:
 
     masked = mask_arguments({"task_id": "TASK-AGENT-001", "page_size": 5})
     assert masked == {"task_id": "TASK-AGENT-001", "page_size": 5}
+
+def test_agent_reviewer_start_screening_returns_role_guidance(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+    reviewer_headers,
+) -> None:
+    """审核人员创建筛选任务时应返回清晰角色指引，不暴露确认令牌术语。"""
+
+    seeded = _seed_agent_data(db_session)
+    before = len(list(db_session.scalars(select(ScreeningTask))))
+    thread_id = _create_thread(client, reviewer_headers)
+    response = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=reviewer_headers,
+        json={"message": "帮我筛选这批简历", "context": _screening_context(seeded)},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["intent"] == "start_screening"
+    assert body["requires_confirmation"] is False
+    assert body["pending_confirmation"] is None
+    assert "审核人员" in body["answer"]
+    assert "不能创建筛选任务" in body["answer"]
+    assert "确认令牌" not in body["answer"]
+    assert len(list(db_session.scalars(select(ScreeningTask)))) == before

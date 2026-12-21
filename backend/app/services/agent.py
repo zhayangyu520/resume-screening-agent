@@ -373,11 +373,14 @@ def process_agent_message(
                     "确认令牌有效期 5 分钟，确认后才会执行；当前没有修改业务数据。"
                 )
             except AgentConfirmationError as exc:
-                answer = (
-                    f"该写操作需要人工确认，但{exc.message} 当前未生成确认令牌，未修改任何数据。"
-                )
+                # 403 是角色边界，不向用户暴露内部确认令牌术语。
                 if exc.status_code == 403:
+                    answer = exc.message
                     requires_confirmation = False
+                else:
+                    answer = (
+                        f"该写操作需要人工确认，但{exc.message} 当前未执行，未修改任何数据。"
+                    )
                 _mark_confirmation_unavailable(db, thread.id, graph_result, answer)
 
     assistant_message = AgentMessage(

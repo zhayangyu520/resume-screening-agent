@@ -151,86 +151,208 @@ def _extract_comment_text(message: str) -> str | None:
     return cleaned[:1000] if cleaned else None
 
 
+INTENT_TOOL_MAP: dict[AgentIntent, str | None] = {
+    AgentIntent.SEARCH_JOBS: "search_jobs",
+    AgentIntent.GET_JOB: "get_job",
+    AgentIntent.GET_TASK_STATUS: "get_task_status",
+    AgentIntent.QUERY_RANKINGS: "get_rankings",
+    AgentIntent.GET_CANDIDATE_DETAIL: "get_candidate_detail",
+    AgentIntent.EXPLAIN_CANDIDATE: "explain_candidate",
+    AgentIntent.COMPARE_CANDIDATES: "compare_candidates",
+    AgentIntent.START_SCREENING: "start_screening",
+    AgentIntent.RESOLVE_UNKNOWN: "resolve_unknown",
+    AgentIntent.MANUAL_REORDER: "manual_reorder",
+    AgentIntent.GENERATE_INTERVIEW_QUESTIONS: "generate_interview_questions",
+    AgentIntent.GENERATE_COMMENT_DRAFT: "generate_comment_draft",
+    AgentIntent.GET_AUDIT_LOG: "get_audit_log",
+    AgentIntent.UNKNOWN: None,
+}
+
+_CN_RANK_NUMBER = r"[0-9零〇一二两三四五六七八九十]+"
+
+
+def _intent_scores(
+    message: str,
+    lower: str,
+    context: dict[str, Any],
+) -> dict[AgentIntent, int]:
+    """按业务证据给各意图累计分数，避免规则顺序改变造成误判。"""
+
+    scores: dict[AgentIntent, int] = {intent: 0 for intent in INTENT_TOOL_MAP}
+
+    def add(intent: AgentIntent, points: int) -> None:
+        scores[intent] += points
+
+    upper = message.upper()
+    has_job_word = "岗位" in message or "职位" in message
+    has_job_code = bool(JOB_CODE_PATTERN.search(message))
+    has_task_code = bool(TASK_CODE_PATTERN.search(message))
+    has_candidate_code = bool(CANDIDATE_CODE_PATTERN.search(message))
+    rule_code = re.search(r"(?<![A-Za-z0-9-])R\d+(?![A-Za-z0-9-])", message, re.IGNORECASE)
+    decision = _extract_decision(message)
+    explain_markers = ("为什么", "解释", "原因", "依据", "没通过", "被淘汰")
+    search_verbs = ("搜索", "查找", "找", "列出", "有哪些", "在招", "统计")
+    write_content_intent = any(
+        keyword in message for keyword in ("评语", "评价草稿", "评语草稿", "面试题", "面试问题")
+    )
+
+    # 写操作：以业务对象和明确动作词判断，不直接执行。
+    if any(keyword in message for keyword in ("面试题", "面试问题")):
+        add(AgentIntent.GENERATE_INTERVIEW_QUESTIONS, 14)
+    if any(keyword in message for keyword in ("评语", "评价草稿", "评语草稿")):
+        add(AgentIntent.GENERATE_COMMENT_DRAFT, 14)
+    unknown_marker = any(
+        keyword in lower
+        for keyword in ("unknown", "待核验", "确认规则", "确认条件", "条件确认")
+    )
+    if decision and (unknown_marker or rule_code):
+        add(AgentIntent.RESOLVE_UNKNOWN, 12)
+    if any(
+        keyword in message
+        for keyword in ("调整顺序", "重新排序", "手动排序", "拖动排序", "排序调整")
+    ):
+        add(AgentIntent.MANUAL_REORDER, 12)
+    if any(
+        keyword in message
+        for keyword in ("审计", "操作记录", "操作日志", "变更记录", "操作审计")
+    ):
+        add(AgentIntent.GET_AUDIT_LOG, 12)
+    if any(keyword in message for keyword in ("对比", "比较", "做个对比", "PK")):
+        add(AgentIntent.COMPARE_CANDIDATES, 12)
+    if any(keyword in message for keyword in explain_markers):
+        add(AgentIntent.EXPLAIN_CANDIDATE, 10)
+
+    # 排名：识别“排名/前N/分数最高/从高到低”，岗位搜索里的前N不做排名。
+    ranking_markers = (
+        "排名", "排序结果", "候选人列表", "前几", "分数最高", "最高分", "从高到低", "按总分"
+    )
+    if any(keyword in message for keyword in ranking_markers):
+        add(AgentIntent.QUERY_RANKINGS, 10)
+    if re.search(rf"前\s*{_CN_RANK_NUMBER}", message):
+        add(AgentIntent.QUERY_RANKINGS, 8)
+    if has_job_word and any(keyword in message for keyword in search_verbs):
+        scores[AgentIntent.QUERY_RANKINGS] -= 8
+
+    # 候选人详情：候选人 + 信息/资料/详情；解释类优先不被详情覆盖。
+    if not any(keyword in message for keyword in explain_markers) and any(
+        keyword in message
+        for keyword in ("候选人详情", "候选人信息", "查看候选人", "看看候选人", "当前候选人")
+    ):
+        add(AgentIntent.GET_CANDIDATE_DETAIL, 10)
+    if "候选人" in message and any(keyword in message for keyword in ("资料", "信息", "详情")):
+        if not any(keyword in message for keyword in explain_markers):
+            add(AgentIntent.GET_CANDIDATE_DETAIL, 10)
+    if has_candidate_code and any(
+        keyword in message for keyword in ("资料", "信息", "详情", "看看", "查看", "评分")
+    ):
+        if not any(keyword in message for keyword in explain_markers):
+            add(AgentIntent.GET_CANDIDATE_DETAIL, 8)
+
+    # 任务状态：明确任务编号或任务/进度/状态表达。
+    task_markers = (
+        "任务状态", "筛选进度", "任务进度", "跑完", "到哪一步", "处理完",
+        "什么状态", "什么情况", "目前是什么状态", "现在是什么状态",
+    )
+    if any(keyword in message for keyword in task_markers):
+        add(AgentIntent.GET_TASK_STATUS, 10)
+    if has_task_code and any(
+        keyword in message for keyword in ("状态", "进度", "到哪", "多久", "跑完", "处理完", "情况")
+    ):
+        add(AgentIntent.GET_TASK_STATUS, 10)
+    if "任务" in message and any(
+        keyword in message for keyword in ("进度", "状态", "情况", "怎么样", "如何", "跑")
+    ):
+        add(AgentIntent.GET_TASK_STATUS, 9)
+
+    # 岗位详情：显式 JOB 编号、JD 要求、岗位介绍等；写正文中的“岗位要求”不抢评语意图。
+    if not write_content_intent:
+        if any(
+            keyword in upper
+            for keyword in ("JD详情", "JD 详情", "JD内容", "JD 内容", "JD信息", "JD 信息")
+        ):
+            add(AgentIntent.GET_JOB, 12)
+        if any(
+            keyword in message
+            for keyword in ("岗位详情", "职位详情", "岗位介绍", "职位介绍", "岗位要求", "职位要求")
+        ):
+            add(AgentIntent.GET_JOB, 12)
+        if has_job_code and (has_job_word or "JD" in upper or any(
+            keyword in message for keyword in ("做什么", "要求", "介绍")
+        )):
+            add(AgentIntent.GET_JOB, 12)
+        if context.get("job_id") and any(
+            keyword in message
+            for keyword in ("详情", "信息", "介绍", "要求", "做什么", "怎么样", "如何")
+        ):
+            add(AgentIntent.GET_JOB, 9)
+        if re.search(r"(岗位|职位).{0,12}(做什么|要求|介绍|详情|信息|怎么样|如何)", message):
+            add(AgentIntent.GET_JOB, 10)
+
+    # 岗位搜索：有岗位关键词 + 搜索/列表动作。
+    if has_job_word and any(keyword in message for keyword in search_verbs):
+        add(AgentIntent.SEARCH_JOBS, 10)
+    if any(
+        keyword in message
+        for keyword in ("岗位列表", "职位列表", "有哪些岗位", "有哪些在招", "在招职位")
+    ):
+        add(AgentIntent.SEARCH_JOBS, 12)
+    if has_job_code and any(keyword in message for keyword in search_verbs):
+        add(AgentIntent.SEARCH_JOBS, 10)
+    if has_job_word and not context.get("job_id") and scores[AgentIntent.GET_JOB] < 8:
+        add(AgentIntent.SEARCH_JOBS, 5)
+
+    # 写操作 start_screening：筛一下/筛简历也应识别；但不要抢走筛选进度。
+    if re.search(r"筛一下|筛简历|筛选", message):
+        points = 4 if any(keyword in message for keyword in ("筛选进度", "筛选结果")) else 10
+        add(AgentIntent.START_SCREENING, points)
+    if re.search(r"(开始|发起|创建).{0,8}筛选", message):
+        add(AgentIntent.START_SCREENING, 10)
+
+    # 指代消解：只在明确“继续/刚才/然后呢”等追问语时使用上下文。
+    if max(scores.values()) < 6:
+        follow_up = any(
+            keyword in message for keyword in ("继续", "刚才", "然后呢", "上一个", "下一步")
+        )
+        if follow_up:
+            candidate_focus = "候选人" in message and context.get("candidate_code")
+            task_focus = ("任务" in message or any(
+                keyword in message for keyword in ("进度", "状态", "情况")
+            )) and context.get("task_id")
+            job_focus = ("岗位" in message or "职位" in message) and context.get("job_id")
+            if candidate_focus:
+                add(AgentIntent.GET_CANDIDATE_DETAIL, 8)
+            elif task_focus:
+                add(AgentIntent.GET_TASK_STATUS, 8)
+            elif job_focus:
+                add(AgentIntent.GET_JOB, 8)
+            else:
+                objects = [
+                    key for key in ("task_id", "candidate_code", "job_id") if context.get(key)
+                ]
+                if len(objects) == 1:
+                    if context.get("task_id"):
+                        add(AgentIntent.GET_TASK_STATUS, 6)
+                    elif context.get("candidate_code"):
+                        add(AgentIntent.GET_CANDIDATE_DETAIL, 6)
+                    elif context.get("job_id"):
+                        add(AgentIntent.GET_JOB, 6)
+    return scores
+
+
 def classify_intent(state: AgentGraphState) -> dict[str, Any]:
-    """根据自然语言和线程上下文识别业务意图并选择候选工具。"""
+    """用表驱动规则评分选择唯一意图，再由固定映射得到高层业务工具。"""
 
     message = str(state.get("message") or "").strip()
     context = state.get("context") or {}
     lower = message.lower()
-
-    if any(keyword in message for keyword in ("面试题", "面试问题")):
-        intent, tool = AgentIntent.GENERATE_INTERVIEW_QUESTIONS, "generate_interview_questions"
-    elif any(keyword in message for keyword in ("评语", "评价草稿")):
-        intent, tool = AgentIntent.GENERATE_COMMENT_DRAFT, "generate_comment_draft"
-    elif (
-        any(
-            keyword in lower
-            for keyword in ("unknown", "待核验", "确认规则", "确认条件", "条件确认")
-        )
-    ) and any(
-        keyword in lower
-        for keyword in ("确认", "满足", "不满足", "通过", "不通过", "pass", "fail")
-    ):
-        intent, tool = AgentIntent.RESOLVE_UNKNOWN, "resolve_unknown"
-    elif any(keyword in message for keyword in ("调整顺序", "重新排序", "手动排序")):
-        intent, tool = AgentIntent.MANUAL_REORDER, "manual_reorder"
-    elif any(keyword in message for keyword in ("审计", "操作记录")):
-        intent, tool = AgentIntent.GET_AUDIT_LOG, "get_audit_log"
-    elif any(keyword in message for keyword in ("对比", "比较")):
-        intent, tool = AgentIntent.COMPARE_CANDIDATES, "compare_candidates"
-    elif any(keyword in message for keyword in ("为什么", "解释", "原因")):
-        intent, tool = AgentIntent.EXPLAIN_CANDIDATE, "explain_candidate"
-    elif any(
-        keyword in message for keyword in ("排名", "排序结果", "前几", "候选人列表")
-    ) or (
-        not ("岗位" in message or "职位" in message)
-        and re.search(r"前\s*\d+", message)
-    ):
-        intent, tool = AgentIntent.QUERY_RANKINGS, "get_rankings"
-    elif any(keyword in message for keyword in ("候选人详情", "候选人信息", "查看候选人")):
-        intent, tool = AgentIntent.GET_CANDIDATE_DETAIL, "get_candidate_detail"
-    elif any(keyword in message for keyword in ("任务状态", "筛选进度", "任务进度", "跑完")):
-        intent, tool = AgentIntent.GET_TASK_STATUS, "get_task_status"
-    elif any(keyword in message for keyword in ("岗位详情", "职位详情", "JD详情")):
-        intent, tool = AgentIntent.GET_JOB, "get_job"
-    elif any(
-        keyword in lower for keyword in ("搜索岗位", "查找岗位", "查岗位", "有哪些岗位", "岗位列表")
-    ):
-        intent, tool = AgentIntent.SEARCH_JOBS, "search_jobs"
-    elif "岗位" in message or "职位" in message:
-        if context.get("job_id") and any(
-            keyword in message for keyword in ("详情", "信息", "介绍")
-        ):
-            intent, tool = AgentIntent.GET_JOB, "get_job"
-        elif any(keyword in message for keyword in ("搜索", "查找", "查", "找", "列表")):
-            intent, tool = AgentIntent.SEARCH_JOBS, "search_jobs"
-        elif context.get("job_id"):
-            intent, tool = AgentIntent.GET_JOB, "get_job"
-        else:
-            intent, tool = AgentIntent.SEARCH_JOBS, "search_jobs"
-    elif "筛选" in message:
-        intent, tool = AgentIntent.START_SCREENING, "start_screening"
-    elif any(keyword in message for keyword in ("继续", "然后呢", "刚才", "这个")) and context:
-        # 指代消解优先跟随消息中明确的业务对象，避免同一线程同时带 task_id 和
-        # candidate_code 时总被误判为任务状态。
-        if "候选人" in message and context.get("candidate_code"):
-            intent, tool = AgentIntent.GET_CANDIDATE_DETAIL, "get_candidate_detail"
-        elif "任务" in message and context.get("task_id"):
-            intent, tool = AgentIntent.GET_TASK_STATUS, "get_task_status"
-        elif context.get("task_id"):
-            intent, tool = AgentIntent.GET_TASK_STATUS, "get_task_status"
-        elif context.get("candidate_code"):
-            intent, tool = AgentIntent.GET_CANDIDATE_DETAIL, "get_candidate_detail"
-        elif context.get("job_id"):
-            intent, tool = AgentIntent.GET_JOB, "get_job"
-        else:
-            intent, tool = AgentIntent.UNKNOWN, None
-    else:
-        intent, tool = AgentIntent.UNKNOWN, None
-
+    scores = _intent_scores(message, lower, context)
+    best_intent = max(scores, key=lambda intent: scores[intent])
+    best_score = scores[best_intent]
+    if best_score < 6:
+        best_intent = AgentIntent.UNKNOWN
     return {
-        "intent": intent.value,
-        "tool_name": tool,
+        "intent": best_intent.value,
+        "tool_name": INTENT_TOOL_MAP[best_intent],
         "step_count": int(state.get("step_count") or 0) + 1,
     }
 
