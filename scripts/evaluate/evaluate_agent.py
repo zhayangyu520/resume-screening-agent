@@ -71,6 +71,15 @@ def _format_value(value: Any, values: dict[str, Any]) -> Any:
     return value
 
 
+def _dataset_path_label(path: Path) -> str:
+    """把评测数据集路径记录为仓库相对 POSIX 路径，仓库外路径保持原样。"""
+
+    try:
+        return path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
 def _git_commit() -> str:
     """读取当前 HEAD 短提交号，供报告追溯评测代码版本。"""
 
@@ -528,7 +537,7 @@ def main() -> None:
             "rule_version": "rules-v1",
             "weight_version": "weights-v1",
             "llm_mode": llm_mode,
-            "dataset_path": "evaluation/agent_cases.json",
+            "dataset_path": _dataset_path_label(args.cases),
             "dataset_hash": hashlib.sha256(dataset_bytes).hexdigest(),
             "fixture": {
                 "job_code": values["job_code"],

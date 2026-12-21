@@ -16,6 +16,7 @@ from evaluation.agent_eval import (
     validate_agent_cases,
     write_agent_reports,
 )
+from scripts.evaluate.evaluate_agent import _dataset_path_label
 
 ROOT = Path(__file__).resolve().parents[2]
 CASES_PATH = ROOT / "evaluation" / "agent_cases.json"
@@ -168,3 +169,16 @@ def test_summarize_latencies_handles_empty_and_percentiles() -> None:
     assert summary["p50"] == 30.0
     assert summary["p95"] == 50.0
     assert summary["max"] == 50.0
+
+def test_dataset_path_label_records_repository_relative_path() -> None:
+    """专项数据集报告必须记录实际传入的数据集路径，而不是默认 53 条路径。"""
+
+    target = ROOT / "evaluation" / "agent_entity_cases.json"
+    assert _dataset_path_label(target) == "evaluation/agent_entity_cases.json"
+
+
+def test_dataset_path_label_keeps_external_path(tmp_path: Path) -> None:
+    """仓库外临时数据集路径不应因无法相对化而报错。"""
+
+    target = tmp_path / "cases.json"
+    assert _dataset_path_label(target) == target.as_posix()
