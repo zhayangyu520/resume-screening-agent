@@ -402,6 +402,13 @@ def _intent_scores(
                         add(AgentIntent.GET_CANDIDATE_DETAIL, 6)
                     elif context.get("job_id"):
                         add(AgentIntent.GET_JOB, 6)
+
+    if max(scores.values()) < 6 and context.get("resolved_reference"):
+        reference_kind = context.get("resolved_reference")
+        if reference_kind == "task":
+            add(AgentIntent.GET_TASK_STATUS, 6)
+        elif reference_kind in {"candidate", "result"}:
+            add(AgentIntent.GET_CANDIDATE_DETAIL, 6)
     return scores
 
 
@@ -517,7 +524,13 @@ def extract_arguments(state: AgentGraphState) -> dict[str, Any]:
             if reason:
                 arguments["reason"] = reason
         elif tool_name == "generate_interview_questions":
-            count = _extract_limit(message) or 6
+            # “这个任务筛选的第一名”中的“一名”是对象引用，不是题目数量。
+            count_source = re.sub(
+                r"(?:这个|当前|该)?任务.{0,12}(?:筛选|排名)(?:的)?第[一1]名",
+                "",
+                message,
+            )
+            count = _extract_limit(count_source) or 6
             arguments["mode"] = "generate_all"
             arguments["count"] = max(1, min(10, count))
         elif tool_name == "generate_comment_draft":

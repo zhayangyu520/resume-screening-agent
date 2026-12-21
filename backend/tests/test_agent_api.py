@@ -1041,3 +1041,40 @@ def test_agent_reviewer_start_screening_returns_role_guidance(
     assert "不能创建筛选任务" in body["answer"]
     assert "确认令牌" not in body["answer"]
     assert len(list(db_session.scalars(select(ScreeningTask)))) == before
+
+def test_agent_resolves_recent_task_and_top_ranked_result(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+) -> None:
+    """自然语言“最近一个任务”和“这个任务筛选的第一名”应自动带入真实业务编码。"""
+
+    seeded = _seed_agent_data(db_session)
+    result = db_session.scalar(
+        select(ScreeningResult).where(ScreeningResult.candidate_code == CANDIDATE_CODE)
+    )
+    assert result is not None
+    thread_id = _create_thread(client, recruiter_headers)
+
+    recent = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={"message": "最近一个任务", "context": {}},
+    )
+    assert recent.status_code == 200
+    assert recent.json()["intent"] == "get_task_status"
+    assert seeded["task_code"] in recent.json()["answer"]
+
+    top = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={"message": "给这个任务筛选的第一名生成 6 道面试题", "context": {}},
+    )
+    assert top.status_code == 200
+    body = top.json()
+    assert body["intent"] == "generate_interview_questions"
+    pending = body["pending_confirmation"]
+    assert pending is not None
+    assert pending["arguments"]["result_id"] == f"RESULT-{result.id}"
+    assert pending["arguments"]["candidate_code"] == CANDIDATE_CODE
+    assert pending["arguments"]["count"] == 6

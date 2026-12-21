@@ -44,6 +44,7 @@ from app.services.agent_confirmations import (
 )
 from app.services.agent_events import append_agent_event, get_latest_event_id
 from app.services.audit import record_audit_event
+from app.services.entity_resolver import resolve_entity_reference
 
 JOB_CODE_PATTERN = re.compile(r"JOB-[A-Za-z0-9-]+")
 TASK_CODE_PATTERN = re.compile(r"TASK-[A-Za-z0-9-]+")
@@ -148,6 +149,53 @@ def _merge_context(
             candidate_code = result.candidate_code
             thread.candidate_code = candidate_code
 
+    # 线程已有上下文也交给自然语言解析器，支持“这个任务筛选的第一名”跨轮指代。
+    resolver_task_code = task_code
+    if not resolver_task_code and thread.task_id is not None:
+        thread_task = db.get(ScreeningTask, thread.task_id)
+        resolver_task_code = thread_task.task_code if thread_task is not None else None
+    resolver_candidate_code = candidate_code or thread.candidate_code
+    resolver_result_code = result_code
+    if not resolver_result_code and thread.task_id is not None and thread.candidate_code:
+        thread_result = db.scalar(
+            select(ScreeningResult)
+            .where(
+                ScreeningResult.task_id == thread.task_id,
+                ScreeningResult.candidate_code == thread.candidate_code,
+            )
+            .order_by(ScreeningResult.id.desc())
+            .limit(1)
+        )
+        if thread_result is not None:
+            resolver_result_code = f"RESULT-{thread_result.id}"
+    resolution = resolve_entity_reference(
+        db,
+        message,
+        {
+            "task_id": resolver_task_code,
+            "candidate_code": resolver_candidate_code,
+            "result_id": resolver_result_code,
+        },
+    )
+    resolved_reference = resolution.kind if resolution is not None else None
+    if resolution is not None:
+        if resolution.task_code:
+            task_code = resolution.task_code
+        if resolution.result_id:
+            result_code = resolution.result_id
+        if resolution.candidate_code:
+            candidate_code = resolution.candidate_code
+        elif resolution.kind == "task":
+            # 任务类引用不再保留上一轮结果；只有“这个任务”的上下文指代保留当前候选人。
+            result_code = None
+            is_same_context_task = (
+                resolution.source == "context_task"
+                and resolution.task_code == resolver_task_code
+            )
+            if not is_same_context_task:
+                candidate_code = None
+                thread.candidate_code = None
+
     if job_code:
         job = db.scalar(select(Job).where(Job.job_code == job_code))
         if job is not None:
@@ -174,6 +222,7 @@ def _merge_context(
         "task_id": task_code,
         "candidate_code": candidate_code,
         "result_id": result_code,
+        "resolved_reference": resolved_reference,
         "batch_code": message_batch or request_context.batch_code,
         "job_version_no": request_context.job_version_no,
         "weight_profile_id": request_context.weight_profile_id,
