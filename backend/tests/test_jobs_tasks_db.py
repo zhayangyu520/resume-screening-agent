@@ -136,6 +136,7 @@ def test_task_creation_snapshot_and_idempotency(
     assert body["snapshot"]["job_version_id"] == f"{job['job_id']}:v1"
     assert body["snapshot"]["resume_batch_id"] == batch_code
     assert body["snapshot"]["model_version"] == settings.llm_model
+    assert body["snapshot"]["prompt_version"] == "resume-extract-v1"
     assert body["snapshot"]["weight_version"] == "weights-v1"
 
     duplicate = client.post("/api/v1/screening-tasks", headers=recruiter_headers, json=payload)

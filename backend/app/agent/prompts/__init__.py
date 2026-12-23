@@ -1,6 +1,5 @@
 """Agent Prompt 版本化目录。"""
 
-from .catalog import register_default_prompts
 from .registry import (
     PromptNotFoundError,
     PromptSpec,
@@ -20,6 +19,5 @@ __all__ = [
     "list_prompts",
     "prompt_hash",
     "prompt_metadata",
-    "register_default_prompts",
     "register_prompt",
 ]
