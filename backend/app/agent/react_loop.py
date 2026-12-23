@@ -374,6 +374,21 @@ def run_react_analysis(
 
     max_steps = min(settings.agent_react_max_steps, 8)
     max_tool_calls = min(settings.agent_react_max_tool_calls, 12)
+    plan_id = f"REACT-{sha256(message.encode('utf-8')).hexdigest()[:10].upper()}"
+    on_plan_event = state.get("on_plan_event")
+
+    def emit(event_type: str, payload: dict[str, Any]) -> None:
+        if callable(on_plan_event):
+            on_plan_event(event_type, {"plan_id": plan_id, **payload})
+
+    emit(
+        "plan_created",
+        {
+            "mode": AgentMode.REACT.value,
+            "max_steps": max_steps,
+            "max_tool_calls": max_tool_calls,
+        },
+    )
     tool_call_count = int(state.get("tool_call_count") or 0)
     observations: list[ReactObservation] = []
     seen_calls: set[tuple[str, str]] = set()
@@ -415,6 +430,16 @@ def run_react_analysis(
                 if tool_name in TOOLS_BY_NAME
                 else "invalid_arguments"
             )
+            emit(
+                "plan_step_failed",
+                {
+                    "step_id": step.step_id,
+                    "tool_name": tool_name or "unknown",
+                    "status": "failed",
+                    "error_code": stop_reason,
+                    "message": "当前工具不允许有限 ReAct 自动执行。",
+                },
+            )
             break
 
         arguments = dict(decision.arguments)
@@ -445,6 +470,14 @@ def run_react_analysis(
             stop_reason = "repeated_action"
             break
         seen_calls.add(call_key)
+        emit(
+            "plan_step_started",
+            {
+                "step_id": step.step_id,
+                "tool_name": tool_name,
+                "status": "running",
+            },
+        )
 
         step_state = {
             **state,
@@ -458,6 +491,16 @@ def run_react_analysis(
             step.error_code = "invalid_arguments"
             step.result_summary = str(validation["validation_error"])[:500]
             stop_reason = "invalid_arguments"
+            emit(
+                "plan_step_failed",
+                {
+                    "step_id": step.step_id,
+                    "tool_name": tool_name,
+                    "status": "failed",
+                    "error_code": "invalid_arguments",
+                    "message": step.result_summary,
+                },
+            )
             break
 
         execution = execute_tool_fn(step_state)
@@ -469,6 +512,18 @@ def run_react_analysis(
         if result.success:
             step.status = PlanStepStatus.SUCCESS
             step.result_summary = result.message[:500]
+            emit(
+                "plan_step_completed",
+                {
+                    "step_id": step.step_id,
+                    "tool_name": tool_name,
+                    "status": "success",
+                    "duration_ms": step.duration_ms,
+                    "retry_count": step.retry_count,
+                    "evidence_ids": step.evidence_ids,
+                    "message": step.result_summary,
+                },
+            )
             data = result.data if isinstance(result.data, dict) else {}
             fingerprint = _data_fingerprint(data)
             observations.append(
@@ -490,6 +545,18 @@ def run_react_analysis(
             step.status = PlanStepStatus.FAILED
             step.error_code = result.error_code or "tool_failed"
             step.result_summary = result.message[:500]
+            emit(
+                "plan_step_failed",
+                {
+                    "step_id": step.step_id,
+                    "tool_name": tool_name,
+                    "status": "failed",
+                    "duration_ms": step.duration_ms,
+                    "retry_count": step.retry_count,
+                    "error_code": step.error_code,
+                    "message": step.result_summary,
+                },
+            )
             observations.append(
                 ReactObservation(
                     step_id=step.step_id,
@@ -522,7 +589,7 @@ def run_react_analysis(
         plan_status=plan_status,
     )
     plan = AgentPlan(
-        plan_id=f"REACT-{sha256(message.encode('utf-8')).hexdigest()[:10].upper()}",
+        plan_id=plan_id,
         mode=AgentMode.REACT,
         original_message=message,
         steps=steps,
@@ -541,6 +608,27 @@ def run_react_analysis(
             status="partial",
             evidence_ids=evidence_ids,
         )
+    final_event = {
+        PlanStatus.COMPLETED: "plan_completed",
+        PlanStatus.PARTIAL: "plan_partial",
+        PlanStatus.FAILED: "plan_failed",
+    }.get(plan.status, "plan_failed")
+    emit(
+        final_event,
+        {
+            "plan_status": plan.status.value,
+            "stop_reason": plan.stop_reason,
+            "steps": [
+                {
+                    "step_id": step.step_id,
+                    "tool_name": step.tool_name,
+                    "status": step.status.value,
+                    "error_code": step.error_code,
+                }
+                for step in steps
+            ],
+        },
+    )
     return {
         "mode": AgentMode.REACT.value,
         "answer": answer_result.answer,

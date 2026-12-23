@@ -58,7 +58,12 @@ classify_intent
 
 新增状态字段 `react_decider`，允许测试注入决策器；服务默认不传入。
 
-### 2.4 配置
+### 2.4 ReAct 事件时间线
+
+- ReAct 每个步骤通过 `on_plan_event` 输出 `plan_created`、`plan_step_started`、`plan_step_completed`、`plan_step_failed` 和最终 `plan_completed/plan_partial/plan_failed` 事件；
+- 事件均携带 `plan_id`，供前端和 SSE 展示。
+
+### 2.5 配置
 
 `.env.example` 和 `docker-compose.yml` 增加：
 

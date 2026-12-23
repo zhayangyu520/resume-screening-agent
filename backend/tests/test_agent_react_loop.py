@@ -26,6 +26,7 @@ def _invoke(
     context: dict | None = None,
     fake_execute,
     react_decider=None,
+    on_plan_event=None,
 ) -> tuple[dict, list[str]]:
     monkeypatch.setattr(settings, "agent_react_enabled", True)
     monkeypatch.setattr(settings, "llm_mode", "mock")
@@ -50,6 +51,8 @@ def _invoke(
     }
     if react_decider is not None:
         state["react_decider"] = react_decider
+    if on_plan_event is not None:
+        state["on_plan_event"] = on_plan_event
     result = graph_module.agent_graph.invoke(state)
     return result, calls
 
@@ -211,3 +214,35 @@ def test_finite_react_real_prompt_path_uses_fake_llm(monkeypatch) -> None:
     assert "ReAct" in calls[0]
     assert "ReAct" in calls[1]
     assert "回答" in calls[2]
+
+def test_finite_react_emits_plan_and_step_events(monkeypatch) -> None:
+    events: list[tuple[str, dict]] = []
+
+    def fake_execute(db, user, tool_name, arguments):
+        if tool_name == "get_rankings":
+            return _success(
+                tool_name,
+                {
+                    "task_id": "TASK-A",
+                    "items": [
+                        {"candidate_code": "CAND-A"},
+                        {"candidate_code": "CAND-B"},
+                    ],
+                },
+            )
+        return _success(tool_name, {"task_id": "TASK-A", "items": []})
+
+    result, calls = _invoke(
+        monkeypatch,
+        message="分析这个任务前两名候选人谁更值得进入面试",
+        fake_execute=fake_execute,
+        on_plan_event=lambda event_type, payload: events.append((event_type, payload)),
+    )
+    assert result["plan_status"] == "completed"
+    assert calls == ["get_rankings", "compare_candidates"]
+    event_types = [event_type for event_type, _ in events]
+    assert event_types[0] == "plan_created"
+    assert "plan_step_started" in event_types
+    assert "plan_step_completed" in event_types
+    assert event_types[-1] == "plan_completed"
+    assert all(payload.get("plan_id", "").startswith("REACT-") for _, payload in events)
