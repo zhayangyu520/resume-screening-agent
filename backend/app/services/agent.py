@@ -399,6 +399,11 @@ def process_agent_message(
         )
         db.commit()
 
+    def on_plan_event(event_type: str, payload: dict[str, Any]) -> None:
+        """将计划/步骤事件追加到同一线程时间线，供前端和 SSE 展示。"""
+
+        append_agent_event(db, thread.id, event_type, payload, commit=False)
+
     graph_result = agent_graph.invoke(
         {
             "message": payload.message,
@@ -410,6 +415,7 @@ def process_agent_message(
             "user": current_user,
             "on_tool_start": on_tool_start,
             "on_tool_complete": on_tool_complete,
+            "on_plan_event": on_plan_event,
         }
     )
 

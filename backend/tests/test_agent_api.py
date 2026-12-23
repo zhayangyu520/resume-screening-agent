@@ -1229,6 +1229,18 @@ def test_agent_multi_intent_plan_api_returns_plan_and_trace(
     }
     assert body["trace_id"]
     assert "只读计划完成" in body["answer"]
+    thread = db_session.scalar(select(AgentThread).where(AgentThread.thread_code == thread_id))
+    assert thread is not None
+    event_types = set(
+        db_session.scalars(select(AgentEvent.event_type).where(AgentEvent.thread_id == thread.id))
+    )
+    expected_events = {
+        "plan_created",
+        "plan_step_started",
+        "plan_step_completed",
+        "plan_completed",
+    }
+    assert expected_events <= event_types
 
 def test_agent_plan_write_step_creates_plan_bound_confirmation(
     client: TestClient,

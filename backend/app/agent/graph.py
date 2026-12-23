@@ -70,6 +70,7 @@ class AgentGraphState(TypedDict, total=False):
     user: Any
     on_tool_start: Any
     on_tool_complete: Any
+    on_plan_event: Any
     tool_invocation_id: int | None
     conversation_history: list[dict[str, Any]]
     llm_router: Any
@@ -1045,6 +1046,15 @@ def _resolve_plan_value(value: Any, step_results: dict[str, Any]) -> Any:
     return value
 
 
+
+def _emit_plan_event(state: AgentGraphState, event_type: str, payload: dict[str, Any]) -> None:
+    """调用服务层事件回调；图单元测试没有回调时保持无副作用。"""
+
+    callback = state.get("on_plan_event")
+    if callable(callback):
+        callback(event_type, payload)
+
+
 def build_plan_node(state: AgentGraphState) -> dict[str, Any]:
     """把多意图识别结果转换为只读计划并进行校验。"""
 
@@ -1096,7 +1106,25 @@ def build_plan_node(state: AgentGraphState) -> dict[str, Any]:
             "answer": validation.reason or "计划校验失败。",
         }
     plan.status = PlanStatus.RUNNING
-    return {"plan": plan.model_dump(mode="json"), "plan_status": plan.status.value}
+    plan_payload = plan.model_dump(mode="json")
+    _emit_plan_event(
+        state,
+        "plan_created",
+        {
+            "plan_id": plan.plan_id,
+            "mode": AgentMode.PLAN.value,
+            "steps": [
+                {
+                    "step_id": step.step_id,
+                    "tool_name": step.tool_name,
+                    "depends_on": step.depends_on,
+                    "requires_confirmation": step.requires_confirmation,
+                }
+                for step in plan.steps
+            ],
+        },
+    )
+    return {"plan": plan_payload, "plan_status": plan.status.value}
 
 
 def execute_plan_node(state: AgentGraphState) -> dict[str, Any]:
@@ -1120,6 +1148,16 @@ def execute_plan_node(state: AgentGraphState) -> dict[str, Any]:
         resolved_arguments = _resolve_plan_value(step.arguments, step_results)
         step.arguments = resolved_arguments
         step.status = PlanStepStatus.RUNNING
+        _emit_plan_event(
+            state,
+            "plan_step_started",
+            {
+                "plan_id": plan.plan_id,
+                "step_id": step.step_id,
+                "tool_name": step.tool_name,
+                "status": "running",
+            },
+        )
         step_state = cast(
             AgentGraphState,
             {
@@ -1138,6 +1176,18 @@ def execute_plan_node(state: AgentGraphState) -> dict[str, Any]:
             step.result_summary = str(validation_error)
             step_results[step.step_id] = {}
             answer_lines.append(f"{index}. {step.tool_name}：{validation_error}")
+            _emit_plan_event(
+                state,
+                "plan_step_failed",
+                {
+                    "plan_id": plan.plan_id,
+                    "step_id": step.step_id,
+                    "tool_name": step.tool_name,
+                    "status": "failed",
+                    "error_code": step.error_code,
+                    "message": str(validation_error)[:500],
+                },
+            )
             stop_reason = step.error_code
             for later in plan.steps[index:]:
                 if later.status == PlanStepStatus.PENDING:
@@ -1154,6 +1204,26 @@ def execute_plan_node(state: AgentGraphState) -> dict[str, Any]:
                 "tool_name": step.tool_name,
                 "arguments": resolved_arguments,
             }
+            _emit_plan_event(
+                state,
+                "plan_step_waiting_confirmation",
+                {
+                    "plan_id": plan.plan_id,
+                    "step_id": step.step_id,
+                    "tool_name": step.tool_name,
+                    "status": "waiting_confirmation",
+                },
+            )
+            _emit_plan_event(
+                state,
+                "plan_waiting_confirmation",
+                {
+                    "plan_id": plan.plan_id,
+                    "step_id": step.step_id,
+                    "tool_name": step.tool_name,
+                    "status": "waiting_confirmation",
+                },
+            )
             return {
                 "plan": plan.model_dump(mode="json"),
                 "plan_status": plan.status.value,
@@ -1179,6 +1249,20 @@ def execute_plan_node(state: AgentGraphState) -> dict[str, Any]:
             step.result_summary = _compose_success_answer(step.tool_name, result)[:500]
             step_results[step.step_id] = result.data or {}
             answer_lines.append(f"{index}. {step.tool_name}：{step.result_summary}")
+            _emit_plan_event(
+                state,
+                "plan_step_completed",
+                {
+                    "plan_id": plan.plan_id,
+                    "step_id": step.step_id,
+                    "tool_name": step.tool_name,
+                    "status": "success",
+                    "duration_ms": step.duration_ms,
+                    "retry_count": step.retry_count,
+                    "evidence_ids": step.evidence_ids,
+                    "message": step.result_summary,
+                },
+            )
             continue
 
         step.status = PlanStepStatus.FAILED
@@ -1186,6 +1270,20 @@ def execute_plan_node(state: AgentGraphState) -> dict[str, Any]:
         step.result_summary = result.message[:500]
         step_results[step.step_id] = result.data or {}
         answer_lines.append(f"{index}. {step.tool_name}：{result.message}")
+        _emit_plan_event(
+            state,
+            "plan_step_failed",
+            {
+                "plan_id": plan.plan_id,
+                "step_id": step.step_id,
+                "tool_name": step.tool_name,
+                "status": "failed",
+                "duration_ms": step.duration_ms,
+                "retry_count": step.retry_count,
+                "error_code": step.error_code,
+                "message": step.result_summary,
+            },
+        )
         stop_reason = step.error_code
         for later in plan.steps[index:]:
             if later.status == PlanStepStatus.PENDING:
@@ -1201,6 +1299,29 @@ def execute_plan_node(state: AgentGraphState) -> dict[str, Any]:
         plan.status = PlanStatus.FAILED
     plan.stop_reason = stop_reason
     plan.evidence_ids = list(dict.fromkeys(evidence_ids))[:20]
+    event_type = {
+        PlanStatus.COMPLETED: "plan_completed",
+        PlanStatus.PARTIAL: "plan_partial",
+        PlanStatus.FAILED: "plan_failed",
+    }.get(plan.status, "plan_failed")
+    _emit_plan_event(
+        state,
+        event_type,
+        {
+            "plan_id": plan.plan_id,
+            "plan_status": plan.status.value,
+            "stop_reason": plan.stop_reason,
+            "steps": [
+                {
+                    "step_id": step.step_id,
+                    "tool_name": step.tool_name,
+                    "status": step.status.value,
+                    "error_code": step.error_code,
+                }
+                for step in plan.steps
+            ],
+        },
+    )
     return {
         "plan": plan.model_dump(mode="json"),
         "plan_status": plan.status.value,
