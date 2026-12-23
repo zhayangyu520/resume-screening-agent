@@ -1223,3 +1223,51 @@ def test_agent_multi_intent_plan_api_returns_plan_and_trace(
     }
     assert body["trace_id"]
     assert "只读计划完成" in body["answer"]
+
+def test_agent_plan_write_step_creates_plan_bound_confirmation(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+    monkeypatch,
+) -> None:
+    """计划遇到写步骤时应暂停，并在确认令牌中绑定 plan_id 和 step_id。"""
+
+    monkeypatch.setattr(settings, "agent_multi_intent_plan_enabled", True)
+    monkeypatch.setattr(settings, "agent_plan_writes_enabled", True)
+    seeded = _seed_agent_data(db_session)
+    thread_id = _create_thread(client, recruiter_headers)
+    response = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={
+            "message": "查看这个任务排名并为第一名生成面试题",
+            "context": _screening_context(seeded),
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mode"] == "plan"
+    assert body["plan_status"] == "waiting_confirmation"
+    assert body["requires_confirmation"] is True
+    assert body["tool_name"] == "generate_interview_questions"
+    pending = body["pending_confirmation"]
+    assert pending is not None
+    assert pending["plan_id"] == body["plan"]["plan_id"]
+    assert pending["step_id"] == body["plan"]["steps"][-1]["step_id"]
+    token = db_session.scalar(
+        select(ConfirmationToken).order_by(ConfirmationToken.id.desc()).limit(1)
+    )
+    assert token is not None
+    assert token.plan_id == body["plan"]["plan_id"]
+    assert token.step_id == body["plan"]["steps"][-1]["step_id"]
+    executed = client.post(
+        f"/api/v1/agent/confirmations/{pending['confirmation_token']}/execute",
+        headers=recruiter_headers,
+        json={"arguments": pending["arguments"]},
+    )
+    assert executed.status_code == 200
+    executed_body = executed.json()
+    assert executed_body["success"] is True
+    assert executed_body["data"]["plan_id"] == body["plan"]["plan_id"]
+    assert executed_body["data"]["step_id"] == body["plan"]["steps"][-1]["step_id"]
+    assert "计划" in executed_body["message"]

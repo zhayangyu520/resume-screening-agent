@@ -62,6 +62,7 @@ class Settings(BaseSettings):
     # 多意图只读计划开关与最大步骤数；默认关闭，避免改动既有单意图行为。
     agent_multi_intent_plan_enabled: bool = False
     agent_plan_max_steps: int = Field(default=3, ge=2, le=6)
+    agent_plan_writes_enabled: bool = False
 
     # 有限 ReAct 只读开放式分析：默认关闭，限制步数和工具调用次数。
     agent_react_enabled: bool = False

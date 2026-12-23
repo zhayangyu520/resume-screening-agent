@@ -25,9 +25,11 @@ def _invoke(
     context: dict,
     fake_execute,
     user_role: str = "recruiter",
+    allow_plan_writes: bool = False,
 ) -> tuple[dict, list[str]]:
     monkeypatch.setattr(settings, "agent_multi_intent_plan_enabled", True)
     monkeypatch.setattr(settings, "agent_plan_max_steps", 3)
+    monkeypatch.setattr(settings, "agent_plan_writes_enabled", allow_plan_writes)
     monkeypatch.setattr(graph_module, "execute_read_tool", fake_execute)
     calls: list[str] = []
 
@@ -265,3 +267,68 @@ def test_plan_validator_rejects_write_tool_and_cycle() -> None:
     cycle_result = validate_plan(cycle_plan)
     assert cycle_result.ok is False
     assert cycle_result.error_code == "invalid_arguments"
+
+def test_plan_pauses_before_write_step_and_binds_result(monkeypatch) -> None:
+    calls: list[str] = []
+
+    def fake_execute(db, user, tool_name, arguments):
+        calls.append(tool_name)
+        if tool_name == "get_rankings":
+            return _tool_success(
+                tool_name,
+                {
+                    "task_id": "TASK-A",
+                    "items": [
+                        {"candidate_code": "CAND-A", "result_id": "RESULT-1"},
+                        {"candidate_code": "CAND-B", "result_id": "RESULT-2"},
+                    ],
+                },
+            )
+        raise AssertionError(f"写工具不应在确认前执行：{tool_name}")
+
+    result, _ = _invoke(
+        monkeypatch,
+        message="查看排名并为第一名生成面试题",
+        context={"task_id": "TASK-A"},
+        fake_execute=fake_execute,
+        allow_plan_writes=True,
+    )
+    assert result["mode"] == "plan"
+    assert result["plan_status"] == "waiting_confirmation"
+    assert result["requires_confirmation"] is True
+    assert result["tool_name"] == "generate_interview_questions"
+    assert result["arguments"]["result_id"] == "RESULT-1"
+    assert calls == ["get_rankings"]
+    statuses = [step["status"] for step in result["plan"]["steps"]]
+    assert statuses == ["success", "waiting_confirmation"]
+    assert result["plan"]["steps"][1]["arguments"]["result_id"] == "RESULT-1"
+    assert result["plan"]["steps"][1]["requires_confirmation"] is True
+
+
+def test_plan_validator_allows_single_last_confirmed_write() -> None:
+    from app.agent.plan_validator import validate_plan
+    from app.schemas.agent_plan import AgentPlan, AgentPlanStep
+
+    plan = AgentPlan(
+        plan_id="PLAN-WRITE-OK",
+        original_message="查排名后生成面试题",
+        steps=[
+            AgentPlanStep(
+                step_id="s1",
+                intent="query_rankings",
+                tool_name="get_rankings",
+                arguments={"task_id": "TASK-A"},
+            ),
+            AgentPlanStep(
+                step_id="s2",
+                intent="generate_interview_questions",
+                tool_name="generate_interview_questions",
+                arguments={"result_id": "$steps.s1.items[0].result_id"},
+                depends_on=["s1"],
+                requires_confirmation=True,
+            ),
+        ],
+    )
+    result = validate_plan(plan, allow_confirmable_writes=True)
+    assert result.ok is True
+    assert validate_plan(plan).ok is False

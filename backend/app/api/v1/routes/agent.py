@@ -141,6 +141,8 @@ def create_confirmation_endpoint(
             current_user=current_user,
             action=payload.action,
             arguments=payload.arguments,
+            plan_id=payload.plan_id,
+            step_id=payload.step_id,
             commit=True,
         )
     except (AgentServiceError, AgentConfirmationError) as exc:

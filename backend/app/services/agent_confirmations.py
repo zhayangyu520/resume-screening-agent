@@ -511,6 +511,8 @@ def issue_confirmation(
     current_user: CurrentUser,
     action: str,
     arguments: dict[str, Any],
+    plan_id: str | None = None,
+    step_id: str | None = None,
 ) -> IssuedConfirmation:
     """创建 5 分钟有效、单次使用、参数哈希绑定的写操作确认令牌。"""
 
@@ -528,6 +530,8 @@ def issue_confirmation(
         token_hash=_token_hash(raw_token),
         user_id=current_user.id,
         thread_id=thread.id,
+        plan_id=plan_id,
+        step_id=step_id,
         action=action,
         arguments_hash=_canonical_hash(normalized),
         expires_at=expires_at,
@@ -558,6 +562,8 @@ def build_pending_confirmation(issued: IssuedConfirmation) -> PendingConfirmatio
         reversible=issued.reversible,
         confirmation_token=issued.raw_token,
         expires_at=issued.token.expires_at,
+        plan_id=issued.token.plan_id,
+        step_id=issued.token.step_id,
     )
 
 
@@ -572,6 +578,8 @@ def confirmation_public_payload(issued: IssuedConfirmation) -> dict[str, Any]:
         "summary": issued.summary,
         "impact": issued.impact,
         "reversible": issued.reversible,
+        "plan_id": issued.token.plan_id,
+        "step_id": issued.token.step_id,
     }
 
 
@@ -582,6 +590,8 @@ def create_confirmation(
     current_user: CurrentUser,
     action: str,
     arguments: dict[str, Any],
+    plan_id: str | None = None,
+    step_id: str | None = None,
     commit: bool = False,
 ) -> IssuedConfirmation:
     """创建确认令牌，并写入 confirmation_required 事件和审计。"""
@@ -592,6 +602,8 @@ def create_confirmation(
         current_user=current_user,
         action=action,
         arguments=arguments,
+        plan_id=plan_id,
+        step_id=step_id,
     )
     append_agent_event(
         db,
@@ -609,6 +621,8 @@ def create_confirmation(
         detail_json={
             "confirmation_id": f"CONF-{issued.token.id}",
             "action": issued.action,
+            "plan_id": issued.token.plan_id,
+            "step_id": issued.token.step_id,
             "expires_at": issued.token.expires_at.isoformat(),
         },
         commit=False,
@@ -740,6 +754,16 @@ def execute_confirmation(
         db.rollback()
         raise AgentConfirmationError(exc.message, exc.status_code) from exc
     duration_ms = int((perf_counter() - started) * 1000)
+    plan_id = token.plan_id
+    step_id = token.step_id
+    if plan_id:
+        prefix = f"计划 {plan_id}"
+        if step_id:
+            prefix += f" 步骤 {step_id}"
+        message = f"{prefix}：{message}"
+        data = dict(data)
+        data["plan_id"] = plan_id
+        data["step_id"] = step_id
 
     invocation = ToolInvocation(
         thread_id=thread.id,
@@ -808,6 +832,8 @@ def execute_confirmation(
         detail_json={
             "confirmation_id": f"CONF-{token.id}",
             "action": token.action,
+            "plan_id": token.plan_id,
+            "step_id": token.step_id,
             "task_code": task_code,
             "target_id": normalized.get("result_id"),
         },

@@ -20,6 +20,13 @@ READ_ONLY_INTENT_TOOLS: dict[AgentIntent, str] = {
     AgentIntent.GET_AUDIT_LOG: "get_audit_log",
 }
 
+CONFIRMABLE_WRITE_INTENT_TOOLS: dict[AgentIntent, str] = {
+    AgentIntent.START_SCREENING: "start_screening",
+    AgentIntent.RESOLVE_UNKNOWN: "resolve_unknown",
+    AgentIntent.GENERATE_INTERVIEW_QUESTIONS: "generate_interview_questions",
+    AgentIntent.GENERATE_COMMENT_DRAFT: "generate_comment_draft",
+}
+
 WRITE_INTENTS: frozenset[AgentIntent] = frozenset(
     {
         AgentIntent.START_SCREENING,
@@ -39,6 +46,10 @@ _INTENT_ORDER: dict[AgentIntent, int] = {
     AgentIntent.SEARCH_JOBS: 60,
     AgentIntent.GET_JOB: 70,
     AgentIntent.GET_AUDIT_LOG: 80,
+    AgentIntent.START_SCREENING: 90,
+    AgentIntent.RESOLVE_UNKNOWN: 91,
+    AgentIntent.GENERATE_INTERVIEW_QUESTIONS: 92,
+    AgentIntent.GENERATE_COMMENT_DRAFT: 93,
 }
 
 
@@ -63,25 +74,46 @@ def can_build_read_only_plan(intents: Iterable[AgentIntent]) -> bool:
     return len(values) >= 2 and all(intent in READ_ONLY_INTENT_TOOLS for intent in values)
 
 
-def build_read_only_plan(
+def can_build_plan(
+    intents: Iterable[AgentIntent], *, allow_confirmable_writes: bool = False
+) -> bool:
+    """判断意图是否可组成受控计划；写操作最多一个且必须可人工确认。"""
+
+    values = list(intents)
+    if len(values) < 2:
+        return False
+    if not allow_confirmable_writes:
+        return can_build_read_only_plan(values)
+    if any(
+        intent not in READ_ONLY_INTENT_TOOLS and intent not in CONFIRMABLE_WRITE_INTENT_TOOLS
+        for intent in values
+    ):
+        return False
+    return sum(1 for intent in values if intent in WRITE_INTENTS) <= 1
+
+
+def build_plan(
     message: str,
     context: dict[str, Any],
     detected_intents: Iterable[AgentIntent],
     argument_extractor: Callable[[str], dict[str, Any]],
     *,
     max_steps: int = 3,
+    allow_confirmable_writes: bool = False,
 ) -> AgentPlan | None:
-    """根据已识别只读意图生成顺序计划，并为后续步骤补充结构化绑定。"""
+    """生成受控顺序计划；写步骤只能位于末尾并标记为等待确认。"""
 
     intents = list(dict.fromkeys(detected_intents))
-    if not can_build_read_only_plan(intents) or len(intents) > max_steps:
+    if not can_build_plan(intents, allow_confirmable_writes=allow_confirmable_writes):
+        return None
+    if len(intents) > max_steps:
         return None
     ordered = sorted(intents, key=lambda intent: _INTENT_ORDER.get(intent, 99))
     steps: list[AgentPlanStep] = []
     rank_step_id: str | None = None
 
     for index, intent in enumerate(ordered, start=1):
-        tool_name = READ_ONLY_INTENT_TOOLS[intent]
+        tool_name = READ_ONLY_INTENT_TOOLS.get(intent) or CONFIRMABLE_WRITE_INTENT_TOOLS[intent]
         arguments = dict(argument_extractor(tool_name) or {})
         depends_on: list[str] = []
         bindings: dict[str, str] = {}
@@ -99,8 +131,17 @@ def build_read_only_plan(
                 arguments["candidate_code"] = target_ref
                 bindings = {"candidate_code": target_ref}
                 depends_on = [rank_step_id]
+        if tool_name == "generate_interview_questions" and rank_step_id:
+            mentions_rank = "第一" in message or "第二" in message
+            if mentions_rank or not arguments.get("result_id"):
+                target_index = 1 if "第二" in message else 0
+                target_ref = f"$steps.{rank_step_id}.items[{target_index}].result_id"
+                arguments["result_id"] = target_ref
+                bindings = {"result_id": target_ref}
+                depends_on = [rank_step_id]
 
         step_id = f"s{index}"
+        is_write = intent in WRITE_INTENTS
         steps.append(
             AgentPlanStep(
                 step_id=step_id,
@@ -109,6 +150,7 @@ def build_read_only_plan(
                 arguments=arguments,
                 depends_on=depends_on,
                 bindings=bindings,
+                requires_confirmation=is_write,
             )
         )
         if tool_name == "get_rankings":
@@ -118,4 +160,24 @@ def build_read_only_plan(
         plan_id=f"PLAN-{uuid4().hex[:12].upper()}",
         original_message=message,
         steps=steps,
+    )
+
+
+def build_read_only_plan(
+    message: str,
+    context: dict[str, Any],
+    detected_intents: Iterable[AgentIntent],
+    argument_extractor: Callable[[str], dict[str, Any]],
+    *,
+    max_steps: int = 3,
+) -> AgentPlan | None:
+    """兼容入口：只构建只读计划。"""
+
+    return build_plan(
+        message,
+        context,
+        detected_intents,
+        argument_extractor,
+        max_steps=max_steps,
+        allow_confirmable_writes=False,
     )

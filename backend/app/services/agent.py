@@ -460,6 +460,8 @@ def process_agent_message(
                     current_user=current_user,
                     action=tool_name,
                     arguments=arguments,
+                    plan_id=graph_result.get("plan_id"),
+                    step_id=graph_result.get("step_id"),
                     commit=False,
                 )
                 pending_confirmation = build_pending_confirmation(issued)
@@ -524,6 +526,8 @@ def process_agent_message(
             "routing_prompt_version": graph_result.get("routing_prompt_version"),
             "mode": mode.value,
             "plan_status": plan_status.value if plan_status is not None else None,
+            "plan_id": graph_result.get("plan_id"),
+            "step_id": graph_result.get("step_id"),
             "stop_reason": graph_result.get("stop_reason"),
             "requires_confirmation": requires_confirmation,
             "evidence_ids": evidence_ids,

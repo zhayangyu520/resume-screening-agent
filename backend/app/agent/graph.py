@@ -23,7 +23,8 @@ from app.agent.intent_router import (
 from app.agent.plan_validator import validate_plan
 from app.agent.planner import (
     WRITE_INTENTS,
-    build_read_only_plan,
+    build_plan,
+    can_build_plan,
     can_build_read_only_plan,
     parse_intents,
 )
@@ -86,9 +87,12 @@ class AgentGraphState(TypedDict, total=False):
     detected_intents: list[str]
     plan: dict[str, Any] | None
     plan_status: str
+    plan_id: str | None
+    step_id: str | None
     step_results: dict[str, Any]
     stop_reason: str | None
     plan_answer_lines: list[str]
+    pending_plan_step: dict[str, Any] | None
     react_decider: Any
 
 
@@ -487,18 +491,25 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
     )
     plan_intents = parse_intents(intent.value for _, intent in strong_intents)
     plan_connected = len(plan_intents) >= 2 and any(marker in message for marker in plan_markers)
+    has_write_intent = any(intent in WRITE_INTENTS for intent in plan_intents)
     plan_candidate = (
         settings.agent_multi_intent_plan_enabled
         and plan_connected
-        and can_build_read_only_plan(plan_intents)
         and len(plan_intents) <= settings.agent_plan_max_steps
+        and (
+            can_build_read_only_plan(plan_intents)
+            or (
+                settings.agent_plan_writes_enabled
+                and can_build_plan(plan_intents, allow_confirmable_writes=True)
+            )
+        )
     )
     write_intent_mixed = (
         settings.agent_multi_intent_plan_enabled
         and plan_connected
-        and any(intent in WRITE_INTENTS for intent in plan_intents)
+        and has_write_intent
+        and not plan_candidate
     )
-    has_write_intent = any(intent in WRITE_INTENTS for intent in plan_intents)
     react_mode = (
         settings.agent_react_enabled
         and not has_write_intent
@@ -687,12 +698,8 @@ def extract_arguments(state: AgentGraphState) -> dict[str, Any]:
             if reason:
                 arguments["reason"] = reason
         elif tool_name == "generate_interview_questions":
-            # “这个任务筛选的第一名”中的“一名”是对象引用，不是题目数量。
-            count_source = re.sub(
-                r"(?:这个|当前|该)?任务.{0,12}(?:筛选|排名)(?:的)?第[一1]名",
-                "",
-                message,
-            )
+            # “第一名/第二名”是对象引用，不是题目数量，先移除再解析数量。
+            count_source = re.sub(r"第[一二三四五六七八九十\d]+名", "", message)
             count = _extract_limit(count_source) or 6
             arguments["mode"] = "generate_all"
             arguments["count"] = max(1, min(10, count))
@@ -1057,12 +1064,13 @@ def build_plan_node(state: AgentGraphState) -> dict[str, Any]:
         result = extract_arguments(args_state)
         return result.get("arguments") or {}
 
-    plan = build_read_only_plan(
+    plan = build_plan(
         message,
         context,
         intents,
         extract_for_tool,
         max_steps=settings.agent_plan_max_steps,
+        allow_confirmable_writes=settings.agent_plan_writes_enabled,
     )
     if plan is None:
         return {
@@ -1072,7 +1080,10 @@ def build_plan_node(state: AgentGraphState) -> dict[str, Any]:
             "answer": "当前无法自动拆解该多步请求，请明确每一步操作。",
         }
     validation = validate_plan(
-        plan, user=state.get("user"), max_steps=settings.agent_plan_max_steps
+        plan,
+        user=state.get("user"),
+        max_steps=settings.agent_plan_max_steps,
+        allow_confirmable_writes=settings.agent_plan_writes_enabled,
     )
     if not validation.ok:
         plan.status = PlanStatus.FAILED
@@ -1131,6 +1142,27 @@ def execute_plan_node(state: AgentGraphState) -> dict[str, Any]:
                 if later.status == PlanStepStatus.PENDING:
                     later.status = PlanStepStatus.SKIPPED
             break
+
+        tool = TOOLS_BY_NAME.get(step.tool_name)
+        if tool is not None and not tool.read_only:
+            step.status = PlanStepStatus.WAITING_CONFIRMATION
+            plan.status = PlanStatus.WAITING_CONFIRMATION
+            plan.stop_reason = "confirmation_required"
+            pending_step = {
+                "step_id": step.step_id,
+                "tool_name": step.tool_name,
+                "arguments": resolved_arguments,
+            }
+            return {
+                "plan": plan.model_dump(mode="json"),
+                "plan_status": plan.status.value,
+                "pending_plan_step": pending_step,
+                "step_results": step_results,
+                "tool_call_count": tool_call_count,
+                "evidence_ids": list(dict.fromkeys(evidence_ids))[:20],
+                "plan_answer_lines": answer_lines,
+                "stop_reason": plan.stop_reason,
+            }
 
         execution = execute_tool(
             cast(AgentGraphState, {**step_state, "validation_error": None})
@@ -1198,6 +1230,29 @@ def compose_plan_answer_node(state: AgentGraphState) -> dict[str, Any]:
         }
     plan = AgentPlan.model_validate(raw_plan)
     lines = list(state.get("plan_answer_lines") or [])
+    if plan.status == PlanStatus.WAITING_CONFIRMATION:
+        pending = state.get("pending_plan_step") or {}
+        tool_name = str(pending.get("tool_name") or "")
+        step_id = str(pending.get("step_id") or "")
+        prefix = "；".join(lines) + "；" if lines else ""
+        answer = (
+            f"{prefix}计划步骤 {step_id}（{tool_name}）需要人工确认；"
+            "当前没有修改任何数据。"
+        )
+        return {
+            "answer": answer,
+            "mode": AgentMode.PLAN.value,
+            "plan": plan.model_dump(mode="json"),
+            "plan_status": plan.status.value,
+            "stop_reason": plan.stop_reason,
+            "evidence_ids": plan.evidence_ids,
+            "requires_confirmation": True,
+            "intent": AgentIntent.UNKNOWN.value,
+            "tool_name": tool_name,
+            "arguments": pending.get("arguments") or {},
+            "plan_id": plan.plan_id,
+            "step_id": step_id,
+        }
     if plan.status == PlanStatus.COMPLETED:
         answer = "已按只读计划完成：" + "；".join(lines) + "。"
     elif lines:
@@ -1214,6 +1269,8 @@ def compose_plan_answer_node(state: AgentGraphState) -> dict[str, Any]:
         "requires_confirmation": False,
         "intent": AgentIntent.UNKNOWN.value,
         "tool_name": None,
+        "plan_id": plan.plan_id,
+        "step_id": None,
     }
 
 

@@ -522,6 +522,8 @@ class PendingConfirmation(APIModel):
     reversible: bool = False
     confirmation_token: str | None = None
     expires_at: datetime | None = None
+    plan_id: str | None = None
+    step_id: str | None = None
 
 
 class AgentMessageRequest(APIModel):
@@ -554,6 +556,8 @@ class ConfirmationCreateRequest(APIModel):
     thread_id: str = Field(min_length=1, max_length=64)
     action: str = Field(min_length=1, max_length=64)
     arguments: dict[str, Any] = Field(default_factory=dict)
+    plan_id: str | None = Field(default=None, max_length=64)
+    step_id: str | None = Field(default=None, max_length=32)
 
 
 class ConfirmationIssueResponse(APIModel):
