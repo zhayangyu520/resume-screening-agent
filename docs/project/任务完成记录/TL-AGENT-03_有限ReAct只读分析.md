@@ -36,7 +36,7 @@
 ### 2.2 边界控制
 
 - 只读工具白名单；
-- 写工具调用立即拒绝并返回 `write_tool_forbidden`；
+- 写工具调用立即拒绝并返回 `write_tool_blocked`，进入 `waiting_confirmation`，不修改数据；
 - 最大步骤数 `AGENT_REACT_MAX_STEPS=4`；
 - 最大工具调用次数 `AGENT_REACT_MAX_TOOL_CALLS=6`；
 - 相同工具 + 相同参数重复调用返回 `repeated_action`；
@@ -110,7 +110,7 @@ Success: no issues found in 14 source files
 1. 有限 ReAct 默认关闭；
 2. real 模式尚未用真实 DeepSeek 做费用冒烟，只验证了事件/诊断和 mock/注入决策器；
 3. 真实 LLM 决策器使用全局请求预算，尚未接入单独 ReAct 熔断/并发闸门；
-4. 尚未支持 ReAct 中写操作挂起确认；
+4. ReAct 写工具被拦截后已能返回确认交接信息，但是否执行后续确认仍由统一确认令牌流程负责；
 5. `$steps` 绑定目前主要位于 Plan 路径，ReAct 参数由决策器自行给出；
 6. 没有修改用户已有未提交文件。
 
