@@ -83,6 +83,8 @@ class ConfirmationToken(IdMixin, Base):
     thread_id: Mapped[int | None] = mapped_column(
         ForeignKey("agent_threads.id", ondelete="SET NULL"), nullable=True
     )
+    plan_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    step_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     action: Mapped[str] = mapped_column(String(64), nullable=False)
     arguments_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

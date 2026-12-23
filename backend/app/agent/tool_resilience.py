@@ -59,7 +59,7 @@ def classify_tool_exception(exc: Exception) -> ToolFailure:
     if isinstance(exc, ValueError):
         return ToolFailure(
             error_code="invalid_arguments",
-            message=f"工具参数无效：{exc}",
+            message="工具参数无效，请检查输入后重试。",
             retryable=False,
         )
     return ToolFailure(

@@ -59,6 +59,24 @@ class Settings(BaseSettings):
     agent_llm_router_max_concurrency: int = Field(default=4, ge=1, le=32)
     agent_llm_router_queue_timeout_seconds: float = Field(default=1.0, ge=0.0, le=30.0)
 
+    # 多意图只读计划开关与最大步骤数；默认关闭，避免改动既有单意图行为。
+    agent_multi_intent_plan_enabled: bool = False
+    agent_plan_max_steps: int = Field(default=3, ge=2, le=6)
+    agent_plan_writes_enabled: bool = False
+
+    # Prompt 运行时版本选择；切换版本即可回滚，无需改业务代码。
+    resume_prompt_version: str = "resume-extract-v1"
+    jd_prompt_version: str = "jd-parse-v1"
+    agent_router_prompt_version: str = "agent-router-v1"
+    agent_planner_prompt_version: str = "agent-planner-v1"
+    agent_react_prompt_version: str = "agent-react-v1"
+    agent_answer_prompt_version: str = "agent-answer-v1"
+
+    # 有限 ReAct 只读开放式分析：默认关闭，限制步数和工具调用次数。
+    agent_react_enabled: bool = False
+    agent_react_max_steps: int = Field(default=4, ge=1, le=8)
+    agent_react_max_tool_calls: int = Field(default=6, ge=1, le=12)
+
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://localhost:5173"]
     )

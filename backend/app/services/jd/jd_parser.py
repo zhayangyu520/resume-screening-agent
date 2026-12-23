@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from app.agent.prompts.registry import get_active_prompt
+from app.core.config import settings
 from app.schemas.contracts import (
     EvidenceRef,
     EvidenceSourceType,
@@ -24,7 +26,7 @@ from app.services.llm_gateway import (
     get_default_llm_client,
 )
 
-from .jd_prompt import SYSTEM_PROMPT, build_jd_user_prompt
+from .jd_prompt import build_jd_user_prompt
 from .jd_validator import validate_jd_staging, validate_parsed_jd
 
 DEGREE_LEVELS = {"高中": 0, "大专": 1, "本科": 2, "硕士": 3, "博士": 4}
@@ -348,7 +350,9 @@ def extract_jd_detailed(
     try:
         structured = generate_validated_json(
             client,
-            system_prompt=SYSTEM_PROMPT,
+            system_prompt=get_active_prompt(
+                "jd_parse", settings.jd_prompt_version
+            ).system_prompt,
             user_prompt=build_jd_user_prompt(raw, job_id, version_no),
             validator=validator,
             max_repairs=max_repairs,

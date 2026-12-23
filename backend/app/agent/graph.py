@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 from time import perf_counter
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 
 from langgraph.graph import END, START, StateGraph
 
@@ -20,6 +20,16 @@ from app.agent.intent_router import (
     semantic_route,
     strip_negated_clauses,
 )
+from app.agent.plan_validator import validate_plan
+from app.agent.planner import (
+    WRITE_INTENTS,
+    build_plan,
+    can_build_plan,
+    can_build_read_only_plan,
+    parse_intents,
+)
+from app.agent.prompts.registry import get_active_prompt
+from app.agent.react_loop import is_open_analysis_message, run_react_analysis
 from app.agent.tool_resilience import (
     classify_tool_exception,
     is_retryable_result,
@@ -27,6 +37,7 @@ from app.agent.tool_resilience import (
 )
 from app.agent.tools import TOOLS_BY_NAME
 from app.core.config import settings
+from app.schemas.agent_plan import AgentMode, AgentPlan, PlanStatus, PlanStepStatus
 from app.schemas.contracts import AgentIntent, ToolResult, ToolStatus
 
 MAX_DECISION_STEPS = 8
@@ -59,6 +70,7 @@ class AgentGraphState(TypedDict, total=False):
     user: Any
     on_tool_start: Any
     on_tool_complete: Any
+    on_plan_event: Any
     tool_invocation_id: int | None
     conversation_history: list[dict[str, Any]]
     llm_router: Any
@@ -69,6 +81,18 @@ class AgentGraphState(TypedDict, total=False):
     routing_completion_tokens: int
     routing_total_tokens: int
     routing_model_calls: int
+    routing_prompt_version: str
+    mode: str
+    detected_intents: list[str]
+    plan: dict[str, Any] | None
+    plan_status: str
+    plan_id: str | None
+    step_id: str | None
+    step_results: dict[str, Any]
+    stop_reason: str | None
+    plan_answer_lines: list[str]
+    pending_plan_step: dict[str, Any] | None
+    react_decider: Any
 
 
 def _codes(pattern: re.Pattern[str], message: str) -> list[str]:
@@ -457,12 +481,42 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
         ),
         reverse=True,
     )
-    mixed_markers = ("先", "再", "然后", "同时", "顺便", "另外")
-    is_mixed = (
+    legacy_mixed_markers = ("先", "再", "然后", "同时", "顺便", "另外")
+    plan_markers = (*legacy_mixed_markers, "并且", "并", "以及")
+    legacy_mixed = (
         len(strong_intents) >= 2
         and strong_intents[0][0] - strong_intents[1][0] <= 2
-        and any(marker in message for marker in mixed_markers)
+        and any(marker in message for marker in legacy_mixed_markers)
     )
+    plan_intents = parse_intents(intent.value for _, intent in strong_intents)
+    plan_connected = len(plan_intents) >= 2 and any(marker in message for marker in plan_markers)
+    has_write_intent = any(intent in WRITE_INTENTS for intent in plan_intents)
+    plan_candidate = (
+        settings.agent_multi_intent_plan_enabled
+        and plan_connected
+        and len(plan_intents) <= settings.agent_plan_max_steps
+        and (
+            can_build_read_only_plan(plan_intents)
+            or (
+                settings.agent_plan_writes_enabled
+                and can_build_plan(plan_intents, allow_confirmable_writes=True)
+            )
+        )
+    )
+    write_intent_mixed = (
+        settings.agent_multi_intent_plan_enabled
+        and plan_connected
+        and has_write_intent
+        and not plan_candidate
+    )
+    react_mode = (
+        settings.agent_react_enabled
+        and not has_write_intent
+        and is_open_analysis_message(message, context)
+    )
+    is_mixed = legacy_mixed or plan_candidate or write_intent_mixed
+    plan_mode = False
+    planned_intents: list[str] = []
 
     decision: IntentDecision | None = None
     is_generic_continuation = message.strip() in {
@@ -473,8 +527,13 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
         "下一步",
         "接着",
     }
-    if is_mixed:
+    if react_mode:
+        decision = IntentDecision(intent=AgentIntent.UNKNOWN, source="react_candidate")
+    elif is_mixed:
         decision = IntentDecision(intent=AgentIntent.UNKNOWN, source="mixed_intent")
+        if plan_candidate:
+            plan_mode = True
+            planned_intents = [intent.value for intent in plan_intents]
     elif conversation_history and is_generic_continuation:
         decision = infer_intent_from_history(message, conversation_history, context)
     if decision is None:
@@ -521,6 +580,9 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
     if decision is None:
         decision = IntentDecision(intent=AgentIntent.UNKNOWN, source="unknown")
     latency_ms = round((perf_counter() - started) * 1000, 4)
+    active_router_prompt = get_active_prompt(
+        "agent_router", settings.agent_router_prompt_version
+    )
     return {
         "intent": decision.intent.value,
         "tool_name": INTENT_TOOL_MAP[decision.intent],
@@ -531,6 +593,15 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
         "routing_completion_tokens": decision.completion_tokens,
         "routing_total_tokens": decision.total_tokens,
         "routing_model_calls": decision.model_calls,
+        "routing_prompt_version": active_router_prompt.version,
+        "mode": (
+            AgentMode.REACT.value
+            if react_mode
+            else AgentMode.PLAN.value
+            if plan_mode
+            else AgentMode.SINGLE.value
+        ),
+        "detected_intents": planned_intents,
         "step_count": int(state.get("step_count") or 0) + 1,
     }
 
@@ -629,12 +700,8 @@ def extract_arguments(state: AgentGraphState) -> dict[str, Any]:
             if reason:
                 arguments["reason"] = reason
         elif tool_name == "generate_interview_questions":
-            # “这个任务筛选的第一名”中的“一名”是对象引用，不是题目数量。
-            count_source = re.sub(
-                r"(?:这个|当前|该)?任务.{0,12}(?:筛选|排名)(?:的)?第[一1]名",
-                "",
-                message,
-            )
+            # “第一名/第二名”是对象引用，不是题目数量，先移除再解析数量。
+            count_source = re.sub(r"第[一二三四五六七八九十\d]+名", "", message)
             count = _extract_limit(count_source) or 6
             arguments["mode"] = "generate_all"
             arguments["count"] = max(1, min(10, count))
@@ -936,6 +1003,423 @@ def _compose_success_answer(tool_name: str, result: ToolResult) -> str:
     return result.message
 
 
+def _lookup_step_path(root: Any, path: str) -> Any:
+    """按简单 JSON 路径读取步骤结果，例如 items[0].candidate_code。"""
+
+    current = root
+    for token in path.split("."):
+        if not token:
+            continue
+        if "[" in token and token.endswith("]"):
+            name, index_text = token[:-1].split("[", 1)
+            if name:
+                current = current.get(name) if isinstance(current, dict) else None
+            if not isinstance(current, list):
+                return None
+            try:
+                index = int(index_text)
+            except ValueError:
+                return None
+            if index < 0 or index >= len(current):
+                return None
+            current = current[index]
+        else:
+            current = current.get(token) if isinstance(current, dict) else None
+        if current is None:
+            return None
+    return current
+
+
+def _resolve_plan_value(value: Any, step_results: dict[str, Any]) -> Any:
+    """递归解析 $steps.s1.items[0].candidate_code 形式的计划参数。"""
+
+    if isinstance(value, str) and value.startswith("$steps."):
+        parts = value.split(".", 2)
+        if len(parts) != 3:
+            return value
+        _, step_id, path = parts
+        return _lookup_step_path(step_results.get(step_id), path)
+    if isinstance(value, list):
+        return [_resolve_plan_value(item, step_results) for item in value]
+    if isinstance(value, dict):
+        return {key: _resolve_plan_value(item, step_results) for key, item in value.items()}
+    return value
+
+
+
+def _emit_plan_event(state: AgentGraphState, event_type: str, payload: dict[str, Any]) -> None:
+    """调用服务层事件回调；图单元测试没有回调时保持无副作用。"""
+
+    callback = state.get("on_plan_event")
+    if callable(callback):
+        callback(event_type, payload)
+
+
+def build_plan_node(state: AgentGraphState) -> dict[str, Any]:
+    """把多意图识别结果转换为只读计划并进行校验。"""
+
+    message = str(state.get("message") or "")
+    context = state.get("context") or {}
+    intents = parse_intents(state.get("detected_intents") or [])
+
+    def extract_for_tool(tool_name: str) -> dict[str, Any]:
+        args_state = cast(
+            AgentGraphState,
+            {
+                **state,
+                "tool_name": tool_name,
+                "step_count": 0,
+                "arguments": {},
+            },
+        )
+        result = extract_arguments(args_state)
+        return result.get("arguments") or {}
+
+    plan = build_plan(
+        message,
+        context,
+        intents,
+        extract_for_tool,
+        max_steps=settings.agent_plan_max_steps,
+        allow_confirmable_writes=settings.agent_plan_writes_enabled,
+    )
+    if plan is None:
+        return {
+            "plan": None,
+            "plan_status": PlanStatus.FAILED.value,
+            "stop_reason": "plan_unavailable",
+            "answer": "当前无法自动拆解该多步请求，请明确每一步操作。",
+        }
+    validation = validate_plan(
+        plan,
+        user=state.get("user"),
+        max_steps=settings.agent_plan_max_steps,
+        allow_confirmable_writes=settings.agent_plan_writes_enabled,
+    )
+    if not validation.ok:
+        plan.status = PlanStatus.FAILED
+        plan.stop_reason = validation.error_code
+        return {
+            "plan": plan.model_dump(mode="json"),
+            "plan_status": plan.status.value,
+            "stop_reason": validation.error_code,
+            "answer": validation.reason or "计划校验失败。",
+        }
+    plan.status = PlanStatus.RUNNING
+    plan_payload = plan.model_dump(mode="json")
+    _emit_plan_event(
+        state,
+        "plan_created",
+        {
+            "plan_id": plan.plan_id,
+            "mode": AgentMode.PLAN.value,
+            "steps": [
+                {
+                    "step_id": step.step_id,
+                    "tool_name": step.tool_name,
+                    "depends_on": step.depends_on,
+                    "requires_confirmation": step.requires_confirmation,
+                }
+                for step in plan.steps
+            ],
+        },
+    )
+    return {"plan": plan_payload, "plan_status": plan.status.value}
+
+
+def execute_plan_node(state: AgentGraphState) -> dict[str, Any]:
+    """串行执行只读计划步骤，保存步骤结果和安全回答摘要。"""
+
+    raw_plan = state.get("plan")
+    if not isinstance(raw_plan, dict):
+        return {}
+    plan = AgentPlan.model_validate(raw_plan)
+    if plan.status == PlanStatus.FAILED:
+        return {}
+    step_results = dict(state.get("step_results") or {})
+    tool_call_count = int(state.get("tool_call_count") or 0)
+    evidence_ids = list(state.get("evidence_ids") or [])
+    answer_lines: list[str] = []
+    stop_reason: str | None = None
+
+    for index, step in enumerate(plan.steps, start=1):
+        if step.status in {PlanStepStatus.SKIPPED, PlanStepStatus.SUCCESS}:
+            continue
+        resolved_arguments = _resolve_plan_value(step.arguments, step_results)
+        step.arguments = resolved_arguments
+        step.status = PlanStepStatus.RUNNING
+        _emit_plan_event(
+            state,
+            "plan_step_started",
+            {
+                "plan_id": plan.plan_id,
+                "step_id": step.step_id,
+                "tool_name": step.tool_name,
+                "status": "running",
+            },
+        )
+        step_state = cast(
+            AgentGraphState,
+            {
+                **state,
+                "tool_name": step.tool_name,
+                "arguments": resolved_arguments,
+                "validation_error": None,
+                "tool_call_count": tool_call_count,
+            },
+        )
+        validation = validate_arguments(step_state)
+        validation_error = validation.get("validation_error")
+        if validation_error:
+            step.status = PlanStepStatus.FAILED
+            step.error_code = validation_error_code(str(validation_error))
+            step.result_summary = str(validation_error)
+            step_results[step.step_id] = {}
+            answer_lines.append(f"{index}. {step.tool_name}：{validation_error}")
+            _emit_plan_event(
+                state,
+                "plan_step_failed",
+                {
+                    "plan_id": plan.plan_id,
+                    "step_id": step.step_id,
+                    "tool_name": step.tool_name,
+                    "status": "failed",
+                    "error_code": step.error_code,
+                    "message": str(validation_error)[:500],
+                },
+            )
+            stop_reason = step.error_code
+            for later in plan.steps[index:]:
+                if later.status == PlanStepStatus.PENDING:
+                    later.status = PlanStepStatus.SKIPPED
+            break
+
+        tool = TOOLS_BY_NAME.get(step.tool_name)
+        if tool is not None and not tool.read_only:
+            step.status = PlanStepStatus.WAITING_CONFIRMATION
+            plan.status = PlanStatus.WAITING_CONFIRMATION
+            plan.stop_reason = "confirmation_required"
+            pending_step = {
+                "step_id": step.step_id,
+                "tool_name": step.tool_name,
+                "arguments": resolved_arguments,
+            }
+            _emit_plan_event(
+                state,
+                "plan_step_waiting_confirmation",
+                {
+                    "plan_id": plan.plan_id,
+                    "step_id": step.step_id,
+                    "tool_name": step.tool_name,
+                    "status": "waiting_confirmation",
+                },
+            )
+            _emit_plan_event(
+                state,
+                "plan_waiting_confirmation",
+                {
+                    "plan_id": plan.plan_id,
+                    "step_id": step.step_id,
+                    "tool_name": step.tool_name,
+                    "status": "waiting_confirmation",
+                },
+            )
+            return {
+                "plan": plan.model_dump(mode="json"),
+                "plan_status": plan.status.value,
+                "pending_plan_step": pending_step,
+                "step_results": step_results,
+                "tool_call_count": tool_call_count,
+                "evidence_ids": list(dict.fromkeys(evidence_ids))[:20],
+                "plan_answer_lines": answer_lines,
+                "stop_reason": plan.stop_reason,
+            }
+
+        execution = execute_tool(
+            cast(AgentGraphState, {**step_state, "validation_error": None})
+        )
+        tool_call_count = int(execution.get("tool_call_count") or tool_call_count)
+        result = ToolResult.model_validate(execution["tool_result"])
+        step.duration_ms = int(execution.get("tool_duration_ms") or 0)
+        step.retry_count = result.retry_count
+        step.evidence_ids = list(result.evidence_ids[:20])
+        evidence_ids.extend(result.evidence_ids)
+        if result.success:
+            step.status = PlanStepStatus.SUCCESS
+            step.result_summary = _compose_success_answer(step.tool_name, result)[:500]
+            step_results[step.step_id] = result.data or {}
+            answer_lines.append(f"{index}. {step.tool_name}：{step.result_summary}")
+            _emit_plan_event(
+                state,
+                "plan_step_completed",
+                {
+                    "plan_id": plan.plan_id,
+                    "step_id": step.step_id,
+                    "tool_name": step.tool_name,
+                    "status": "success",
+                    "duration_ms": step.duration_ms,
+                    "retry_count": step.retry_count,
+                    "evidence_ids": step.evidence_ids,
+                    "message": step.result_summary,
+                },
+            )
+            continue
+
+        step.status = PlanStepStatus.FAILED
+        step.error_code = result.error_code or "tool_failed"
+        step.result_summary = result.message[:500]
+        step_results[step.step_id] = result.data or {}
+        answer_lines.append(f"{index}. {step.tool_name}：{result.message}")
+        _emit_plan_event(
+            state,
+            "plan_step_failed",
+            {
+                "plan_id": plan.plan_id,
+                "step_id": step.step_id,
+                "tool_name": step.tool_name,
+                "status": "failed",
+                "duration_ms": step.duration_ms,
+                "retry_count": step.retry_count,
+                "error_code": step.error_code,
+                "message": step.result_summary,
+            },
+        )
+        stop_reason = step.error_code
+        for later in plan.steps[index:]:
+            if later.status == PlanStepStatus.PENDING:
+                later.status = PlanStepStatus.SKIPPED
+        break
+
+    successful = any(step.status == PlanStepStatus.SUCCESS for step in plan.steps)
+    if stop_reason is None:
+        plan.status = PlanStatus.COMPLETED
+    elif successful:
+        plan.status = PlanStatus.PARTIAL
+    else:
+        plan.status = PlanStatus.FAILED
+    plan.stop_reason = stop_reason
+    plan.evidence_ids = list(dict.fromkeys(evidence_ids))[:20]
+    event_type = {
+        PlanStatus.COMPLETED: "plan_completed",
+        PlanStatus.PARTIAL: "plan_partial",
+        PlanStatus.FAILED: "plan_failed",
+    }.get(plan.status, "plan_failed")
+    _emit_plan_event(
+        state,
+        event_type,
+        {
+            "plan_id": plan.plan_id,
+            "plan_status": plan.status.value,
+            "stop_reason": plan.stop_reason,
+            "steps": [
+                {
+                    "step_id": step.step_id,
+                    "tool_name": step.tool_name,
+                    "status": step.status.value,
+                    "error_code": step.error_code,
+                }
+                for step in plan.steps
+            ],
+        },
+    )
+    return {
+        "plan": plan.model_dump(mode="json"),
+        "plan_status": plan.status.value,
+        "step_results": step_results,
+        "tool_call_count": tool_call_count,
+        "evidence_ids": plan.evidence_ids,
+        "plan_answer_lines": answer_lines,
+        "stop_reason": stop_reason,
+    }
+
+
+def compose_plan_answer_node(state: AgentGraphState) -> dict[str, Any]:
+    """把计划步骤状态汇总为用户可读回答。"""
+
+    raw_plan = state.get("plan")
+    if not isinstance(raw_plan, dict):
+        answer = str(state.get("answer") or "当前无法自动拆解该多步请求，请明确每一步操作。")
+        return {
+            "answer": answer,
+            "mode": AgentMode.PLAN.value,
+            "plan": None,
+            "plan_status": PlanStatus.FAILED.value,
+            "stop_reason": state.get("stop_reason") or "plan_unavailable",
+            "evidence_ids": [],
+            "requires_confirmation": False,
+            "intent": AgentIntent.UNKNOWN.value,
+            "tool_name": None,
+        }
+    plan = AgentPlan.model_validate(raw_plan)
+    lines = list(state.get("plan_answer_lines") or [])
+    if plan.status == PlanStatus.WAITING_CONFIRMATION:
+        pending = state.get("pending_plan_step") or {}
+        tool_name = str(pending.get("tool_name") or "")
+        step_id = str(pending.get("step_id") or "")
+        prefix = "；".join(lines) + "；" if lines else ""
+        answer = (
+            f"{prefix}计划步骤 {step_id}（{tool_name}）需要人工确认；"
+            "当前没有修改任何数据。"
+        )
+        return {
+            "answer": answer,
+            "mode": AgentMode.PLAN.value,
+            "plan": plan.model_dump(mode="json"),
+            "plan_status": plan.status.value,
+            "stop_reason": plan.stop_reason,
+            "evidence_ids": plan.evidence_ids,
+            "requires_confirmation": True,
+            "intent": AgentIntent.UNKNOWN.value,
+            "tool_name": tool_name,
+            "arguments": pending.get("arguments") or {},
+            "plan_id": plan.plan_id,
+            "step_id": step_id,
+        }
+    if plan.status == PlanStatus.COMPLETED:
+        answer = "已按只读计划完成：" + "；".join(lines) + "。"
+    elif lines:
+        answer = "只读计划部分完成：" + "；".join(lines) + "。"
+    else:
+        answer = "只读计划未能执行，请补充必要参数后重试。"
+    return {
+        "answer": answer,
+        "mode": AgentMode.PLAN.value,
+        "plan": plan.model_dump(mode="json"),
+        "plan_status": plan.status.value,
+        "stop_reason": plan.stop_reason,
+        "evidence_ids": plan.evidence_ids,
+        "requires_confirmation": False,
+        "intent": AgentIntent.UNKNOWN.value,
+        "tool_name": None,
+        "plan_id": plan.plan_id,
+        "step_id": None,
+    }
+
+
+def run_react_node(state: AgentGraphState) -> dict[str, Any]:
+    """图节点包装：复用现有工具执行器运行有限 ReAct 只读分析。"""
+
+    return run_react_analysis(
+        cast(dict[str, Any], state),
+        execute_tool_fn=lambda step_state: execute_tool(
+            cast(AgentGraphState, step_state)
+        ),
+        validate_arguments_fn=lambda step_state: validate_arguments(
+            cast(AgentGraphState, step_state)
+        ),
+    )
+
+
+def _route_after_classify(state: AgentGraphState) -> str:
+    """根据分类结果选择单意图、只读计划或有限 ReAct 路径。"""
+
+    if state.get("mode") == AgentMode.PLAN.value:
+        return "plan"
+    if state.get("mode") == AgentMode.REACT.value:
+        return "react"
+    return "single"
+
+
 def compose_answer(state: AgentGraphState) -> dict[str, Any]:
     """根据工具结果生成面向用户的回答。"""
 
@@ -995,13 +1479,25 @@ def build_agent_graph():
     graph.add_node("extract_arguments", extract_arguments)
     graph.add_node("validate_arguments", validate_arguments)
     graph.add_node("execute_tool", execute_tool)
+    graph.add_node("build_plan", build_plan_node)
+    graph.add_node("execute_plan", execute_plan_node)
+    graph.add_node("compose_plan_answer", compose_plan_answer_node)
+    graph.add_node("run_react", run_react_node)
     graph.add_node("compose_answer", compose_answer)
     graph.add_edge(START, "classify_intent")
-    graph.add_edge("classify_intent", "extract_arguments")
+    graph.add_conditional_edges(
+        "classify_intent",
+        _route_after_classify,
+        {"single": "extract_arguments", "plan": "build_plan", "react": "run_react"},
+    )
     graph.add_edge("extract_arguments", "validate_arguments")
     graph.add_edge("validate_arguments", "execute_tool")
     graph.add_edge("execute_tool", "compose_answer")
+    graph.add_edge("build_plan", "execute_plan")
+    graph.add_edge("execute_plan", "compose_plan_answer")
     graph.add_edge("compose_answer", END)
+    graph.add_edge("compose_plan_answer", END)
+    graph.add_edge("run_react", END)
     return graph.compile()
 
 

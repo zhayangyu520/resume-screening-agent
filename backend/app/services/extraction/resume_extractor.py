@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.agent.prompts.registry import get_active_prompt
+from app.core.config import settings
 from app.schemas.contracts import (
     EvidenceSourceType,
     ParsedDocument,
@@ -22,7 +24,7 @@ from app.services.llm_gateway import (
 )
 
 from .normalization import parse_date_range, split_skills
-from .resume_prompt import SYSTEM_PROMPT, build_resume_user_prompt
+from .resume_prompt import build_resume_user_prompt
 from .resume_validator import validate_resume_parsed, validate_resume_staging
 
 INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -716,7 +718,9 @@ def extract_resume_detailed(
     try:
         structured = generate_validated_json(
             client,
-            system_prompt=SYSTEM_PROMPT,
+            system_prompt=get_active_prompt(
+                "resume_extraction", settings.resume_prompt_version
+            ).system_prompt,
             user_prompt=user_prompt,
             validator=validator,
             max_repairs=max_repairs,

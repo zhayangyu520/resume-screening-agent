@@ -15,7 +15,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agent.tools import TOOLS_BY_NAME
-from app.models.agent import AgentMessage, AgentThread, ConfirmationToken, ToolInvocation
+from app.models.agent import (
+    AgentEvent,
+    AgentMessage,
+    AgentThread,
+    ConfirmationToken,
+    ToolInvocation,
+)
 from app.models.job import Job
 from app.models.review import ReviewComment
 from app.models.screening import Evidence, ScreeningTask
@@ -511,6 +517,8 @@ def issue_confirmation(
     current_user: CurrentUser,
     action: str,
     arguments: dict[str, Any],
+    plan_id: str | None = None,
+    step_id: str | None = None,
 ) -> IssuedConfirmation:
     """创建 5 分钟有效、单次使用、参数哈希绑定的写操作确认令牌。"""
 
@@ -528,6 +536,8 @@ def issue_confirmation(
         token_hash=_token_hash(raw_token),
         user_id=current_user.id,
         thread_id=thread.id,
+        plan_id=plan_id,
+        step_id=step_id,
         action=action,
         arguments_hash=_canonical_hash(normalized),
         expires_at=expires_at,
@@ -558,6 +568,8 @@ def build_pending_confirmation(issued: IssuedConfirmation) -> PendingConfirmatio
         reversible=issued.reversible,
         confirmation_token=issued.raw_token,
         expires_at=issued.token.expires_at,
+        plan_id=issued.token.plan_id,
+        step_id=issued.token.step_id,
     )
 
 
@@ -572,6 +584,8 @@ def confirmation_public_payload(issued: IssuedConfirmation) -> dict[str, Any]:
         "summary": issued.summary,
         "impact": issued.impact,
         "reversible": issued.reversible,
+        "plan_id": issued.token.plan_id,
+        "step_id": issued.token.step_id,
     }
 
 
@@ -582,6 +596,8 @@ def create_confirmation(
     current_user: CurrentUser,
     action: str,
     arguments: dict[str, Any],
+    plan_id: str | None = None,
+    step_id: str | None = None,
     commit: bool = False,
 ) -> IssuedConfirmation:
     """创建确认令牌，并写入 confirmation_required 事件和审计。"""
@@ -592,6 +608,8 @@ def create_confirmation(
         current_user=current_user,
         action=action,
         arguments=arguments,
+        plan_id=plan_id,
+        step_id=step_id,
     )
     append_agent_event(
         db,
@@ -609,6 +627,8 @@ def create_confirmation(
         detail_json={
             "confirmation_id": f"CONF-{issued.token.id}",
             "action": issued.action,
+            "plan_id": issued.token.plan_id,
+            "step_id": issued.token.step_id,
             "expires_at": issued.token.expires_at.isoformat(),
         },
         commit=False,
@@ -690,6 +710,61 @@ def _execute_confirmed_action(
     raise AgentConfirmationError("该写操作尚未接入执行器。", 409)
 
 
+
+def _complete_plan_after_confirmation(
+    db: Session,
+    *,
+    thread_id: int,
+    token: ConfirmationToken,
+    message: str,
+) -> dict[str, Any] | None:
+    """确认执行后把对应计划步骤和计划状态落为完成，并追加恢复事件。"""
+
+    if not token.plan_id:
+        return None
+    events = list(
+        db.scalars(
+            select(AgentEvent)
+            .where(
+                AgentEvent.thread_id == thread_id,
+                AgentEvent.event_type == "agent_message",
+            )
+            .order_by(AgentEvent.id.desc())
+            .limit(20)
+        )
+    )
+    plan: dict[str, Any] | None = None
+    for event in events:
+        payload = event.payload_json if isinstance(event.payload_json, dict) else {}
+        candidate = payload.get("plan")
+        if isinstance(candidate, dict) and candidate.get("plan_id") == token.plan_id:
+            plan = dict(candidate)
+            break
+    if plan is None:
+        return None
+    steps = plan.get("steps")
+    if isinstance(steps, list):
+        for step in steps:
+            if isinstance(step, dict) and step.get("step_id") == token.step_id:
+                step["status"] = "success"
+                step["result_summary"] = message[:500]
+    plan["status"] = "completed"
+    plan["stop_reason"] = None
+    append_agent_event(
+        db,
+        thread_id,
+        "plan_completed",
+        {
+            "plan_id": token.plan_id,
+            "step_id": token.step_id,
+            "plan_status": "completed",
+            "confirmation_id": f"CONF-{token.id}",
+            "plan": plan,
+        },
+        commit=False,
+    )
+    return plan
+
 def execute_confirmation(
     db: Session,
     *,
@@ -740,6 +815,25 @@ def execute_confirmation(
         db.rollback()
         raise AgentConfirmationError(exc.message, exc.status_code) from exc
     duration_ms = int((perf_counter() - started) * 1000)
+    plan_id = token.plan_id
+    step_id = token.step_id
+    completed_plan = _complete_plan_after_confirmation(
+        db,
+        thread_id=thread.id,
+        token=token,
+        message=message,
+    )
+    if plan_id:
+        prefix = f"计划 {plan_id}"
+        if step_id:
+            prefix += f" 步骤 {step_id}"
+        message = f"{prefix}：{message}"
+        data = dict(data)
+        data["plan_id"] = plan_id
+        data["step_id"] = step_id
+        if completed_plan is not None:
+            data["plan_status"] = "completed"
+            data["plan"] = completed_plan
 
     invocation = ToolInvocation(
         thread_id=thread.id,
@@ -808,6 +902,8 @@ def execute_confirmation(
         detail_json={
             "confirmation_id": f"CONF-{token.id}",
             "action": token.action,
+            "plan_id": token.plan_id,
+            "step_id": token.step_id,
             "task_code": task_code,
             "target_id": normalized.get("result_id"),
         },

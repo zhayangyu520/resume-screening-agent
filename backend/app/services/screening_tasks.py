@@ -9,6 +9,7 @@ from uuid import uuid4
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.agent.prompts.registry import get_active_prompt
 from app.core.config import settings
 from app.core.request_context import get_trace_id, new_trace_id
 from app.models.job import Job, JobVersion
@@ -47,6 +48,12 @@ class TaskServiceError(Exception):
         self.status_code = status_code
 
 
+def _resume_prompt_version() -> str:
+    """返回当前配置选中的简历抽取 Prompt 版本。"""
+
+    return get_active_prompt("resume_extraction", settings.resume_prompt_version).version
+
+
 def compute_input_hash(
     *, job_code: str, job_version_no: int, batch_code: str, rule_version: str, weight_version: str
 ) -> str:
@@ -58,7 +65,7 @@ def compute_input_hash(
             "job_version_no": job_version_no,
             "batch_code": batch_code,
             "model_version": settings.llm_model,
-            "prompt_version": "v1",
+            "prompt_version": _resume_prompt_version(),
             "rule_version": rule_version,
             "weight_version": weight_version,
         },
@@ -147,7 +154,7 @@ def create_task(db: Session, payload: ScreeningTaskCreate, created_by: int) -> S
         status=TaskStatus.QUEUED.value,
         progress=0.0,
         model_version=settings.llm_model,
-        prompt_version="v1",
+        prompt_version=_resume_prompt_version(),
         rule_version=rule_version,
         weight_version=payload.weight_profile_id,
         input_hash=input_hash,

@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from app.agent.prompts.registry import get_active_prompt
 from app.core.config import settings
 from app.core.request_context import get_trace_id
 from app.core.storage import read_bytes
@@ -31,12 +32,17 @@ from app.schemas.contracts import (
 )
 from app.services.audit import record_audit_event
 from app.services.extraction import extract_resume
-from app.services.extraction.resume_prompt import PROMPT_VERSION as RESUME_PROMPT_VERSION
 from app.services.jd import parse_jd
 from app.services.parsing import parse_document
 from app.services.rules import rank_candidates
 
 logger = logging.getLogger(__name__)
+
+
+def _resume_prompt_version() -> str:
+    """返回当前配置选中的简历抽取 Prompt 版本。"""
+
+    return get_active_prompt("resume_extraction", settings.resume_prompt_version).version
 
 
 @dataclass(frozen=True)
@@ -101,7 +107,7 @@ def _get_or_create_resume_version(
             parse_status="pending",
             missing_fields_json=None,
             model_version=settings.llm_model,
-            prompt_version=RESUME_PROMPT_VERSION,
+            prompt_version=_resume_prompt_version(),
         )
         db.add(version)
         db.flush()
@@ -132,7 +138,7 @@ def _mark_resume_failed(db: Session, version: ResumeVersion, reason: str) -> Non
     version.parse_status = ParseStatus.FAILED.value
     version.missing_fields_json = ["parse_failed"]
     version.model_version = settings.llm_model
-    version.prompt_version = RESUME_PROMPT_VERSION
+    version.prompt_version = _resume_prompt_version()
     db.flush()
 
 
@@ -166,7 +172,7 @@ def _load_resume(
     version.parse_status = parsed.parse_status.value
     version.missing_fields_json = parsed.missing_fields
     version.model_version = settings.llm_model
-    version.prompt_version = RESUME_PROMPT_VERSION
+    version.prompt_version = _resume_prompt_version()
     db.flush()
     if parsed.parse_status == ParseStatus.FAILED:
         return resume, version, None, "parse_failed"

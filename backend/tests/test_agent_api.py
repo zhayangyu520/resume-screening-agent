@@ -10,10 +10,17 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.agent import graph as agent_graph_module
+from app.core.config import settings
 from app.db.session import get_db
 from app.main import app
 from app.models import Base
-from app.models.agent import AgentMessage, AgentThread, ConfirmationToken, ToolInvocation
+from app.models.agent import (
+    AgentEvent,
+    AgentMessage,
+    AgentThread,
+    ConfirmationToken,
+    ToolInvocation,
+)
 from app.models.audit import AuditEvent
 from app.models.job import Job, JobVersion
 from app.models.resume import Resume, ResumeBatch, ResumeVersion, StoredFile
@@ -1190,3 +1197,145 @@ def test_agent_continuation_uses_persisted_history(
     assert agent_events
     assert agent_events[-1].payload_json is not None
     assert agent_events[-1].payload_json["routing_source"] == "history"
+
+def test_agent_multi_intent_plan_api_returns_plan_and_trace(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+    monkeypatch,
+) -> None:
+    """开启计划开关后，只读多意图应通过真实 API 返回步骤计划和 trace_id。"""
+
+    monkeypatch.setattr(settings, "agent_multi_intent_plan_enabled", True)
+    seeded = _seed_agent_data(db_session)
+    thread_id = _create_thread(client, recruiter_headers)
+    response = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={
+            "message": "查看这个任务状态并查看排名",
+            "context": _screening_context(seeded),
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mode"] == "plan"
+    assert body["plan_status"] == "completed"
+    assert body["plan"]["plan_id"].startswith("PLAN-")
+    assert len(body["plan"]["steps"]) == 2
+    assert {step["tool_name"] for step in body["plan"]["steps"]} == {
+        "get_task_status",
+        "get_rankings",
+    }
+    assert body["trace_id"]
+    assert "只读计划完成" in body["answer"]
+    thread = db_session.scalar(select(AgentThread).where(AgentThread.thread_code == thread_id))
+    assert thread is not None
+    event_types = set(
+        db_session.scalars(select(AgentEvent.event_type).where(AgentEvent.thread_id == thread.id))
+    )
+    expected_events = {
+        "plan_created",
+        "plan_step_started",
+        "plan_step_completed",
+        "plan_completed",
+    }
+    assert expected_events <= event_types
+
+def test_agent_plan_write_step_creates_plan_bound_confirmation(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+    monkeypatch,
+) -> None:
+    """计划遇到写步骤时应暂停，并在确认令牌中绑定 plan_id 和 step_id。"""
+
+    monkeypatch.setattr(settings, "agent_multi_intent_plan_enabled", True)
+    monkeypatch.setattr(settings, "agent_plan_writes_enabled", True)
+    seeded = _seed_agent_data(db_session)
+    thread_id = _create_thread(client, recruiter_headers)
+    response = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={
+            "message": "查看这个任务排名并为第一名生成面试题",
+            "context": _screening_context(seeded),
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mode"] == "plan"
+    assert body["plan_status"] == "waiting_confirmation"
+    assert body["requires_confirmation"] is True
+    assert body["tool_name"] == "generate_interview_questions"
+    pending = body["pending_confirmation"]
+    assert pending is not None
+    assert pending["plan_id"] == body["plan"]["plan_id"]
+    assert pending["step_id"] == body["plan"]["steps"][-1]["step_id"]
+    token = db_session.scalar(
+        select(ConfirmationToken).order_by(ConfirmationToken.id.desc()).limit(1)
+    )
+    assert token is not None
+    assert token.plan_id == body["plan"]["plan_id"]
+    assert token.step_id == body["plan"]["steps"][-1]["step_id"]
+    executed = client.post(
+        f"/api/v1/agent/confirmations/{pending['confirmation_token']}/execute",
+        headers=recruiter_headers,
+        json={"arguments": pending["arguments"]},
+    )
+    assert executed.status_code == 200
+    executed_body = executed.json()
+    assert executed_body["success"] is True
+    assert executed_body["data"]["plan_id"] == body["plan"]["plan_id"]
+    assert executed_body["data"]["step_id"] == body["plan"]["steps"][-1]["step_id"]
+    assert executed_body["data"]["plan_status"] == "completed"
+    assert executed_body["data"]["plan"]["steps"][-1]["status"] == "success"
+    assert "计划" in executed_body["message"]
+    completed_event = db_session.scalar(
+        select(AgentEvent)
+        .where(AgentEvent.event_type == "plan_completed")
+        .order_by(AgentEvent.id.desc())
+        .limit(1)
+    )
+    assert completed_event is not None
+
+def test_agent_react_analysis_api_persists_steps_and_events(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+    monkeypatch,
+) -> None:
+    """开启有限 ReAct 后，API 应返回分析计划并把步骤事件写入时间线。"""
+
+    monkeypatch.setattr(settings, "agent_react_enabled", True)
+    monkeypatch.setattr(settings, "llm_mode", "mock")
+    monkeypatch.setattr(settings, "agent_react_max_steps", 4)
+    monkeypatch.setattr(settings, "agent_react_max_tool_calls", 6)
+    seeded = _seed_agent_data(db_session)
+    thread_id = _create_thread(client, recruiter_headers)
+    response = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={
+            "message": "分析这个任务前两名候选人谁更值得进入面试",
+            "context": _screening_context(seeded),
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mode"] == "react"
+    assert body["plan_status"] == "completed"
+    tool_names = [step["tool_name"] for step in body["plan"]["steps"]]
+    assert "get_rankings" in tool_names
+    thread = db_session.scalar(select(AgentThread).where(AgentThread.thread_code == thread_id))
+    assert thread is not None
+    event_types = set(
+        db_session.scalars(select(AgentEvent.event_type).where(AgentEvent.thread_id == thread.id))
+    )
+    expected_events = {
+        "plan_created",
+        "plan_step_started",
+        "plan_step_completed",
+        "plan_completed",
+    }
+    assert expected_events <= event_types
