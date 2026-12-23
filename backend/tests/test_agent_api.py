@@ -1298,3 +1298,44 @@ def test_agent_plan_write_step_creates_plan_bound_confirmation(
         .limit(1)
     )
     assert completed_event is not None
+
+def test_agent_react_analysis_api_persists_steps_and_events(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+    monkeypatch,
+) -> None:
+    """开启有限 ReAct 后，API 应返回分析计划并把步骤事件写入时间线。"""
+
+    monkeypatch.setattr(settings, "agent_react_enabled", True)
+    monkeypatch.setattr(settings, "llm_mode", "mock")
+    monkeypatch.setattr(settings, "agent_react_max_steps", 4)
+    monkeypatch.setattr(settings, "agent_react_max_tool_calls", 6)
+    seeded = _seed_agent_data(db_session)
+    thread_id = _create_thread(client, recruiter_headers)
+    response = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={
+            "message": "分析这个任务前两名候选人谁更值得进入面试",
+            "context": _screening_context(seeded),
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mode"] == "react"
+    assert body["plan_status"] == "completed"
+    tool_names = [step["tool_name"] for step in body["plan"]["steps"]]
+    assert "get_rankings" in tool_names
+    thread = db_session.scalar(select(AgentThread).where(AgentThread.thread_code == thread_id))
+    assert thread is not None
+    event_types = set(
+        db_session.scalars(select(AgentEvent.event_type).where(AgentEvent.thread_id == thread.id))
+    )
+    expected_events = {
+        "plan_created",
+        "plan_step_started",
+        "plan_step_completed",
+        "plan_completed",
+    }
+    assert expected_events <= event_types
