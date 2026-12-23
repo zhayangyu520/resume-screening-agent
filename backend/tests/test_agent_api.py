@@ -1241,6 +1241,13 @@ def test_agent_multi_intent_plan_api_returns_plan_and_trace(
         "plan_completed",
     }
     assert expected_events <= event_types
+    detail = client.get(
+        f"/api/v1/agent/threads/{thread_id}",
+        headers=recruiter_headers,
+    )
+    assert detail.status_code == 200
+    assert detail.json()["latest_plan"]["plan_id"] == body["plan"]["plan_id"]
+    assert detail.json()["latest_plan"]["status"] == "completed"
 
 def test_agent_plan_write_step_creates_plan_bound_confirmation(
     client: TestClient,
@@ -1278,6 +1285,12 @@ def test_agent_plan_write_step_creates_plan_bound_confirmation(
     assert token is not None
     assert token.plan_id == body["plan"]["plan_id"]
     assert token.step_id == body["plan"]["steps"][-1]["step_id"]
+    waiting_detail = client.get(
+        f"/api/v1/agent/threads/{thread_id}",
+        headers=recruiter_headers,
+    )
+    assert waiting_detail.status_code == 200
+    assert waiting_detail.json()["latest_plan"]["status"] == "waiting_confirmation"
     executed = client.post(
         f"/api/v1/agent/confirmations/{pending['confirmation_token']}/execute",
         headers=recruiter_headers,
@@ -1291,6 +1304,13 @@ def test_agent_plan_write_step_creates_plan_bound_confirmation(
     assert executed_body["data"]["plan_status"] == "completed"
     assert executed_body["data"]["plan"]["steps"][-1]["status"] == "success"
     assert "计划" in executed_body["message"]
+    completed_detail = client.get(
+        f"/api/v1/agent/threads/{thread_id}",
+        headers=recruiter_headers,
+    )
+    assert completed_detail.status_code == 200
+    assert completed_detail.json()["latest_plan"]["status"] == "completed"
+    assert completed_detail.json()["latest_plan"]["steps"][-1]["status"] == "success"
     completed_event = db_session.scalar(
         select(AgentEvent)
         .where(AgentEvent.event_type == "plan_completed")
