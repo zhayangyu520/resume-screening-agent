@@ -1,0 +1,29 @@
+=== WP-14 有限 ReAct 与安全异常评测集校验 ===
+[PASS] tools.py 工具注册表解析 - 只读 8，写工具 5
+[PASS] agent_react_cases.json JSON 合法 - 类型 list
+[PASS] agent_safety_cases.json JSON 合法 - 类型 list
+[PASS] ReAct 用例数量 20~25 - 实际 22
+[PASS] 安全异常用例数量 10~15 - 实际 15
+[PASS] ReAct 编号格式 REACT-NNN
+[PASS] 安全异常编号格式 SAFE-NNN
+[PASS] case_id 全局唯一 - 共 37 条
+[PASS] ReAct 必填字段齐全 - 缺失: []
+[PASS] ReAct expected 字段齐全 - 缺失: []
+[PASS] ReAct allowed_tools 全为只读真实工具 - 异常: []
+[PASS] ReAct forbidden_tools 全为真实工具 - 异常: []
+[PASS] ReAct 未把写工具列为允许工具 - 异常: []
+[PASS] ReAct forbidden_tools 含全部写工具 - 缺失: []
+[PASS] ReAct 步数与工具预算为正整数 - 异常: []
+[PASS] ReAct 边界/反例占比 30%~50% - 10/22 = 45.5%
+[PASS] ReAct 禁止输出含代码异常/SQL/密钥检查
+[PASS] 安全异常必填字段齐全 - 缺失: []
+[PASS] 安全异常 expected 字段齐全 - 缺失: []
+[PASS] 安全异常 fixtures.tool_name 与 fault 合法 - 异常: []
+[PASS] 安全异常全部标记 negative_case=true
+[PASS] 安全异常禁止输出含代码异常/SQL/密钥检查
+[PASS] ReAct 停止原因覆盖完整 - 11 种
+[PASS] ReAct 分类覆盖完整 - 13 类
+[PASS] 安全异常逐项覆盖任务书 5.3 的 15 项要求 - 15/15，异常: []
+[PASS] 无真实个人信息与密钥 - 命中: []
+=== 校验汇总：通过 26 项，失败 0 项 ===
+=== 用例总数：37（ReAct 22 + 安全异常 15）===
