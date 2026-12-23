@@ -118,6 +118,8 @@ def test_finite_react_rejects_write_tool(monkeypatch) -> None:
     assert result["stop_reason"] == "write_tool_blocked"
     assert result["requires_confirmation"] is True
     assert result["tool_name"] == "generate_interview_questions"
+    assert result["plan_id"].startswith("REACT-")
+    assert result["step_id"] == result["plan"]["steps"][-1]["step_id"]
     assert calls == []
     assert "没有修改任何数据" in result["answer"]
 
