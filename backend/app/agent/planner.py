@@ -84,22 +84,20 @@ def build_read_only_plan(
         tool_name = READ_ONLY_INTENT_TOOLS[intent]
         arguments = dict(argument_extractor(tool_name) or {})
         depends_on: list[str] = []
+        bindings: dict[str, str] = {}
 
         if tool_name == "compare_candidates" and rank_step_id:
-            arguments.setdefault(
-                "candidate_codes",
-                [
-                    f"$steps.{rank_step_id}.items[0].candidate_code",
-                    f"$steps.{rank_step_id}.items[1].candidate_code",
-                ],
-            )
+            first_ref = f"$steps.{rank_step_id}.items[0].candidate_code"
+            second_ref = f"$steps.{rank_step_id}.items[1].candidate_code"
+            arguments.setdefault("candidate_codes", [first_ref, second_ref])
+            bindings = {"candidate_codes[0]": first_ref, "candidate_codes[1]": second_ref}
             depends_on = [rank_step_id]
         if tool_name == "explain_candidate" and rank_step_id:
             if not arguments.get("candidate_code") and not arguments.get("result_id"):
                 target_index = 1 if "第二" in message else 0
-                arguments["candidate_code"] = (
-                    f"$steps.{rank_step_id}.items[{target_index}].candidate_code"
-                )
+                target_ref = f"$steps.{rank_step_id}.items[{target_index}].candidate_code"
+                arguments["candidate_code"] = target_ref
+                bindings = {"candidate_code": target_ref}
                 depends_on = [rank_step_id]
 
         step_id = f"s{index}"
@@ -110,6 +108,7 @@ def build_read_only_plan(
                 tool_name=tool_name,
                 arguments=arguments,
                 depends_on=depends_on,
+                bindings=bindings,
             )
         )
         if tool_name == "get_rankings":
