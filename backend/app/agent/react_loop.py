@@ -245,7 +245,7 @@ def _deterministic_answer(
     plan_status: PlanStatus,
 ) -> ReactAnswer:
     if not observations:
-        if stop_reason == "write_tool_forbidden":
+        if stop_reason == "write_tool_blocked":
             return ReactAnswer(
                 answer="该操作涉及写工具，有限 ReAct 只允许只读分析；当前没有修改任何数据。",
                 status="needs_clarification",
@@ -395,6 +395,7 @@ def run_react_analysis(
     seen_data: set[str] = set()
     steps: list[AgentPlanStep] = []
     stop_reason: str | None = None
+    pending_write_step: dict[str, Any] | None = None
 
     for step_index in range(1, max_steps + 1):
         if tool_call_count >= max_tool_calls:
@@ -414,7 +415,7 @@ def run_react_analysis(
 
         tool_name = str(decision.tool_name or "")
         tool = TOOLS_BY_NAME.get(tool_name)
-        if tool is None or not tool.read_only:
+        if tool is None:
             step = AgentPlanStep(
                 step_id=f"r{step_index}",
                 intent="unknown",
@@ -422,14 +423,10 @@ def run_react_analysis(
                 arguments=decision.arguments,
                 status=PlanStepStatus.FAILED,
                 error_code="invalid_arguments",
-                result_summary="当前工具不允许有限 ReAct 自动执行。",
+                result_summary="未知工具，有限 ReAct 已拒绝执行。",
             )
             steps.append(step)
-            stop_reason = (
-                "write_tool_forbidden"
-                if tool_name in TOOLS_BY_NAME
-                else "invalid_arguments"
-            )
+            stop_reason = "invalid_arguments"
             emit(
                 "plan_step_failed",
                 {
@@ -437,7 +434,36 @@ def run_react_analysis(
                     "tool_name": tool_name or "unknown",
                     "status": "failed",
                     "error_code": stop_reason,
-                    "message": "当前工具不允许有限 ReAct 自动执行。",
+                    "message": step.result_summary,
+                },
+            )
+            break
+        if not tool.read_only:
+            step = AgentPlanStep(
+                step_id=f"r{step_index}",
+                intent=tool_name,
+                tool_name=tool_name,
+                arguments=decision.arguments,
+                status=PlanStepStatus.WAITING_CONFIRMATION,
+                error_code="write_tool_blocked",
+                result_summary="写操作需要人工确认后才会执行。",
+                requires_confirmation=True,
+            )
+            steps.append(step)
+            pending_write_step = {
+                "step_id": step.step_id,
+                "tool_name": tool_name,
+                "arguments": decision.arguments,
+            }
+            stop_reason = "write_tool_blocked"
+            emit(
+                "plan_step_waiting_confirmation",
+                {
+                    "step_id": step.step_id,
+                    "tool_name": tool_name,
+                    "status": "waiting_confirmation",
+                    "error_code": "write_tool_blocked",
+                    "message": step.result_summary,
                 },
             )
             break
@@ -571,8 +597,9 @@ def run_react_analysis(
             stop_reason = step.error_code
             break
 
-    all_success = bool(steps) and all(step.status == PlanStepStatus.SUCCESS for step in steps)
-    if all_success:
+    if pending_write_step is not None:
+        plan_status = PlanStatus.WAITING_CONFIRMATION
+    elif bool(steps) and all(step.status == PlanStepStatus.SUCCESS for step in steps):
         plan_status = PlanStatus.COMPLETED
     elif any(step.status == PlanStepStatus.SUCCESS for step in steps):
         plan_status = PlanStatus.PARTIAL
@@ -594,7 +621,7 @@ def run_react_analysis(
         original_message=message,
         steps=steps,
         status=plan_status,
-        stop_reason=stop_reason,
+        stop_reason="write_tool_blocked" if pending_write_step is not None else stop_reason,
         evidence_ids=evidence_ids,
     )
     # 复用计划校验器检查模式/工具边界；ReAct 只允许只读工具，不允许写工具。
@@ -611,6 +638,7 @@ def run_react_analysis(
     final_event = {
         PlanStatus.COMPLETED: "plan_completed",
         PlanStatus.PARTIAL: "plan_partial",
+        PlanStatus.WAITING_CONFIRMATION: "plan_waiting_confirmation",
         PlanStatus.FAILED: "plan_failed",
     }.get(plan.status, "plan_failed")
     emit(
@@ -636,8 +664,11 @@ def run_react_analysis(
         "plan_status": plan_status.value,
         "stop_reason": plan.stop_reason,
         "evidence_ids": evidence_ids,
-        "requires_confirmation": False,
+        "requires_confirmation": pending_write_step is not None,
         "intent": AgentIntent.UNKNOWN.value,
-        "tool_name": None,
+        "tool_name": pending_write_step["tool_name"] if pending_write_step else None,
+        "arguments": pending_write_step["arguments"] if pending_write_step else {},
+        "plan_id": plan.plan_id,
+        "step_id": pending_write_step["step_id"] if pending_write_step else None,
         "tool_call_count": tool_call_count,
     }

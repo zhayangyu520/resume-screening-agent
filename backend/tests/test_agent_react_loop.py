@@ -114,8 +114,10 @@ def test_finite_react_rejects_write_tool(monkeypatch) -> None:
         react_decider=decider,
     )
     assert result["mode"] == "react"
-    assert result["plan_status"] == "failed"
-    assert result["stop_reason"] == "write_tool_forbidden"
+    assert result["plan_status"] == "waiting_confirmation"
+    assert result["stop_reason"] == "write_tool_blocked"
+    assert result["requires_confirmation"] is True
+    assert result["tool_name"] == "generate_interview_questions"
     assert calls == []
     assert "没有修改任何数据" in result["answer"]
 
