@@ -14,7 +14,13 @@ from app.core.config import settings
 from app.db.session import get_db
 from app.main import app
 from app.models import Base
-from app.models.agent import AgentMessage, AgentThread, ConfirmationToken, ToolInvocation
+from app.models.agent import (
+    AgentEvent,
+    AgentMessage,
+    AgentThread,
+    ConfirmationToken,
+    ToolInvocation,
+)
 from app.models.audit import AuditEvent
 from app.models.job import Job, JobVersion
 from app.models.resume import Resume, ResumeBatch, ResumeVersion, StoredFile
@@ -1270,4 +1276,13 @@ def test_agent_plan_write_step_creates_plan_bound_confirmation(
     assert executed_body["success"] is True
     assert executed_body["data"]["plan_id"] == body["plan"]["plan_id"]
     assert executed_body["data"]["step_id"] == body["plan"]["steps"][-1]["step_id"]
+    assert executed_body["data"]["plan_status"] == "completed"
+    assert executed_body["data"]["plan"]["steps"][-1]["status"] == "success"
     assert "计划" in executed_body["message"]
+    completed_event = db_session.scalar(
+        select(AgentEvent)
+        .where(AgentEvent.event_type == "plan_completed")
+        .order_by(AgentEvent.id.desc())
+        .limit(1)
+    )
+    assert completed_event is not None

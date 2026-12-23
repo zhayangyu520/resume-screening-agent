@@ -532,6 +532,7 @@ def process_agent_message(
             "requires_confirmation": requires_confirmation,
             "evidence_ids": evidence_ids,
             "confirmation": confirmation_event,
+            "plan": plan.model_dump(mode="json") if plan is not None else None,
         },
         commit=False,
     )

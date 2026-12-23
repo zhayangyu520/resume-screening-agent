@@ -15,7 +15,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agent.tools import TOOLS_BY_NAME
-from app.models.agent import AgentMessage, AgentThread, ConfirmationToken, ToolInvocation
+from app.models.agent import (
+    AgentEvent,
+    AgentMessage,
+    AgentThread,
+    ConfirmationToken,
+    ToolInvocation,
+)
 from app.models.job import Job
 from app.models.review import ReviewComment
 from app.models.screening import Evidence, ScreeningTask
@@ -704,6 +710,61 @@ def _execute_confirmed_action(
     raise AgentConfirmationError("该写操作尚未接入执行器。", 409)
 
 
+
+def _complete_plan_after_confirmation(
+    db: Session,
+    *,
+    thread_id: int,
+    token: ConfirmationToken,
+    message: str,
+) -> dict[str, Any] | None:
+    """确认执行后把对应计划步骤和计划状态落为完成，并追加恢复事件。"""
+
+    if not token.plan_id:
+        return None
+    events = list(
+        db.scalars(
+            select(AgentEvent)
+            .where(
+                AgentEvent.thread_id == thread_id,
+                AgentEvent.event_type == "agent_message",
+            )
+            .order_by(AgentEvent.id.desc())
+            .limit(20)
+        )
+    )
+    plan: dict[str, Any] | None = None
+    for event in events:
+        payload = event.payload_json if isinstance(event.payload_json, dict) else {}
+        candidate = payload.get("plan")
+        if isinstance(candidate, dict) and candidate.get("plan_id") == token.plan_id:
+            plan = dict(candidate)
+            break
+    if plan is None:
+        return None
+    steps = plan.get("steps")
+    if isinstance(steps, list):
+        for step in steps:
+            if isinstance(step, dict) and step.get("step_id") == token.step_id:
+                step["status"] = "success"
+                step["result_summary"] = message[:500]
+    plan["status"] = "completed"
+    plan["stop_reason"] = None
+    append_agent_event(
+        db,
+        thread_id,
+        "plan_completed",
+        {
+            "plan_id": token.plan_id,
+            "step_id": token.step_id,
+            "plan_status": "completed",
+            "confirmation_id": f"CONF-{token.id}",
+            "plan": plan,
+        },
+        commit=False,
+    )
+    return plan
+
 def execute_confirmation(
     db: Session,
     *,
@@ -756,6 +817,12 @@ def execute_confirmation(
     duration_ms = int((perf_counter() - started) * 1000)
     plan_id = token.plan_id
     step_id = token.step_id
+    completed_plan = _complete_plan_after_confirmation(
+        db,
+        thread_id=thread.id,
+        token=token,
+        message=message,
+    )
     if plan_id:
         prefix = f"计划 {plan_id}"
         if step_id:
@@ -764,6 +831,9 @@ def execute_confirmation(
         data = dict(data)
         data["plan_id"] = plan_id
         data["step_id"] = step_id
+        if completed_plan is not None:
+            data["plan_status"] = "completed"
+            data["plan"] = completed_plan
 
     invocation = ToolInvocation(
         thread_id=thread.id,

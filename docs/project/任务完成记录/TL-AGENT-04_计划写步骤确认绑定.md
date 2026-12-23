@@ -50,6 +50,7 @@
 - `issue_confirmation`/`create_confirmation` 接收可选 plan_id/step_id；
 - `PendingConfirmation`、SSE 公共事件和审计事件包含 plan_id/step_id；
 - 确认执行后返回数据和消息包含计划步骤信息；
+- 确认执行后追加 `plan_completed` 事件，并把计划步骤标记为 success、计划状态标记为 completed；
 - 原有不带 plan_id/step_id 的确认流程保持兼容。
 
 ### 2.4 配置
@@ -75,7 +76,7 @@ pytest -q tests/test_agent_plan_execution.py tests/test_agent_api.py::test_agent
 
 ```text
 ruff check app tests alembic && pytest -q
-270 passed in 83.01s
+273 passed in 83.32s
 ```
 
 类型检查：
