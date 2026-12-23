@@ -30,6 +30,7 @@ from app.agent.planner import (
 from app.agent.prompts.agent_router_prompt import (
     PROMPT_VERSION as AGENT_ROUTER_PROMPT_VERSION,
 )
+from app.agent.react_loop import is_open_analysis_message, run_react_analysis
 from app.agent.tool_resilience import (
     classify_tool_exception,
     is_retryable_result,
@@ -88,6 +89,7 @@ class AgentGraphState(TypedDict, total=False):
     step_results: dict[str, Any]
     stop_reason: str | None
     plan_answer_lines: list[str]
+    react_decider: Any
 
 
 def _codes(pattern: re.Pattern[str], message: str) -> list[str]:
@@ -496,6 +498,12 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
         and plan_connected
         and any(intent in WRITE_INTENTS for intent in plan_intents)
     )
+    has_write_intent = any(intent in WRITE_INTENTS for intent in plan_intents)
+    react_mode = (
+        settings.agent_react_enabled
+        and not has_write_intent
+        and is_open_analysis_message(message, context)
+    )
     is_mixed = legacy_mixed or plan_candidate or write_intent_mixed
     plan_mode = False
     planned_intents: list[str] = []
@@ -509,7 +517,9 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
         "下一步",
         "接着",
     }
-    if is_mixed:
+    if react_mode:
+        decision = IntentDecision(intent=AgentIntent.UNKNOWN, source="react_candidate")
+    elif is_mixed:
         decision = IntentDecision(intent=AgentIntent.UNKNOWN, source="mixed_intent")
         if plan_candidate:
             plan_mode = True
@@ -571,7 +581,13 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
         "routing_total_tokens": decision.total_tokens,
         "routing_model_calls": decision.model_calls,
         "routing_prompt_version": AGENT_ROUTER_PROMPT_VERSION,
-        "mode": AgentMode.PLAN.value if plan_mode else AgentMode.SINGLE.value,
+        "mode": (
+            AgentMode.REACT.value
+            if react_mode
+            else AgentMode.PLAN.value
+            if plan_mode
+            else AgentMode.SINGLE.value
+        ),
         "detected_intents": planned_intents,
         "step_count": int(state.get("step_count") or 0) + 1,
     }
@@ -1201,10 +1217,28 @@ def compose_plan_answer_node(state: AgentGraphState) -> dict[str, Any]:
     }
 
 
-def _route_after_classify(state: AgentGraphState) -> str:
-    """根据分类结果选择单意图路径或只读多步计划路径。"""
+def run_react_node(state: AgentGraphState) -> dict[str, Any]:
+    """图节点包装：复用现有工具执行器运行有限 ReAct 只读分析。"""
 
-    return "plan" if state.get("mode") == AgentMode.PLAN.value else "single"
+    return run_react_analysis(
+        cast(dict[str, Any], state),
+        execute_tool_fn=lambda step_state: execute_tool(
+            cast(AgentGraphState, step_state)
+        ),
+        validate_arguments_fn=lambda step_state: validate_arguments(
+            cast(AgentGraphState, step_state)
+        ),
+    )
+
+
+def _route_after_classify(state: AgentGraphState) -> str:
+    """根据分类结果选择单意图、只读计划或有限 ReAct 路径。"""
+
+    if state.get("mode") == AgentMode.PLAN.value:
+        return "plan"
+    if state.get("mode") == AgentMode.REACT.value:
+        return "react"
+    return "single"
 
 
 def compose_answer(state: AgentGraphState) -> dict[str, Any]:
@@ -1269,12 +1303,13 @@ def build_agent_graph():
     graph.add_node("build_plan", build_plan_node)
     graph.add_node("execute_plan", execute_plan_node)
     graph.add_node("compose_plan_answer", compose_plan_answer_node)
+    graph.add_node("run_react", run_react_node)
     graph.add_node("compose_answer", compose_answer)
     graph.add_edge(START, "classify_intent")
     graph.add_conditional_edges(
         "classify_intent",
         _route_after_classify,
-        {"single": "extract_arguments", "plan": "build_plan"},
+        {"single": "extract_arguments", "plan": "build_plan", "react": "run_react"},
     )
     graph.add_edge("extract_arguments", "validate_arguments")
     graph.add_edge("validate_arguments", "execute_tool")
@@ -1283,6 +1318,7 @@ def build_agent_graph():
     graph.add_edge("execute_plan", "compose_plan_answer")
     graph.add_edge("compose_answer", END)
     graph.add_edge("compose_plan_answer", END)
+    graph.add_edge("run_react", END)
     return graph.compile()
 
 

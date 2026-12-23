@@ -63,6 +63,11 @@ class Settings(BaseSettings):
     agent_multi_intent_plan_enabled: bool = False
     agent_plan_max_steps: int = Field(default=3, ge=2, le=6)
 
+    # 有限 ReAct 只读开放式分析：默认关闭，限制步数和工具调用次数。
+    agent_react_enabled: bool = False
+    agent_react_max_steps: int = Field(default=4, ge=1, le=8)
+    agent_react_max_tool_calls: int = Field(default=6, ge=1, le=12)
+
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://localhost:5173"]
     )
