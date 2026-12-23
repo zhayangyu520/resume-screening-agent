@@ -647,6 +647,7 @@ class AgentThreadDetail(APIModel):
     messages: list[AgentMessageHistoryItem] = Field(default_factory=list)
     tool_invocations: list[AgentToolInvocationHistoryItem] = Field(default_factory=list)
     latest_confirmation: AgentConfirmationHistoryItem | None = None
+    latest_plan: AgentPlan | None = None
 
 
 class ErrorDetail(APIModel):

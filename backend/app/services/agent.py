@@ -613,6 +613,39 @@ def _latest_confirmation(
     )
 
 
+
+def _latest_plan(db: Session, thread: AgentThread) -> AgentPlan | None:
+    """读取线程最近一条含计划快照的事件，用于页面刷新后恢复计划展示。"""
+
+    events = list(
+        db.scalars(
+            select(AgentEvent)
+            .where(
+                AgentEvent.thread_id == thread.id,
+                AgentEvent.event_type.in_(
+                    (
+                        "agent_message",
+                        "plan_completed",
+                        "plan_partial",
+                        "plan_failed",
+                        "plan_waiting_confirmation",
+                    )
+                ),
+            )
+            .order_by(AgentEvent.id.desc())
+            .limit(100)
+        )
+    )
+    for event in events:
+        payload = event.payload_json if isinstance(event.payload_json, dict) else {}
+        raw_plan = payload.get("plan")
+        if isinstance(raw_plan, dict):
+            try:
+                return AgentPlan.model_validate(raw_plan)
+            except ValueError:
+                continue
+    return None
+
 def get_agent_thread_detail(
     db: Session,
     thread_code: str,
@@ -698,4 +731,5 @@ def get_agent_thread_detail(
             for invocation in invocations
         ],
         latest_confirmation=_latest_confirmation(db, thread),
+        latest_plan=_latest_plan(db, thread),
     )

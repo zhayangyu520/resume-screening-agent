@@ -83,7 +83,17 @@ step_id?: string | null;
 
 兼容要求：后端旧响应可能没有 `mode`、`plan`、`plan_status`，前端必须按 `mode ?? 'single'` 处理，不能因缺失字段崩溃。
 
-### 2.2 SSE 事件
+### 2.2 AgentThreadDetail 新字段
+
+`GET /api/v1/agent/threads/{thread_id}` 的 `AgentThreadDetail` 新增：
+
+```ts
+latest_plan?: AgentPlan | null;
+```
+
+页面刷新或重新打开 Agent 抽屉时，优先用 `latest_plan` 恢复最近计划状态；没有该字段时回退为空计划。
+
+### 2.3 SSE 事件
 
 后端 Agent 事件可能包含：
 
