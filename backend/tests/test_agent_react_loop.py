@@ -158,3 +158,56 @@ def test_finite_react_hides_internal_tool_error(monkeypatch) -> None:
     assert "OperationalError" not in result["answer"]
     assert "/app/secret" not in result["answer"]
     assert "未修改任何数据" in result["answer"]
+
+def test_finite_react_real_prompt_path_uses_fake_llm(monkeypatch) -> None:
+    from app.agent import react_loop
+
+    calls: list[str] = []
+
+    class FakeLLM:
+        def complete_json(self, *, system_prompt: str, user_prompt: str) -> str:
+            calls.append(system_prompt)
+            if "ReAct" in system_prompt:
+                if len(calls) == 1:
+                    return (
+                        '{"action":"call_tool","tool_name":"get_rankings",'
+                        '"arguments":{"task_id":"TASK-A"},"reason_summary":"先查排名"}'
+                    )
+                return '{"action":"finish","finish_reason":"信息足够"}'
+            return (
+                '{"answer":"基于工具结果的分析结论","status":"completed",'
+                '"evidence_ids":[],"next_actions":[]}'
+            )
+
+    def fake_get_client(*args, **kwargs):
+        return FakeLLM()
+
+    def fake_execute(db, user, tool_name, arguments):
+        return _success(
+            tool_name,
+            {"task_id": "TASK-A", "items": [{"candidate_code": "CAND-A"}]},
+        )
+
+    monkeypatch.setattr(settings, "agent_react_enabled", True)
+    monkeypatch.setattr(settings, "llm_mode", "real")
+    monkeypatch.setattr(react_loop, "get_default_llm_client", fake_get_client)
+    monkeypatch.setattr(graph_module, "execute_read_tool", fake_execute)
+    result = graph_module.agent_graph.invoke(
+        {
+            "message": "分析这个任务的风险",
+            "context": {"task_id": "TASK-A"},
+            "step_count": 0,
+            "tool_call_count": 0,
+            "db": object(),
+            "user": SimpleNamespace(role="recruiter"),
+            "on_tool_start": lambda tool_name, arguments: 1,
+            "on_tool_complete": lambda invocation_id, result, duration_ms: None,
+        }
+    )
+    assert result["mode"] == "react"
+    assert result["plan_status"] == "completed"
+    assert result["answer"] == "基于工具结果的分析结论"
+    assert len(calls) == 3
+    assert "ReAct" in calls[0]
+    assert "ReAct" in calls[1]
+    assert "回答" in calls[2]
