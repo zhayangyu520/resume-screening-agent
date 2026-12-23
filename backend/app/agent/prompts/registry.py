@@ -76,3 +76,17 @@ def prompt_metadata(spec: PromptSpec) -> dict[str, str]:
         "prompt_hash": prompt_hash(spec),
         "output_schema_version": spec.output_schema_version,
     }
+
+
+def get_active_prompt(prompt_id: str, configured_version: str | None = None) -> PromptSpec:
+    """按配置读取 Prompt 版本；配置版本不存在时回退当前最新版本，便于回滚和容错。"""
+
+    from app.agent.prompts.catalog import register_default_prompts
+
+    register_default_prompts()
+    if configured_version:
+        try:
+            return get_prompt(prompt_id, configured_version)
+        except PromptNotFoundError:
+            return get_prompt(prompt_id)
+    return get_prompt(prompt_id)

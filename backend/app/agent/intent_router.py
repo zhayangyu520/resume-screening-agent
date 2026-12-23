@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from app.agent.prompts.agent_router_prompt import SYSTEM_PROMPT as AGENT_ROUTER_SYSTEM_PROMPT
+from app.agent.prompts.registry import get_active_prompt
 from app.core.config import Settings, settings
 from app.schemas.contracts import AgentIntent
 from app.services.llm_gateway import (
@@ -766,8 +766,6 @@ def _validate_llm_router_payload(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-LLM_ROUTER_SYSTEM_PROMPT = AGENT_ROUTER_SYSTEM_PROMPT
-
 def build_default_llm_router(config: Settings | None = None) -> LLMRouter | None:
     """仅在 real 模式构造 LLM 路由；mock 模式保持零模型调用。"""
 
@@ -787,7 +785,9 @@ def build_default_llm_router(config: Settings | None = None) -> LLMRouter | None
     if client is None:
         return None
 
-    system_prompt = LLM_ROUTER_SYSTEM_PROMPT
+    system_prompt = get_active_prompt(
+        "agent_router", active.agent_router_prompt_version
+    ).system_prompt
 
     def router(message: str, context: dict[str, Any]) -> dict[str, Any]:
         context_summary = {

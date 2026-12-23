@@ -12,8 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.agent.plan_validator import validate_plan
-from app.agent.prompts.agent_answer_prompt import SYSTEM_PROMPT as ANSWER_SYSTEM_PROMPT
-from app.agent.prompts.agent_react_prompt import SYSTEM_PROMPT as REACT_SYSTEM_PROMPT
+from app.agent.prompts.registry import get_active_prompt
 from app.agent.tools import TOOLS_BY_NAME
 from app.core.config import settings
 from app.schemas.agent_plan import AgentMode, AgentPlan, AgentPlanStep, PlanStatus, PlanStepStatus
@@ -220,7 +219,9 @@ def _make_llm_decider():
         try:
             result = generate_validated_json(
                 client,
-                system_prompt=REACT_SYSTEM_PROMPT,
+                system_prompt=get_active_prompt(
+                    "agent_react", settings.agent_react_prompt_version
+                ).system_prompt,
                 user_prompt=json.dumps(payload, ensure_ascii=False),
                 validator=ReactDecision.model_validate,
                 max_repairs=2,
@@ -307,7 +308,9 @@ def _compose_answer(
         }
         result = generate_validated_json(
             client,
-            system_prompt=ANSWER_SYSTEM_PROMPT,
+            system_prompt=get_active_prompt(
+                "agent_answer", settings.agent_answer_prompt_version
+            ).system_prompt,
             user_prompt=json.dumps(payload, ensure_ascii=False),
             validator=ReactAnswer.model_validate,
             max_repairs=2,

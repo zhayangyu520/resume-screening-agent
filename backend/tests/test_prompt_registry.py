@@ -9,6 +9,7 @@ from app.agent.prompts.catalog import register_default_prompts
 from app.agent.prompts.registry import (
     PromptNotFoundError,
     PromptSpec,
+    get_active_prompt,
     get_prompt,
     list_prompts,
     prompt_hash,
@@ -65,3 +66,45 @@ def test_prompt_registry_rejects_same_version_with_different_content() -> None:
 def test_intent_router_exposes_prompt_version_in_classification_result() -> None:
     result = classify_intent({"message": "搜索 Java 岗位", "step_count": 0})
     assert result["routing_prompt_version"] == "agent-router-v1"
+
+def test_active_prompt_uses_configured_version_and_falls_back_to_latest() -> None:
+    register_prompt(
+        PromptSpec(
+            prompt_id="test_prompt",
+            version="test-v1",
+            task_type="test",
+            system_prompt="v1",
+            output_schema_version="v1",
+            description="test",
+        )
+    )
+    register_prompt(
+        PromptSpec(
+            prompt_id="test_prompt",
+            version="test-v2",
+            task_type="test",
+            system_prompt="v2",
+            output_schema_version="v2",
+            description="test",
+        )
+    )
+    assert get_active_prompt("test_prompt", "test-v1").version == "test-v1"
+    assert get_active_prompt("test_prompt", "missing-version").version == "test-v2"
+
+
+def test_router_reports_configured_prompt_version(monkeypatch) -> None:
+    from app.core.config import settings
+
+    register_prompt(
+        PromptSpec(
+            prompt_id="agent_router",
+            version="agent-router-v2",
+            task_type="routing",
+            system_prompt="router v2",
+            output_schema_version="agent-intent-v1",
+            description="test router v2",
+        )
+    )
+    monkeypatch.setattr(settings, "agent_router_prompt_version", "agent-router-v2")
+    result = classify_intent({"message": "搜索 Java 岗位", "step_count": 0})
+    assert result["routing_prompt_version"] == "agent-router-v2"

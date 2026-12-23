@@ -4,6 +4,7 @@ from .catalog import register_default_prompts
 from .registry import (
     PromptNotFoundError,
     PromptSpec,
+    get_active_prompt,
     get_prompt,
     list_prompts,
     prompt_hash,
@@ -14,6 +15,7 @@ from .registry import (
 __all__ = [
     "PromptNotFoundError",
     "PromptSpec",
+    "get_active_prompt",
     "get_prompt",
     "list_prompts",
     "prompt_hash",

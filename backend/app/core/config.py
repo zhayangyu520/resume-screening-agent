@@ -64,6 +64,14 @@ class Settings(BaseSettings):
     agent_plan_max_steps: int = Field(default=3, ge=2, le=6)
     agent_plan_writes_enabled: bool = False
 
+    # Prompt 运行时版本选择；切换版本即可回滚，无需改业务代码。
+    resume_prompt_version: str = "resume-extract-v1"
+    jd_prompt_version: str = "jd-parse-v1"
+    agent_router_prompt_version: str = "agent-router-v1"
+    agent_planner_prompt_version: str = "agent-planner-v1"
+    agent_react_prompt_version: str = "agent-react-v1"
+    agent_answer_prompt_version: str = "agent-answer-v1"
+
     # 有限 ReAct 只读开放式分析：默认关闭，限制步数和工具调用次数。
     agent_react_enabled: bool = False
     agent_react_max_steps: int = Field(default=4, ge=1, le=8)

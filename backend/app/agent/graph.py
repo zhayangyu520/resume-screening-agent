@@ -28,9 +28,7 @@ from app.agent.planner import (
     can_build_read_only_plan,
     parse_intents,
 )
-from app.agent.prompts.agent_router_prompt import (
-    PROMPT_VERSION as AGENT_ROUTER_PROMPT_VERSION,
-)
+from app.agent.prompts.registry import get_active_prompt
 from app.agent.react_loop import is_open_analysis_message, run_react_analysis
 from app.agent.tool_resilience import (
     classify_tool_exception,
@@ -581,6 +579,9 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
     if decision is None:
         decision = IntentDecision(intent=AgentIntent.UNKNOWN, source="unknown")
     latency_ms = round((perf_counter() - started) * 1000, 4)
+    active_router_prompt = get_active_prompt(
+        "agent_router", settings.agent_router_prompt_version
+    )
     return {
         "intent": decision.intent.value,
         "tool_name": INTENT_TOOL_MAP[decision.intent],
@@ -591,7 +592,7 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
         "routing_completion_tokens": decision.completion_tokens,
         "routing_total_tokens": decision.total_tokens,
         "routing_model_calls": decision.model_calls,
-        "routing_prompt_version": AGENT_ROUTER_PROMPT_VERSION,
+        "routing_prompt_version": active_router_prompt.version,
         "mode": (
             AgentMode.REACT.value
             if react_mode
