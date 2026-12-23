@@ -59,6 +59,10 @@ class Settings(BaseSettings):
     agent_llm_router_max_concurrency: int = Field(default=4, ge=1, le=32)
     agent_llm_router_queue_timeout_seconds: float = Field(default=1.0, ge=0.0, le=30.0)
 
+    # 多意图只读计划开关与最大步骤数；默认关闭，避免改动既有单意图行为。
+    agent_multi_intent_plan_enabled: bool = False
+    agent_plan_max_steps: int = Field(default=3, ge=2, le=6)
+
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://localhost:5173"]
     )

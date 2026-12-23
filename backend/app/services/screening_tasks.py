@@ -34,6 +34,7 @@ from app.schemas.contracts import (
 )
 from app.schemas.tasks import ScreeningTaskListItem, ScreeningTaskListPage
 from app.services.audit import record_audit_event
+from app.services.extraction.resume_prompt import PROMPT_VERSION as RESUME_PROMPT_VERSION
 from app.services.files import FileServiceError, get_batch_by_code
 from app.services.jobs import JobServiceError, get_job_version
 
@@ -58,7 +59,7 @@ def compute_input_hash(
             "job_version_no": job_version_no,
             "batch_code": batch_code,
             "model_version": settings.llm_model,
-            "prompt_version": "v1",
+            "prompt_version": RESUME_PROMPT_VERSION,
             "rule_version": rule_version,
             "weight_version": weight_version,
         },
@@ -147,7 +148,7 @@ def create_task(db: Session, payload: ScreeningTaskCreate, created_by: int) -> S
         status=TaskStatus.QUEUED.value,
         progress=0.0,
         model_version=settings.llm_model,
-        prompt_version="v1",
+        prompt_version=RESUME_PROMPT_VERSION,
         rule_version=rule_version,
         weight_version=payload.weight_profile_id,
         input_hash=input_hash,

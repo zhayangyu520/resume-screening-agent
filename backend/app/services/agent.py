@@ -7,10 +7,12 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agent.graph import agent_graph
+from app.core.request_context import get_trace_id
 from app.models.agent import (
     AgentEvent,
     AgentMessage,
@@ -20,6 +22,7 @@ from app.models.agent import (
 )
 from app.models.job import Job
 from app.models.screening import ScreeningResult, ScreeningTask
+from app.schemas.agent_plan import AgentMode, AgentPlan, PlanStatus
 from app.schemas.auth import CurrentUser
 from app.schemas.contracts import (
     AgentConfirmationHistoryItem,
@@ -422,6 +425,23 @@ def process_agent_message(
     answer = str(graph_result.get("answer") or "当前无法处理该请求。")
     requires_confirmation = bool(graph_result.get("requires_confirmation", False))
     evidence_ids = list(graph_result.get("evidence_ids") or [])
+    mode_value = graph_result.get("mode") or AgentMode.SINGLE.value
+    try:
+        mode = AgentMode(mode_value)
+    except ValueError:
+        mode = AgentMode.SINGLE
+    raw_plan = graph_result.get("plan")
+    plan = raw_plan if isinstance(raw_plan, AgentPlan) else None
+    if isinstance(raw_plan, dict):
+        try:
+            plan = AgentPlan.model_validate(raw_plan)
+        except ValidationError:
+            plan = None
+    plan_status_value = graph_result.get("plan_status")
+    try:
+        plan_status = PlanStatus(plan_status_value) if plan_status_value else None
+    except ValueError:
+        plan_status = None
     pending_confirmation: PendingConfirmation | None = None
     confirmation_id: str | None = None
 
@@ -501,6 +521,10 @@ def process_agent_message(
             "routing_completion_tokens": graph_result.get("routing_completion_tokens"),
             "routing_total_tokens": graph_result.get("routing_total_tokens"),
             "routing_model_calls": graph_result.get("routing_model_calls"),
+            "routing_prompt_version": graph_result.get("routing_prompt_version"),
+            "mode": mode.value,
+            "plan_status": plan_status.value if plan_status is not None else None,
+            "stop_reason": graph_result.get("stop_reason"),
             "requires_confirmation": requires_confirmation,
             "evidence_ids": evidence_ids,
             "confirmation": confirmation_event,
@@ -517,6 +541,11 @@ def process_agent_message(
         requires_confirmation=requires_confirmation,
         evidence_ids=evidence_ids,
         pending_confirmation=pending_confirmation,
+        mode=mode,
+        plan=plan,
+        plan_status=plan_status,
+        trace_id=get_trace_id(),
+        stop_reason=graph_result.get("stop_reason"),
     )
 
 

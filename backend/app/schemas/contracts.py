@@ -8,6 +8,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.agent_plan import AgentMode, AgentPlan, PlanStatus
+
 
 # ==================== 基础模型 ====================
 class APIModel(BaseModel):
@@ -539,6 +541,11 @@ class AgentMessageResponse(APIModel):
     requires_confirmation: bool = False
     evidence_ids: list[str] = Field(default_factory=list)
     pending_confirmation: PendingConfirmation | None = None
+    mode: AgentMode = AgentMode.SINGLE
+    plan: AgentPlan | None = None
+    plan_status: PlanStatus | None = None
+    trace_id: str | None = None
+    stop_reason: str | None = None
 
 
 class ConfirmationCreateRequest(APIModel):

@@ -10,6 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.agent import graph as agent_graph_module
+from app.core.config import settings
 from app.db.session import get_db
 from app.main import app
 from app.models import Base
@@ -1190,3 +1191,35 @@ def test_agent_continuation_uses_persisted_history(
     assert agent_events
     assert agent_events[-1].payload_json is not None
     assert agent_events[-1].payload_json["routing_source"] == "history"
+
+def test_agent_multi_intent_plan_api_returns_plan_and_trace(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+    monkeypatch,
+) -> None:
+    """开启计划开关后，只读多意图应通过真实 API 返回步骤计划和 trace_id。"""
+
+    monkeypatch.setattr(settings, "agent_multi_intent_plan_enabled", True)
+    seeded = _seed_agent_data(db_session)
+    thread_id = _create_thread(client, recruiter_headers)
+    response = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={
+            "message": "查看这个任务状态并查看排名",
+            "context": _screening_context(seeded),
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mode"] == "plan"
+    assert body["plan_status"] == "completed"
+    assert body["plan"]["plan_id"].startswith("PLAN-")
+    assert len(body["plan"]["steps"]) == 2
+    assert {step["tool_name"] for step in body["plan"]["steps"]} == {
+        "get_task_status",
+        "get_rankings",
+    }
+    assert body["trace_id"]
+    assert "只读计划完成" in body["answer"]
