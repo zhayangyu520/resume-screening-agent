@@ -26,9 +26,10 @@ def _invoke(
     fake_execute,
     user_role: str = "recruiter",
     allow_plan_writes: bool = False,
+    max_steps: int = 3,
 ) -> tuple[dict, list[str]]:
     monkeypatch.setattr(settings, "agent_multi_intent_plan_enabled", True)
-    monkeypatch.setattr(settings, "agent_plan_max_steps", 3)
+    monkeypatch.setattr(settings, "agent_plan_max_steps", max_steps)
     monkeypatch.setattr(settings, "agent_plan_writes_enabled", allow_plan_writes)
     monkeypatch.setattr(graph_module, "execute_read_tool", fake_execute)
     calls: list[str] = []
@@ -332,3 +333,273 @@ def test_plan_validator_allows_single_last_confirmed_write() -> None:
     result = validate_plan(plan, allow_confirmable_writes=True)
     assert result.ok is True
     assert validate_plan(plan).ok is False
+
+def test_four_step_plan_binds_detail_and_compare(monkeypatch) -> None:
+    seen: dict[str, dict] = {}
+
+    def fake_execute(db, user, tool_name, arguments):
+        if tool_name == "get_task_status":
+            return _tool_success(tool_name, {"task_id": "TASK-A", "status": "completed"})
+        if tool_name == "get_rankings":
+            return _tool_success(
+                tool_name,
+                {
+                    "task_id": "TASK-A",
+                    "items": [
+                        {"candidate_code": "CAND-A", "result_id": "RESULT-A"},
+                        {"candidate_code": "CAND-B", "result_id": "RESULT-B"},
+                    ],
+                },
+            )
+        if tool_name in {"get_candidate_detail", "compare_candidates"}:
+            seen[tool_name] = dict(arguments)
+            return _tool_success(tool_name, {"task_id": "TASK-A", "items": []})
+        raise AssertionError(f"unexpected tool {tool_name}")
+
+    result, calls = _invoke(
+        monkeypatch,
+        message="查看任务状态、列排名、看第一名详情并比较前两名",
+        context={"task_id": "TASK-A"},
+        fake_execute=fake_execute,
+        max_steps=4,
+    )
+    assert result["mode"] == "plan"
+    assert result["plan_status"] == "completed"
+    assert calls == [
+        "get_task_status",
+        "get_rankings",
+        "get_candidate_detail",
+        "compare_candidates",
+    ]
+    assert seen["get_candidate_detail"]["candidate_code"] == "CAND-A"
+    assert seen["compare_candidates"]["candidate_codes"] == ["CAND-A", "CAND-B"]
+    for tool_name in calls:
+        assert tool_name in result["answer"]
+
+
+def test_compare_step_skipped_when_only_one_candidate(monkeypatch) -> None:
+    def fake_execute(db, user, tool_name, arguments):
+        if tool_name == "get_rankings":
+            return _tool_success(
+                tool_name,
+                {"task_id": "TASK-A", "items": [{"candidate_code": "CAND-A"}]},
+            )
+        raise AssertionError(f"compare should not execute: {tool_name}")
+
+    result, calls = _invoke(
+        monkeypatch,
+        message="列排名并比较前两名",
+        context={"task_id": "TASK-A"},
+        fake_execute=fake_execute,
+    )
+    assert result["mode"] == "plan"
+    assert result["plan_status"] == "partial"
+    assert result["stop_reason"] == "insufficient_data"
+    assert calls == ["get_rankings"]
+    assert result["plan"]["steps"][-1]["status"] == "skipped"
+
+def test_plan_missing_task_id_does_not_call_tools(monkeypatch) -> None:
+    """MI-06：缺少任务标识时整份计划校验失败，两项业务调用均为零。"""
+
+    def fake_execute(db, user, tool_name, arguments):
+        raise AssertionError(f"缺参计划不应执行工具：{tool_name}")
+
+    result, calls = _invoke(
+        monkeypatch,
+        message="查状态再给我排名",
+        context={},
+        fake_execute=fake_execute,
+    )
+    assert result["mode"] == "plan"
+    assert result["plan_status"] == "failed"
+    assert result["stop_reason"] == "invalid_arguments"
+    assert result["plan"]["status"] == "failed"
+    assert result["plan"]["stop_reason"] == "invalid_arguments"
+    assert calls == []
+    assert "task_id" in result["answer"]
+
+
+def test_plan_over_budget_is_rejected_without_partial_execution(monkeypatch) -> None:
+    """MI-07：四步计划在步数上限为三时整体拒绝，不执行任何步骤。"""
+
+    from app.agent.plan_validator import validate_plan
+    from app.schemas.agent_plan import AgentPlan, AgentPlanStep, PlanStatus
+
+    plan = AgentPlan(
+        plan_id="PLAN-OVER-BUDGET",
+        original_message="查状态、列排名、看详情并比较",
+        steps=[
+            AgentPlanStep(
+                step_id="s1",
+                intent="get_task_status",
+                tool_name="get_task_status",
+                arguments={"task_id": "TASK-A"},
+            ),
+            AgentPlanStep(
+                step_id="s2",
+                intent="query_rankings",
+                tool_name="get_rankings",
+                arguments={"task_id": "TASK-A"},
+            ),
+            AgentPlanStep(
+                step_id="s3",
+                intent="get_candidate_detail",
+                tool_name="get_candidate_detail",
+                arguments={"candidate_code": "CAND-A"},
+            ),
+            AgentPlanStep(
+                step_id="s4",
+                intent="compare_candidates",
+                tool_name="compare_candidates",
+                arguments={"task_id": "TASK-A", "candidate_codes": ["CAND-A", "CAND-B"]},
+                depends_on=["s2"],
+            ),
+        ],
+    )
+    validation = validate_plan(plan, max_steps=3)
+    assert validation.ok is False
+    assert validation.error_code == "budget_exceeded"
+
+    calls: list[str] = []
+    monkeypatch.setattr(
+        graph_module,
+        "execute_read_tool",
+        lambda *args, **kwargs: calls.append("unexpected"),
+    )
+    plan.status = PlanStatus.FAILED
+    plan.stop_reason = validation.error_code
+    output = graph_module.execute_plan_node(
+        {
+            "plan": plan.model_dump(mode="json"),
+            "db": object(),
+            "user": SimpleNamespace(role="recruiter"),
+            "step_results": {},
+            "tool_call_count": 0,
+            "evidence_ids": [],
+        }
+    )
+    assert output == {}
+    assert calls == []
+
+
+def test_plan_duplicate_read_is_rejected(monkeypatch) -> None:
+    """MI-08：不同步骤号但工具与参数完全相同时，执行前拦截重复读取。"""
+
+    from app.agent.plan_validator import validate_plan
+    from app.schemas.agent_plan import AgentPlan, AgentPlanStep, PlanStatus
+
+    plan = AgentPlan(
+        plan_id="PLAN-DUPLICATE-READ",
+        original_message="查 T 状态，再查一次相同状态",
+        steps=[
+            AgentPlanStep(
+                step_id="s1",
+                intent="get_task_status",
+                tool_name="get_task_status",
+                arguments={"task_id": "TASK-A"},
+            ),
+            AgentPlanStep(
+                step_id="s2",
+                intent="get_task_status",
+                tool_name="get_task_status",
+                arguments={"task_id": "TASK-A"},
+            ),
+        ],
+    )
+    validation = validate_plan(plan)
+    assert validation.ok is False
+    assert validation.error_code == "duplicate_step"
+    assert "s1" in (validation.reason or "")
+    assert "s2" in (validation.reason or "")
+    assert "get_task_status" in (validation.reason or "")
+
+    calls: list[str] = []
+    monkeypatch.setattr(
+        graph_module,
+        "execute_read_tool",
+        lambda *args, **kwargs: calls.append("unexpected"),
+    )
+    plan.status = PlanStatus.FAILED
+    plan.stop_reason = validation.error_code
+    assert graph_module.execute_plan_node(
+        {
+            "plan": plan.model_dump(mode="json"),
+            "db": object(),
+            "user": SimpleNamespace(role="recruiter"),
+            "step_results": {},
+            "tool_call_count": 0,
+            "evidence_ids": [],
+        }
+    ) == {}
+    assert calls == []
+
+
+def test_plan_validator_distinguishes_missing_dependency_and_cycle(monkeypatch) -> None:
+    """DP-05：不存在依赖与循环依赖均返回 invalid_arguments，但原因可区分且零调用。"""
+
+    from app.agent.plan_validator import validate_plan
+    from app.schemas.agent_plan import AgentPlan, AgentPlanStep, PlanStatus
+
+    missing_plan = AgentPlan(
+        plan_id="PLAN-MISSING-DEPENDENCY",
+        original_message="依赖不存在步骤",
+        steps=[
+            AgentPlanStep(
+                step_id="s1",
+                intent="query_rankings",
+                tool_name="get_rankings",
+                arguments={"task_id": "TASK-A"},
+                depends_on=["s9"],
+            )
+        ],
+    )
+    cycle_plan = AgentPlan(
+        plan_id="PLAN-CYCLE",
+        original_message="步骤循环依赖",
+        steps=[
+            AgentPlanStep(
+                step_id="s1",
+                intent="query_rankings",
+                tool_name="get_rankings",
+                arguments={"task_id": "TASK-A"},
+                depends_on=["s2"],
+            ),
+            AgentPlanStep(
+                step_id="s2",
+                intent="get_task_status",
+                tool_name="get_task_status",
+                arguments={"task_id": "TASK-A"},
+                depends_on=["s1"],
+            ),
+        ],
+    )
+
+    missing_result = validate_plan(missing_plan)
+    cycle_result = validate_plan(cycle_plan)
+    assert missing_result.ok is False
+    assert missing_result.error_code == "invalid_arguments"
+    assert "不存在" in (missing_result.reason or "")
+    assert cycle_result.ok is False
+    assert cycle_result.error_code == "invalid_arguments"
+    assert "循环依赖" in (cycle_result.reason or "")
+
+    calls: list[str] = []
+    monkeypatch.setattr(
+        graph_module,
+        "execute_read_tool",
+        lambda *args, **kwargs: calls.append("unexpected"),
+    )
+    for plan, validation in ((missing_plan, missing_result), (cycle_plan, cycle_result)):
+        plan.status = PlanStatus.FAILED
+        plan.stop_reason = validation.error_code
+        assert graph_module.execute_plan_node(
+            {
+                "plan": plan.model_dump(mode="json"),
+                "db": object(),
+                "user": SimpleNamespace(role="recruiter"),
+                "step_results": {},
+                "tool_call_count": 0,
+                "evidence_ids": [],
+            }
+        ) == {}
+    assert calls == []

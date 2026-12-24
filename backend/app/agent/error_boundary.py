@@ -14,6 +14,7 @@ ERROR_USER_MESSAGES: dict[str, str] = {
     "invalid_arguments": "请求参数不正确，请补充或修正后重试。",
     "permission_denied": "当前账号没有权限执行该操作。",
     "budget_exceeded": "本次查询步骤过多，已停止，请缩小问题范围。",
+    "duplicate_step": "计划包含重复的只读步骤，已停止执行。",
     "internal_error": "工具暂时无法完成，已安全停止；当前没有修改任何数据。",
     "validation_error": "本次请求未通过校验，请检查输入后重试。",
     "not_found": "没有找到对应的业务对象。",

@@ -124,6 +124,13 @@ def build_plan(
             arguments.setdefault("candidate_codes", [first_ref, second_ref])
             bindings = {"candidate_codes[0]": first_ref, "candidate_codes[1]": second_ref}
             depends_on = [rank_step_id]
+        if tool_name == "get_candidate_detail" and rank_step_id:
+            if not arguments.get("candidate_code"):
+                target_index = 1 if "第二" in message else 0
+                target_ref = f"$steps.{rank_step_id}.items[{target_index}].candidate_code"
+                arguments["candidate_code"] = target_ref
+                bindings = {"candidate_code": target_ref}
+                depends_on = [rank_step_id]
         if tool_name == "explain_candidate" and rank_step_id:
             if not arguments.get("candidate_code") and not arguments.get("result_id"):
                 target_index = 1 if "第二" in message else 0
@@ -138,6 +145,21 @@ def build_plan(
                 target_ref = f"$steps.{rank_step_id}.items[{target_index}].result_id"
                 arguments["result_id"] = target_ref
                 bindings = {"result_id": target_ref}
+                depends_on = [rank_step_id]
+        if tool_name == "generate_comment_draft" and rank_step_id:
+            mentions_rank = "第一" in message or "第二" in message
+            if mentions_rank or not arguments.get("result_id"):
+                target_index = 1 if "第二" in message else 0
+                result_ref = f"$steps.{rank_step_id}.items[{target_index}].result_id"
+                candidate_ref = (
+                    f"$steps.{rank_step_id}.items[{target_index}].candidate_code"
+                )
+                arguments["result_id"] = result_ref
+                arguments["candidate_code"] = candidate_ref
+                bindings = {
+                    "result_id": result_ref,
+                    "candidate_code": candidate_ref,
+                }
                 depends_on = [rank_step_id]
 
         step_id = f"s{index}"

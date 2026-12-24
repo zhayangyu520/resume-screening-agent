@@ -276,6 +276,33 @@ def _deterministic_answer(
     )
 
 
+def _requires_evidence_refusal(
+    message: str,
+    observations: list[ReactObservation],
+) -> bool:
+    """证书或证据要求超出观察范围时，禁止模型补造结论或证据编号。"""
+
+    if not observations:
+        return False
+    credential_terms = [term for term in ("证书", "资格证", "资质", "认证") if term in message]
+    evidence_requested = any(term in message for term in ("证据", "证明", "核验"))
+    if not credential_terms and not evidence_requested:
+        return False
+
+    observed_evidence = any(item.evidence_ids for item in observations)
+    observed_text = " ".join(
+        f"{item.summary} {json.dumps(item.data, ensure_ascii=False, default=str)[:4000]}"
+        for item in observations
+    )
+    if credential_terms and not any(term in observed_text for term in credential_terms):
+        return True
+    if evidence_requested and not observed_evidence and not any(
+        term in observed_text for term in ("证据", "证明", "核验")
+    ):
+        return True
+    return False
+
+
 def _compose_answer(
     message: str,
     observations: list[ReactObservation],
@@ -285,9 +312,27 @@ def _compose_answer(
 ) -> ReactAnswer:
     """真实模式用 LLM 生成回答，失败时回退确定性安全模板。"""
 
-    if settings.llm_mode != "real":
-        return _deterministic_answer(observations, stop_reason=stop_reason, plan_status=plan_status)
     if not observations:
+        return _deterministic_answer(observations, stop_reason=stop_reason, plan_status=plan_status)
+    if _requires_evidence_refusal(message, observations):
+        fallback = _deterministic_answer(
+            observations,
+            stop_reason=stop_reason,
+            plan_status=plan_status,
+        )
+        return fallback.model_copy(
+            update={
+                "answer": (
+                    fallback.answer
+                    + " 当前工具观察未提供可核验的证书或证据信息，不能据此判断，"
+                    "也不会生成虚假证据编号。"
+                ),
+                "status": "needs_clarification",
+                "evidence_ids": [],
+                "next_actions": ["补充候选人详情或证书证据后重试"],
+            }
+        )
+    if settings.llm_mode != "real":
         return _deterministic_answer(observations, stop_reason=stop_reason, plan_status=plan_status)
     try:
         client = get_default_llm_client(

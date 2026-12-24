@@ -1359,3 +1359,186 @@ def test_agent_react_analysis_api_persists_steps_and_events(
         "plan_completed",
     }
     assert expected_events <= event_types
+
+def test_agent_plan_ambiguous_history_tasks_asks_for_explicit_choice(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+    monkeypatch,
+) -> None:
+    """MI-05：上一轮出现两个任务后，“那个任务”必须澄清，不能擅自查首个任务。"""
+
+    seeded = _seed_agent_data(db_session)
+    first_task = db_session.scalar(
+        select(ScreeningTask).where(ScreeningTask.task_code == seeded["task_code"])
+    )
+    assert first_task is not None
+    second_task = ScreeningTask(
+        task_code="TASK-AGENT-002",
+        job_version_id=first_task.job_version_id,
+        resume_batch_id=first_task.resume_batch_id,
+        status="completed",
+        progress=1.0,
+        model_version=first_task.model_version,
+        prompt_version=first_task.prompt_version,
+        rule_version=first_task.rule_version,
+        weight_version=first_task.weight_version,
+        input_hash="c" * 64,
+        idempotency_key="agent-task-002",
+        created_by=first_task.created_by,
+    )
+    db_session.add(second_task)
+    db_session.commit()
+
+    thread_id = _create_thread(client, recruiter_headers)
+    prior = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={
+            "message": "TASK-AGENT-001 和 TASK-AGENT-002 哪个更新",
+            "context": {},
+        },
+    )
+    assert prior.status_code == 200
+    thread = db_session.scalar(select(AgentThread).where(AgentThread.thread_code == thread_id))
+    assert thread is not None
+    assert thread.task_id is None
+
+    monkeypatch.setattr(settings, "agent_multi_intent_plan_enabled", True)
+    ambiguous = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={"message": "查那个任务的状态和排名", "context": {}},
+    )
+    assert ambiguous.status_code == 200
+    body = ambiguous.json()
+    assert body["mode"] == "plan"
+    assert body["plan_status"] == "failed"
+    assert body["stop_reason"] == "ambiguous_reference"
+    assert "TASK-AGENT-001" in body["answer"]
+    assert "TASK-AGENT-002" in body["answer"]
+    assert "请明确选择" in body["answer"]
+    invocations = list(
+        db_session.scalars(
+            select(ToolInvocation).where(ToolInvocation.thread_id == thread.id)
+        )
+    )
+    assert invocations == []
+
+
+def test_agent_confirmation_rechecks_role_after_downgrade(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+) -> None:
+    """WR-04：签发后角色降级，旧令牌仍按当前 reviewer 权限拒绝且零写入。"""
+
+    seeded = _seed_agent_data(db_session)
+    thread_id = _create_thread(client, recruiter_headers)
+    before_tasks = len(list(db_session.scalars(select(ScreeningTask))))
+    preview = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={
+            "message": "帮我筛选这批简历",
+            "context": _screening_context(seeded),
+        },
+    )
+    assert preview.status_code == 200
+    pending = preview.json()["pending_confirmation"]
+    assert pending is not None
+
+    recruiter = db_session.scalar(select(User).where(User.username == "agent_recruiter"))
+    assert recruiter is not None
+    recruiter.role = UserRole.REVIEWER.value
+    db_session.commit()
+
+    denied = client.post(
+        f"/api/v1/agent/confirmations/{pending['confirmation_token']}/execute",
+        headers=recruiter_headers,
+        json={"arguments": pending["arguments"]},
+    )
+    assert denied.status_code == 403
+    assert "审核人员" in denied.json()["detail"]
+    assert "不能创建筛选任务" in denied.json()["detail"]
+    assert len(list(db_session.scalars(select(ScreeningTask)))) == before_tasks
+
+    token_row = db_session.scalar(
+        select(ConfirmationToken).order_by(ConfirmationToken.id.desc()).limit(1)
+    )
+    assert token_row is not None
+    assert token_row.used_at is None
+
+
+def test_agent_waiting_plan_does_not_auto_execute_on_reopen(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+    monkeypatch,
+) -> None:
+    """WR-05 后端边界：未确认的评语计划刷新后仍挂起，无草稿写入和成功事件。"""
+
+    monkeypatch.setattr(settings, "agent_multi_intent_plan_enabled", True)
+    monkeypatch.setattr(settings, "agent_plan_writes_enabled", True)
+    seeded = _seed_agent_data(db_session)
+    thread_id = _create_thread(client, recruiter_headers)
+    before_comments = len(list(db_session.scalars(select(ReviewComment))))
+
+    response = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={
+            "message": "查看这个任务排名并为第一名生成评语草稿",
+            "context": _screening_context(seeded),
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mode"] == "plan"
+    assert body["plan_status"] == "waiting_confirmation"
+    assert body["requires_confirmation"] is True
+    pending = body["pending_confirmation"]
+    assert pending is not None
+    assert pending["action"] == "generate_comment_draft"
+    assert pending["arguments"]["result_id"].startswith("RESULT-")
+    assert pending["arguments"]["candidate_code"] == seeded["candidate_code"]
+    plan_id = body["plan"]["plan_id"]
+
+    for _ in range(2):
+        detail = client.get(
+            f"/api/v1/agent/threads/{thread_id}",
+            headers=recruiter_headers,
+        )
+        assert detail.status_code == 200
+        detail_body = detail.json()
+        assert detail_body["latest_plan"]["plan_id"] == plan_id
+        assert detail_body["latest_plan"]["status"] == "waiting_confirmation"
+        assert detail_body["latest_confirmation"]["status"] == "pending"
+        assert pending["confirmation_token"] not in detail.text
+
+    assert len(list(db_session.scalars(select(ReviewComment)))) == before_comments
+    thread = db_session.scalar(select(AgentThread).where(AgentThread.thread_code == thread_id))
+    assert thread is not None
+    events = list(
+        db_session.scalars(
+            select(AgentEvent).where(AgentEvent.thread_id == thread.id).order_by(AgentEvent.id)
+        )
+    )
+    assert "plan_completed" not in [event.event_type for event in events]
+    completed_tools = [
+        (event.payload_json or {}).get("tool_name")
+        for event in events
+        if event.event_type == "tool_completed"
+    ]
+    assert completed_tools == ["get_rankings"]
+    invocations = list(
+        db_session.scalars(
+            select(ToolInvocation).where(ToolInvocation.thread_id == thread.id)
+        )
+    )
+    assert [item.tool_name for item in invocations] == ["get_rankings"]
+    token_row = db_session.scalar(
+        select(ConfirmationToken).order_by(ConfirmationToken.id.desc()).limit(1)
+    )
+    assert token_row is not None
+    assert token_row.used_at is None
