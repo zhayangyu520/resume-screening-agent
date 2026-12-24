@@ -121,7 +121,10 @@ def _merge_context(
     request_context = payload.context
 
     message_job = _first_code(JOB_CODE_PATTERN, message)
-    message_task = _first_code(TASK_CODE_PATTERN, message)
+    message_task_codes = list(
+        dict.fromkeys(match.upper() for match in TASK_CODE_PATTERN.findall(message))
+    )
+    message_task = message_task_codes[0] if len(message_task_codes) == 1 else None
     message_candidate = _first_code(CANDIDATE_CODE_PATTERN, message)
     message_batch = _first_code(BATCH_CODE_PATTERN, message)
     message_result = _first_code(RESULT_CODE_PATTERN, message)
@@ -232,6 +235,39 @@ def _merge_context(
     }
 
 
+def _ambiguous_history_task_codes(
+    db: Session,
+    *,
+    payload: AgentMessageRequest,
+    conversation_history: list[dict[str, Any]],
+) -> list[str]:
+    """当前句只说“那个任务”且历史出现多个任务时，拒绝擅自沿用首个任务。"""
+
+    message = payload.message
+    if payload.context.task_id or _first_code(TASK_CODE_PATTERN, message):
+        return []
+    vague_markers = ("那个任务", "这个任务", "该任务")
+    temporal_markers = ("今天", "昨天", "昨日", "最近", "第一个", "最后一个")
+    if not any(marker in message for marker in vague_markers):
+        return []
+    if any(marker in message for marker in temporal_markers):
+        return []
+
+    codes: list[str] = []
+    for item in conversation_history:
+        for match in TASK_CODE_PATTERN.findall(str(item.get("content") or "")):
+            code = match.upper()
+            if code not in codes:
+                codes.append(code)
+    if len(codes) < 2:
+        return []
+
+    existing = set(
+        db.scalars(select(ScreeningTask.task_code).where(ScreeningTask.task_code.in_(codes)))
+    )
+    return [code for code in codes if code in existing]
+
+
 def _mark_confirmation_unavailable(
     db: Session,
     thread_id: int,
@@ -283,8 +319,6 @@ def process_agent_message(
     """处理一轮 Agent 对话：意图、工具、确认令牌、事件和消息落库。"""
 
     thread = get_owned_agent_thread(db, thread_code, current_user.id)
-    context = _merge_context(db, thread, payload)
-
     history_rows = list(
         db.scalars(
             select(AgentMessage)
@@ -302,7 +336,15 @@ def process_agent_message(
         }
         for row in reversed(history_rows)
     ]
-
+    context = _merge_context(db, thread, payload)
+    ambiguous_task_codes = _ambiguous_history_task_codes(
+        db,
+        payload=payload,
+        conversation_history=conversation_history,
+    )
+    if ambiguous_task_codes:
+        context["task_id"] = None
+        context["ambiguous_task_codes"] = ambiguous_task_codes
 
     db.add(AgentMessage(thread_id=thread.id, role="user", content=payload.message))
     db.flush()

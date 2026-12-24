@@ -363,11 +363,17 @@ def _intent_scores(
     ):
         if not any(keyword in message for keyword in explain_markers):
             add(AgentIntent.GET_CANDIDATE_DETAIL, 8)
+    if not any(keyword in message for keyword in explain_markers) and re.search(
+        rf"(?:第\s*{_CN_RANK_NUMBER}\s*名|前\s*{_CN_RANK_NUMBER}\s*名).{{0,12}}(?:详情|信息|资料|简历)",
+        message,
+    ):
+        add(AgentIntent.GET_CANDIDATE_DETAIL, 10)
 
     # 任务状态：明确任务编号或任务/进度/状态表达。
     task_markers = (
         "任务状态", "筛选进度", "任务进度", "跑完", "到哪一步", "处理完",
         "什么状态", "什么情况", "目前是什么状态", "现在是什么状态",
+        "查状态", "看状态",
     )
     if any(keyword in message for keyword in task_markers):
         add(AgentIntent.GET_TASK_STATUS, 10)
@@ -482,7 +488,7 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
         reverse=True,
     )
     legacy_mixed_markers = ("先", "再", "然后", "同时", "顺便", "另外")
-    plan_markers = (*legacy_mixed_markers, "并且", "并", "以及")
+    plan_markers = (*legacy_mixed_markers, "并且", "并", "以及", "和", "与")
     legacy_mixed = (
         len(strong_intents) >= 2
         and strong_intents[0][0] - strong_intents[1][0] <= 2
@@ -1030,6 +1036,20 @@ def _lookup_step_path(root: Any, path: str) -> Any:
     return current
 
 
+def _has_unresolved_plan_value(value: Any) -> bool:
+    """检查绑定路径是否未解析成功，避免把 None 或占位符传给工具。"""
+
+    if value is None:
+        return True
+    if isinstance(value, str) and value.startswith("$steps."):
+        return True
+    if isinstance(value, list):
+        return any(_has_unresolved_plan_value(item) for item in value)
+    if isinstance(value, dict):
+        return any(_has_unresolved_plan_value(item) for item in value.values())
+    return False
+
+
 def _resolve_plan_value(value: Any, step_results: dict[str, Any]) -> Any:
     """递归解析 $steps.s1.items[0].candidate_code 形式的计划参数。"""
 
@@ -1060,6 +1080,17 @@ def build_plan_node(state: AgentGraphState) -> dict[str, Any]:
 
     message = str(state.get("message") or "")
     context = state.get("context") or {}
+    ambiguous_task_codes = [
+        str(code) for code in (context.get("ambiguous_task_codes") or []) if str(code).strip()
+    ]
+    if ambiguous_task_codes:
+        options = "、".join(ambiguous_task_codes[:5])
+        return {
+            "plan": None,
+            "plan_status": PlanStatus.FAILED.value,
+            "stop_reason": "ambiguous_reference",
+            "answer": f"检测到多个可选任务（{options}），请明确选择任务编号后再查询。",
+        }
     intents = parse_intents(state.get("detected_intents") or [])
 
     def extract_for_tool(tool_name: str) -> dict[str, Any]:
@@ -1158,6 +1189,29 @@ def execute_plan_node(state: AgentGraphState) -> dict[str, Any]:
                 "status": "running",
             },
         )
+        if _has_unresolved_plan_value(resolved_arguments):
+            step.status = PlanStepStatus.SKIPPED
+            step.error_code = "insufficient_data"
+            step.result_summary = "上游结果不足，无法执行该步骤。"
+            step_results[step.step_id] = {}
+            answer_lines.append(f"{index}. {step.tool_name}：上游结果不足，已跳过。")
+            _emit_plan_event(
+                state,
+                "plan_step_failed",
+                {
+                    "plan_id": plan.plan_id,
+                    "step_id": step.step_id,
+                    "tool_name": step.tool_name,
+                    "status": "skipped",
+                    "error_code": step.error_code,
+                    "message": step.result_summary,
+                },
+            )
+            stop_reason = step.error_code
+            for later in plan.steps[index:]:
+                if later.status == PlanStepStatus.PENDING:
+                    later.status = PlanStepStatus.SKIPPED
+            break
         step_state = cast(
             AgentGraphState,
             {
@@ -1380,7 +1434,7 @@ def compose_plan_answer_node(state: AgentGraphState) -> dict[str, Any]:
     elif lines:
         answer = "只读计划部分完成：" + "；".join(lines) + "。"
     else:
-        answer = "只读计划未能执行，请补充必要参数后重试。"
+        answer = str(state.get("answer") or "只读计划未能执行，请补充必要参数后重试。")
     return {
         "answer": answer,
         "mode": AgentMode.PLAN.value,

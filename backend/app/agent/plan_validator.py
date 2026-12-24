@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,6 +22,18 @@ class PlanValidationResult:
 def _role_value(user: Any) -> str | None:
     role = getattr(user, "role", None)
     return getattr(role, "value", role)
+
+
+def _argument_signature(arguments: dict[str, Any]) -> str:
+    """生成与键顺序无关的参数签名，用于识别完全相同的重复读取步骤。"""
+
+    return json.dumps(
+        arguments,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
 
 
 def _is_missing_argument(value: Any) -> bool:
@@ -75,6 +88,7 @@ def validate_plan(
         return PlanValidationResult(False, "计划存在循环依赖", "invalid_arguments")
 
     write_indices: list[int] = []
+    seen_reads: dict[tuple[str, str], str] = {}
     for index, step in enumerate(plan.steps):
         if any(dep not in step_ids for dep in step.depends_on):
             return PlanValidationResult(False, "计划依赖了不存在的步骤", "invalid_arguments")
@@ -95,6 +109,19 @@ def validate_plan(
             return PlanValidationResult(
                 False, f"缺少必要参数：{', '.join(missing)}", "invalid_arguments"
             )
+        if tool.read_only:
+            signature = (step.tool_name, _argument_signature(step.arguments))
+            previous_step_id = seen_reads.get(signature)
+            if previous_step_id is not None:
+                return PlanValidationResult(
+                    False,
+                    (
+                        f"计划包含重复读取步骤：{previous_step_id} 与 {step.step_id} "
+                        f"均调用 {step.tool_name}"
+                    ),
+                    "duplicate_step",
+                )
+            seen_reads[signature] = step.step_id
     if len(write_indices) > 1:
         return PlanValidationResult(False, "计划最多允许一个写步骤", "invalid_arguments")
     if write_indices and write_indices[0] != len(plan.steps) - 1:
