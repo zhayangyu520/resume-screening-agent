@@ -63,7 +63,13 @@ export function useAgentStream(open: boolean, userId: number, scope: string) {
     const hiddenKey = key + '.hidden';
     const usedKey = key + '.used';
     function visible(detail: AgentThreadDetail): History {
-      return { ...detail, latest_confirmation: visibleConfirmation(sessionStorage, key, detail.latest_confirmation) };
+      const plan = detail.latest_plan ?? null;
+      return {
+        ...detail,
+        latest_confirmation: visibleConfirmation(sessionStorage, key, detail.latest_confirmation),
+        latest_plan: plan,
+        mode: plan && plan.mode !== 'single' ? plan.mode : undefined,
+      };
     }
     const path = () => '/agent/threads/' + encodeURIComponent(thread!);
     const read = async () => (await apiClient.get<AgentThreadDetail>(path(), {

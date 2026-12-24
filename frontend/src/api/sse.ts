@@ -21,13 +21,22 @@ export type TaskEventType =
   | 'tool_completed'
   | 'tool_failed';
 
-/** Agent 对话流事件。 */
+/** Agent 对话流事件（含多意图计划与有限 ReAct 的计划事件）。 */
 export type AgentEventType =
   | 'agent_message'
   | 'confirmation_required'
   | 'tool_started'
   | 'tool_completed'
-  | 'tool_failed';
+  | 'tool_failed'
+  | 'plan_created'
+  | 'plan_step_started'
+  | 'plan_step_completed'
+  | 'plan_step_failed'
+  | 'plan_step_waiting_confirmation'
+  | 'plan_waiting_confirmation'
+  | 'plan_completed'
+  | 'plan_partial'
+  | 'plan_failed';
 
 export type SseEventType = TaskEventType | AgentEventType;
 
@@ -86,6 +95,15 @@ const KNOWN_EVENTS = new Set<SseEventType>([
   'tool_failed',
   'agent_message',
   'confirmation_required',
+  'plan_created',
+  'plan_step_started',
+  'plan_step_completed',
+  'plan_step_failed',
+  'plan_step_waiting_confirmation',
+  'plan_waiting_confirmation',
+  'plan_completed',
+  'plan_partial',
+  'plan_failed',
 ]);
 
 /**
