@@ -1,6 +1,7 @@
 # Agent 计划与有限 ReAct 前端展示 · 完成记录
 
 > 分支：`feat/frontend-agent-plan-timeline`（从最新 `main` 创建）
+> PR：https://github.com/zhayangyu520/resume-screening-agent/pull/36（已创建，等待 Review）
 > 范围：仅 `frontend/`，未修改后端、数据库、Agent 图或确认令牌逻辑
 > 对应任务说明：`2026-12-23_张淑涵_Agent计划与ReAct前端任务说明.md`
 
@@ -51,7 +52,7 @@ npm run build  # tsc -b && vite build，退出码 0
 ## 未完成 / 需联调
 
 - 任务书 6.2 的 Agent 抽屉端到端人工验证（单意图、`查看任务状态并查看排名` 两步计划、`查看排名并为第一名生成面试题` 等待确认、不自动执行写操作、页面刷新恢复、控制台无技术异常文本）需在后端 + 浏览器联调环境执行，未伪造通过。
-- PR 待创建、待技术负责人 Review。
+- PR #36 已创建，待技术负责人 Review。
 
 ## Commit
 
