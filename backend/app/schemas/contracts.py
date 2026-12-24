@@ -6,7 +6,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.agent_plan import AgentMode, AgentPlan, PlanStatus
 
@@ -531,6 +531,16 @@ class AgentMessageRequest(APIModel):
 
     message: str = Field(min_length=1, max_length=8000)
     context: AgentContext = Field(default_factory=AgentContext)
+
+    @field_validator("message")
+    @classmethod
+    def validate_non_blank_message(cls, value: str) -> str:
+        """拒绝纯空白消息，并去除首尾无意义空白。"""
+
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("消息不能为空白")
+        return cleaned
 
 
 class AgentMessageResponse(APIModel):
