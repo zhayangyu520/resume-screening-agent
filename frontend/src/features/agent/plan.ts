@@ -244,17 +244,20 @@ export function mergePlan(current: AgentPlan | null, event: SseEventType, data: 
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return current;
     const snap = sanitizePlan(raw as Record<string, unknown>);
     if (!snap) return current;
-    if (!current || current.plan_id === snap.plan_id) {
-      const mode = safeMode(data.mode) ?? snap.mode;
-      const next = withStatus({
+    if (current && current.plan_id !== snap.plan_id) {
+      return stable(current, withStatus({
         ...snap,
-        mode: current ? current.mode : mode,
-        steps: current ? mergeSteps(current.steps, snap.steps) : snap.steps,
-        stop_reason: snap.stop_reason ?? (safeCode(data.stop_reason) ? redact(data.stop_reason as string) : null),
-      }, safePlanStatus(data.plan_status) ?? snap.status, data.stop_reason);
-      return stable(current, next);
+        mode: safeMode(data.mode) ?? snap.mode,
+      }, safePlanStatus(data.plan_status) ?? snap.status, data.stop_reason));
     }
-    return current;
+    const mode = safeMode(data.mode) ?? snap.mode;
+    const next = withStatus({
+      ...snap,
+      mode: current ? current.mode : mode,
+      steps: current ? mergeSteps(current.steps, snap.steps) : snap.steps,
+      stop_reason: snap.stop_reason ?? (safeCode(data.stop_reason) ? redact(data.stop_reason as string) : null),
+    }, safePlanStatus(data.plan_status) ?? snap.status, data.stop_reason);
+    return stable(current, next);
   }
 
   if (event === 'plan_created') {

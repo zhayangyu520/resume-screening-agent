@@ -1292,7 +1292,10 @@ def test_agent_plan_write_step_creates_plan_bound_confirmation(
         headers=recruiter_headers,
     )
     assert waiting_detail.status_code == 200
-    assert waiting_detail.json()["latest_plan"]["status"] == "waiting_confirmation"
+    waiting_body = waiting_detail.json()
+    assert waiting_body["latest_plan"]["status"] == "waiting_confirmation"
+    assert waiting_body["latest_confirmation"]["plan_id"] == body["plan"]["plan_id"]
+    assert waiting_body["latest_confirmation"]["step_id"] == body["plan"]["steps"][-1]["step_id"]
     executed = client.post(
         f"/api/v1/agent/confirmations/{pending['confirmation_token']}/execute",
         headers=recruiter_headers,
