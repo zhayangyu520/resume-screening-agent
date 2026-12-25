@@ -14,7 +14,7 @@
 
 | 缺陷 ID | 首次批次与版本 | 用例编号 | 严重程度 | 所属模块 | 影响范围 | 状态 | 负责人 / 修复人 | 验证结果 |
 |---|---|---|---|---|---|---|---|---|
-| BUG-001 | 2026-12-15 / 348aee1 | QA-042 前置检查 | 待评估（工具报 2 高、2 中） | 前端依赖 | 影响版本及运行时可达性待确认 | 待确认 | 技术负责人协调 C 组，具体人员待指派 | 未复测 |
+| BUG-001 | 2026-12-15 / 348aee1；2026-12-25 复核 | QA-042 前置检查 | 待评估（2026-12-25：1 critical、1 high、2 moderate） | 前端依赖 | vite 开发服务器 critical RCE、react-router high ReDoS、react-router-dom/esbuild moderate | 待确认 | 技术负责人协调 C 组，具体人员待指派 | 未复测 |
 | BUG-002 | 2026-12-17 / 957e0c2 | QA-004 | 严重 | 岗位详情页 | 结构化 JD 的技能组全部显示为“无” | 已关闭 | 杨英杰 | 复测通过（d8d923e） |
 | BUG-003 | 2026-12-17 / 957e0c2 | QA-001、QA-007、QA-020 | 严重 | 工作台/导航 | 最近任务、统计数字和筛选结果入口使用硬编码假任务，点击结果页报“筛选任务不存在” | 已关闭 | 杨英杰 | 复测通过（d8d923e） |
 | BUG-004 | 2026-12-17 / 957e0c2 | QA-002、QA-025 | 严重 | 审计与管理页 | `/audit` 为硬编码假时间线，未调用真实 `/audit-logs`；recruiter 直接访问也能看到该页面 | 已关闭 | 杨英杰 | 复测通过（d8d923e） |
@@ -36,6 +36,7 @@
 - 复现方式为在上述副本执行 `npm.cmd ci`，保留安装摘要。复现次数为本轮一次，审计库随时间变化。
 - 预期为无未评估的高风险告警。实际安装退出码为 0，同时输出 `4 vulnerabilities (2 moderate, 2 high)`。见WP-12 阶段完成记录第 6 节。
 - 交由技术负责人和 C 组确认影响范围及修复版本。D 组未更改依赖，未执行强制修复。修复后再安装、核对风险、重跑 lint 和 build 并记录修复提交。
+- 2026-12-25 技术负责人复核：在 Node 22 / npm 10.9.9 容器中执行 `npm audit --package-lock-only --json`，当前输出 `4 vulnerabilities (2 moderate, 1 high, 1 critical)`。具体为 `vite <=6.4.5` critical（开发服务器网络暴露时可远程执行代码，并带 esbuild moderate）、`react-router <7.18.3` high（matchPath/matchRoutes ReDoS）以及 `react-router-dom` moderate。自动修复选项为 Vite 8 / React Router 7 主版本升级，不能直接作为无兼容性验证的补丁合并；本 PR #36 未修改 `package-lock.json`，保持 BUG-001 待确认。
 
 ### BUG-002 · 岗位详情技能组显示为空
 
