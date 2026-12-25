@@ -11,6 +11,7 @@ import { AgentContextBar } from './AgentContextBar';
 import { AgentErrorState } from './AgentErrorState';
 import { ChatMessage } from './ChatMessage';
 import { ConfirmationCard } from './ConfirmationCard';
+import { ModeBadge, PlanTimeline } from './PlanTimeline';
 import { retryQuery } from './trace';
 import { ToolTraceItem } from './ToolTraceItem';
 import { useAgentStream } from './useAgentStream';
@@ -54,6 +55,8 @@ function Conversation({ open, onClose, userId, page, scope }: Props & {
   const disabled = disabledByStream || editing;
   const canSend = !disabled && valid && !!input.trim() && input.length <= 8000;
   const running = history.tool_invocations.some(tool => tool.status === 'running');
+  const plan = history.latest_plan ?? null;
+  const mode = history.mode ?? (plan && plan.mode !== 'single' ? plan.mode : undefined);
 
   useEffect(() => {
     if (open && log.current) log.current.scrollTop = log.current.scrollHeight;
@@ -89,6 +92,7 @@ function Conversation({ open, onClose, userId, page, scope }: Props & {
       reset={() => { setDraft({}); setEdited({}); setInput(''); agent.refresh(true); }} />
     <div className="agent-log" role="log" ref={log}>
       {agent.archives.map((id, i) => <PreviousMessages key={id} id={id} index={agent.archives.length - i} />)}
+      <ModeBadge mode={mode} />
       {!ready && !agent.error && !agent.notice && !stopped && <Spin />}
       {ready && !history.messages.length && !outgoing && <div className="welcome">
         <RobotOutlined style={{ fontSize: 30, color: '#205689' }} />
@@ -99,6 +103,7 @@ function Conversation({ open, onClose, userId, page, scope }: Props & {
       </div>}
       {history.messages.map(m => <ChatMessage key={m.message_code} role={m.role} content={m.content} />)}
       {outgoing && <ChatMessage role="user" content={outgoing} />}
+      <PlanTimeline plan={plan} />
       {!!history.tool_invocations.length && <section aria-label="工具调用轨迹">
         <strong>工具调用 · {history.tool_invocations.length}</strong>
         {history.tool_invocations.map(t => {

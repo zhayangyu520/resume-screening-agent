@@ -23,3 +23,18 @@
 .agent-composer { border-top: 1px solid #e8edf2; display: grid; gap: 10px; }
 .agent-composer [role="alert"] { color: #a52b20; }
 .agent-actions { display: flex; justify-content: space-between; align-items: center; color: #64748b; font-size: 12px; }
+.agent-mode .ant-tag { margin: 0; font-weight: 600; }
+.agent-log .plan-timeline { border: 1px solid #dbe6f2; border-radius: 10px; padding: 12px 14px; background: #f8fbff; }
+.agent-log .plan-timeline > strong { display: block; margin-bottom: 10px; color: #183652; font-size: 13px; }
+.agent-log .plan-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.agent-log .plan-step { border-left: 3px solid #cbd5e1; background: #fff; border-radius: 6px; padding: 8px 10px; font-size: 13px; color: #334155; }
+.agent-log .plan-step > div { margin-top: 4px; }
+.agent-log .plan-step-head { display: flex; align-items: center; gap: 8px; margin-top: 0; }
+.agent-log .plan-step-head .ant-tag { margin: 0; }
+.agent-log .plan-step-id { font-weight: 600; color: #183652; }
+.agent-log .plan-step-running { border-left-color: #1677ff; }
+.agent-log .plan-step-success { border-left-color: #1a9d6b; }
+.agent-log .plan-step-failed { border-left-color: #d4380d; }
+.agent-log .plan-step-skipped { border-left-color: #cbd5e1; color: #94a3b8; }
+.agent-log .plan-step-skipped .plan-step-id { text-decoration: line-through; color: #94a3b8; }
+.agent-log .plan-step-waiting_confirmation { border-left-color: #fa8c16; }

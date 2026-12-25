@@ -40,6 +40,10 @@ export function ConfirmationCard({ card, status, disabled, onConfirm, onCancel }
     <div>影响　{redact(card.impact)}</div>
     <div>{card.reversible ? '可撤销' : '不可撤销'}</div>
     <div className="params">{redact(confirmationParams(card).join(' · '))}</div>
+    {(card.plan_id || card.step_id) && <div>
+      {card.plan_id && <span>计划 {redact(card.plan_id)}　</span>}
+      {card.step_id && <span>步骤 {redact(card.step_id)}</span>}
+    </div>}
     <div>有效期至 {Number.isFinite(deadline) ? new Date(deadline).toLocaleString() : '未知'}</div>
     {!used && supported && <Space>
       <Button disabled={disabled} onClick={onCancel}>取消</Button>
