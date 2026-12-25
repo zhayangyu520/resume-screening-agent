@@ -24,6 +24,7 @@ def test_core_tables_are_registered() -> None:
         "agent_messages",
         "tool_invocations",
         "confirmation_tokens",
+        "dead_letter_tasks",
         "agent_events",
         "audit_events",
     }

@@ -41,6 +41,17 @@ class ScreeningTask(IdMixin, TimestampMixin, Base):
     input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(64), nullable=False)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    retry_count: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    max_retries: Mapped[int] = mapped_column(
+        Integer, default=3, server_default="3", nullable=False
+    )
+    last_error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dead_lettered_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
 
 
@@ -95,3 +106,33 @@ class Evidence(IdMixin, Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+class DeadLetterTask(IdMixin, TimestampMixin, Base):
+    """Celery 自动重试耗尽或不可重试任务的持久化死信记录。"""
+
+    __tablename__ = "dead_letter_tasks"
+    __table_args__ = (
+        Index("ix_dead_letter_tasks_status_created", "status", "created_at"),
+    )
+
+    task_id: Mapped[int | None] = mapped_column(
+        ForeignKey("screening_tasks.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    task_code: Mapped[str | None] = mapped_column(String(36), index=True, nullable=True)
+    celery_task_id: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
+    task_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    queue_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    args_json: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    kwargs_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    error_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    error_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    error_message: Mapped[str] = mapped_column(Text, nullable=False)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    max_retries: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="dead_lettered", nullable=False)
+    handled_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    handling_note: Mapped[str | None] = mapped_column(Text, nullable=True)

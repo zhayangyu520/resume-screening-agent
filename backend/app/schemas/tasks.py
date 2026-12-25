@@ -23,6 +23,12 @@ class ScreeningTaskListItem(APIModel):
     weight_version: str
     created_by: str
     result_count: int
+    error_message: str | None = None
+    retry_count: int = 0
+    max_retries: int = 0
+    last_error_code: str | None = None
+    next_retry_at: datetime | None = None
+    dead_lettered_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

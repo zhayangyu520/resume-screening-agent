@@ -87,6 +87,34 @@ docker compose down
 docker compose build backend worker frontend
 ```
 
+## 筛选任务自动重试与死信队列
+
+筛选任务只对任务级基础设施瞬态异常自动重试，例如超时、连接失败、数据库短暂不可用、Redis/Kombu 临时错误。单份简历解析失败仍以 `completed_with_errors` 结束，由人工点击“重试失败文件”，不会自动重试整个任务。
+
+默认策略：
+
+```text
+TASK_RETRY_ENABLED=true
+TASK_MAX_RETRIES=3
+TASK_RETRY_BACKOFF_SECONDS=5
+TASK_RETRY_BACKOFF_MAX_SECONDS=60
+TASK_RETRY_JITTER_RATIO=0.2
+TASK_DEAD_LETTER_QUEUE=screening.dead_letter
+```
+
+- 首次执行失败后最多自动重试 3 次，总计最多 4 次执行；
+- 退避按 5s → 10s → 20s 指数增长，叠加 ±20% 抖动并限制在 60s 内；
+- 自动重试耗尽、任务参数无效或未知内部错误会持久化到 `dead_letter_tasks`；
+- Celery 配置启用 `acks_late`、`reject_on_worker_lost` 和 `prefetch_multiplier=1`；
+- 死信消息副本投递到 `screening.dead_letter` 队列，数据库记录是死信事实源；
+- 管理员接口：
+  - `GET /api/v1/admin/dead-letters`
+  - `GET /api/v1/admin/dead-letters/{dead_letter_id}`
+  - `POST /api/v1/admin/dead-letters/{dead_letter_id}/requeue`
+  - `POST /api/v1/admin/dead-letters/{dead_letter_id}/discard`
+
+死信重投会恢复任务为 `queued` 并重新派发到 `screening` 队列；如果派发失败，系统自动恢复原来的死信状态。
+
 ## 后端本地开发依赖
 
 从仓库根目录执行：
