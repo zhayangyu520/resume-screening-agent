@@ -648,6 +648,8 @@ class AgentConfirmationHistoryItem(APIModel):
     reversible: bool = False
     expires_at: datetime | None = None
     status: str
+    plan_id: str | None = None
+    step_id: str | None = None
 
 
 class AgentThreadDetail(APIModel):

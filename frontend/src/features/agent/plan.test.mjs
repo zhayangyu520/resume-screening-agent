@@ -142,3 +142,28 @@ test('agent_message 携带完整计划快照可恢复，且不回退已完成的
   assert.equal(state.latest_plan.steps[1].status, 'skipped');
   assert.equal(state.mode, 'react');
 });
+
+test('agent_message 携带不同 plan_id 时替换旧计划并进入新模式', () => {
+  let state = mergeEvent(empty, 'plan_created', created);
+  state = mergeEvent(state, 'agent_message', {
+    message_id: 6,
+    content: '开始新的分析计划',
+    mode: 'react',
+    plan_status: 'running',
+    plan: {
+      plan_id: 'REACT-NEWPLAN',
+      mode: 'react',
+      original_message: '分析任务风险',
+      status: 'running',
+      evidence_ids: [],
+      steps: [
+        { step_id: 'r1', tool_name: 'get_rankings', status: 'running', arguments: {} },
+      ],
+    },
+  });
+  assert.equal(state.latest_plan.plan_id, 'REACT-NEWPLAN');
+  assert.equal(state.latest_plan.mode, 'react');
+  assert.equal(state.latest_plan.steps.length, 1);
+  assert.equal(state.latest_plan.steps[0].step_id, 'r1');
+  assert.equal(state.mode, 'react');
+});

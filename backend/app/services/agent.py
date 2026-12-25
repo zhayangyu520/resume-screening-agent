@@ -652,6 +652,8 @@ def _latest_confirmation(
         reversible=bool(payload.get("reversible", False)),
         expires_at=token.expires_at,
         status=status,
+        plan_id=str(payload.get("plan_id") or token.plan_id or "") or None,
+        step_id=str(payload.get("step_id") or token.step_id or "") or None,
     )
 
 
