@@ -159,6 +159,8 @@ def create_task(db: Session, payload: ScreeningTaskCreate, created_by: int) -> S
         weight_version=payload.weight_profile_id,
         input_hash=input_hash,
         idempotency_key=payload.idempotency_key,
+        retry_count=0,
+        max_retries=settings.task_max_retries,
         created_by=created_by,
     )
     db.add(task)
@@ -215,6 +217,7 @@ def cancel_screening_task(db: Session, task_code: str, actor_id: int) -> Screeni
     previous_status = task.status
     task.status = TaskStatus.CANCELLED.value
     task.error_message = "任务已由人工取消"
+    task.next_retry_at = None
     record_audit_event(
         db,
         actor_id=actor_id,
@@ -247,6 +250,11 @@ def retry_failed_screening_task(db: Session, task_code: str, actor_id: int) -> S
     task.status = TaskStatus.QUEUED.value
     task.progress = 0.0
     task.error_message = None
+    task.retry_count = 0
+    task.max_retries = settings.task_max_retries
+    task.last_error_code = None
+    task.next_retry_at = None
+    task.dead_lettered_at = None
     record_audit_event(
         db,
         actor_id=actor_id,
@@ -315,6 +323,12 @@ def list_tasks(
                 weight_version=task.weight_version,
                 created_by=creator.username if creator is not None else str(task.created_by),
                 result_count=result_count,
+                error_message=task.error_message,
+                retry_count=task.retry_count,
+                max_retries=task.max_retries,
+                last_error_code=task.last_error_code,
+                next_retry_at=task.next_retry_at,
+                dead_lettered_at=task.dead_lettered_at,
                 created_at=task.created_at,
                 updated_at=task.updated_at,
             )
@@ -347,6 +361,11 @@ def task_to_response(db: Session, task: ScreeningTask) -> TaskStatusResponse:
             input_hash=task.input_hash,
         ),
         error_message=task.error_message,
+        retry_count=task.retry_count,
+        max_retries=task.max_retries,
+        last_error_code=task.last_error_code,
+        next_retry_at=task.next_retry_at,
+        dead_lettered_at=task.dead_lettered_at,
         created_at=task.created_at,
         updated_at=task.updated_at,
     )

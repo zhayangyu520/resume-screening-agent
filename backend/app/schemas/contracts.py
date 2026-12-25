@@ -453,6 +453,11 @@ class TaskStatusResponse(APIModel):
     progress: float = Field(default=0.0, ge=0, le=1)
     snapshot: TaskSnapshot
     error_message: str | None = None
+    retry_count: int = 0
+    max_retries: int = 0
+    last_error_code: str | None = None
+    next_retry_at: datetime | None = None
+    dead_lettered_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

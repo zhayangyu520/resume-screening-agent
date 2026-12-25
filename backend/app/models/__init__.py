@@ -19,7 +19,7 @@ from app.models.resume import (
     StoredFile,
 )
 from app.models.review import InterviewQuestion, ReviewAction, ReviewComment
-from app.models.screening import Evidence, ScreeningResult, ScreeningTask
+from app.models.screening import DeadLetterTask, Evidence, ScreeningResult, ScreeningTask
 from app.models.user import User
 
 __all__ = [
@@ -29,6 +29,7 @@ __all__ = [
     "AuditEvent",
     "Base",
     "ConfirmationToken",
+    "DeadLetterTask",
     "Evidence",
     "InterviewQuestion",
     "Job",

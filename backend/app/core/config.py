@@ -28,6 +28,15 @@ class Settings(BaseSettings):
     jwt_refresh_ttl_days: int = 7
 
     task_dispatch_enabled: bool = True
+    # 筛选任务自动重试与死信队列；仅任务级基础设施瞬态异常参与自动重试。
+    task_retry_enabled: bool = True
+    task_max_retries: int = Field(default=3, ge=0, le=10)
+    task_retry_backoff_seconds: float = Field(default=5.0, ge=0.0, le=300.0)
+    task_retry_backoff_max_seconds: float = Field(default=60.0, ge=0.0, le=3600.0)
+    task_retry_jitter_ratio: float = Field(default=0.2, ge=0.0, le=0.5)
+    task_dead_letter_queue: str = Field(
+        default="screening.dead_letter", min_length=1, max_length=64
+    )
     llm_mode: Literal["mock", "real"] = "mock"
     llm_base_url: str = "https://api.deepseek.com"
     llm_api_key: str = ""
