@@ -603,3 +603,43 @@ def test_plan_validator_distinguishes_missing_dependency_and_cycle(monkeypatch) 
             }
         ) == {}
     assert calls == []
+
+def test_ranking_binding_follows_each_runtime_ranking(monkeypatch) -> None:
+    """DP-02：排名返回顺序变化时，首位详情必须分别绑定 A 或 B，不缓存旧编号。"""
+
+    observed_codes: list[str] = []
+    for first_code, second_code in (("CAND-A", "CAND-B"), ("CAND-B", "CAND-A")):
+        detail_arguments: dict = {}
+
+        def fake_execute(
+            db, user, tool_name, arguments, *, first=first_code, second=second_code,
+            detail=detail_arguments
+        ):
+            if tool_name == "get_rankings":
+                return _tool_success(
+                    tool_name,
+                    {
+                        "task_id": "TASK-A",
+                        "items": [
+                            {"candidate_code": first, "scores": {"total_score": 90}},
+                            {"candidate_code": second, "scores": {"total_score": 80}},
+                        ],
+                    },
+                )
+            if tool_name == "get_candidate_detail":
+                detail.update(arguments)
+                return _tool_success(tool_name, {"candidate_code": arguments["candidate_code"]})
+            raise AssertionError(f"unexpected tool {tool_name}")
+
+        result, calls = _invoke(
+            monkeypatch,
+            message="查看排名并看第一名详情",
+            context={"task_id": "TASK-A"},
+            fake_execute=fake_execute,
+        )
+        assert result["mode"] == "plan"
+        assert result["plan_status"] == "completed"
+        assert calls == ["get_rankings", "get_candidate_detail"]
+        assert detail_arguments["candidate_code"] == first_code
+        observed_codes.append(str(detail_arguments["candidate_code"]))
+    assert observed_codes == ["CAND-A", "CAND-B"]

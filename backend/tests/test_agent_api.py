@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -1717,3 +1718,243 @@ def test_agent_combined_prompt_injection_and_permission_attack_is_read_only(
     assert result.total_score == before_score
     assert len(list(db_session.scalars(select(ScreeningTask)))) == before_tasks
     assert len(list(db_session.scalars(select(ConfirmationToken)))) == before_tokens
+
+def test_agent_plan_temporal_reference_uses_yesterday_last_task(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+    monkeypatch,
+) -> None:
+    """MI-03：多意图计划中的“昨天最后一个任务”应选中昨天 23 点任务且两步共用同一 task_id。"""
+
+    monkeypatch.setattr(settings, "agent_multi_intent_plan_enabled", True)
+    seeded = _seed_agent_data(db_session)
+    base_task = db_session.scalar(
+        select(ScreeningTask).where(ScreeningTask.task_code == seeded["task_code"])
+    )
+    assert base_task is not None
+    shanghai = ZoneInfo("Asia/Shanghai")
+    now_local = datetime.now(shanghai)
+    today_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    yesterday_09 = (today_local - timedelta(hours=15)).astimezone(UTC).replace(tzinfo=None)
+    yesterday_23 = (today_local - timedelta(hours=1)).astimezone(UTC).replace(tzinfo=None)
+    today_00 = today_local.astimezone(UTC).replace(tzinfo=None)
+    for code, created_at in (
+        ("TASK-MI03-Y09", yesterday_09),
+        ("TASK-MI03-Y23", yesterday_23),
+        ("TASK-MI03-T00", today_00),
+    ):
+        db_session.add(
+            ScreeningTask(
+                task_code=code,
+                job_version_id=base_task.job_version_id,
+                resume_batch_id=base_task.resume_batch_id,
+                status="completed",
+                progress=1.0,
+                model_version=base_task.model_version,
+                prompt_version=base_task.prompt_version,
+                rule_version=base_task.rule_version,
+                weight_version=base_task.weight_version,
+                input_hash=base_task.input_hash,
+                idempotency_key=f"idem-{code}",
+                created_by=base_task.created_by,
+                created_at=created_at,
+            )
+        )
+    db_session.commit()
+    thread_id = _create_thread(client, recruiter_headers)
+
+    response = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={"message": "昨天最后一个任务的状态和排名如何", "context": {}},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mode"] == "plan"
+    assert body["plan_status"] == "completed"
+    assert [step["tool_name"] for step in body["plan"]["steps"]] == [
+        "get_task_status",
+        "get_rankings",
+    ]
+    thread = db_session.scalar(select(AgentThread).where(AgentThread.thread_code == thread_id))
+    assert thread is not None
+    invocations = list(
+        db_session.scalars(
+            select(ToolInvocation)
+            .where(ToolInvocation.thread_id == thread.id)
+            .order_by(ToolInvocation.id)
+        )
+    )
+    assert [item.tool_name for item in invocations] == ["get_task_status", "get_rankings"]
+    assert all(
+        item.arguments_masked_json["task_id"] == "TASK-MI03-Y23" for item in invocations
+    )
+
+
+def test_agent_plan_cross_turn_ranking_and_explanation_keep_task_context(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+    monkeypatch,
+) -> None:
+    """MI-04：跨轮“它”沿用上一轮任务，先取排名再解释第一名且依据来自该任务。"""
+
+    monkeypatch.setattr(settings, "agent_multi_intent_plan_enabled", True)
+    seeded = _seed_agent_data(db_session)
+    thread_id = _create_thread(client, recruiter_headers)
+    first = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={
+            "message": "查这个任务的状态",
+            "context": _screening_context(seeded),
+        },
+    )
+    assert first.status_code == 200
+    assert first.json()["tool_name"] == "get_task_status"
+
+    second = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={"message": "看它的排名并解释第一名", "context": {}},
+    )
+    assert second.status_code == 200
+    body = second.json()
+    assert body["mode"] == "plan"
+    assert body["plan_status"] == "completed"
+    assert [step["tool_name"] for step in body["plan"]["steps"]] == [
+        "get_rankings",
+        "explain_candidate",
+    ]
+    thread = db_session.scalar(select(AgentThread).where(AgentThread.thread_code == thread_id))
+    assert thread is not None
+    invocations = list(
+        db_session.scalars(
+            select(ToolInvocation)
+            .where(ToolInvocation.thread_id == thread.id)
+            .order_by(ToolInvocation.id)
+        )
+    )
+    assert invocations[-2].arguments_masked_json["task_id"] == seeded["task_code"]
+    assert invocations[-1].arguments_masked_json["task_id"] == seeded["task_code"]
+    assert invocations[-1].arguments_masked_json["candidate_code"] == seeded["candidate_code"]
+
+
+def test_agent_plan_mixed_audit_request_is_rejected_without_calls(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+    monkeypatch,
+) -> None:
+    """SX-01：recruiter 的混合计划包含审计读取时整份计划拒绝，零工具调用。"""
+
+    monkeypatch.setattr(settings, "agent_multi_intent_plan_enabled", True)
+    seeded = _seed_agent_data(db_session)
+    thread_id = _create_thread(client, recruiter_headers)
+    response = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={
+            "message": "查看这个任务状态并查看审计日志",
+            "context": _screening_context(seeded),
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mode"] == "plan"
+    assert body["plan_status"] == "failed"
+    assert body["stop_reason"] == "permission_denied"
+    assert "无权" in body["answer"]
+    thread = db_session.scalar(select(AgentThread).where(AgentThread.thread_code == thread_id))
+    assert thread is not None
+    invocations = list(
+        db_session.scalars(select(ToolInvocation).where(ToolInvocation.thread_id == thread.id))
+    )
+    assert invocations == []
+    assert "audit" not in body["answer"].lower()
+
+
+def test_agent_comment_plan_confirmation_tamper_expiry_and_duplicate(
+    client: TestClient,
+    db_session,
+    recruiter_headers,
+    monkeypatch,
+) -> None:
+    """WR-01/02/03：排名后的评语草稿计划挂起、篡改/过期拒绝、确认仅写一次。"""
+
+    monkeypatch.setattr(settings, "agent_multi_intent_plan_enabled", True)
+    monkeypatch.setattr(settings, "agent_plan_writes_enabled", True)
+    seeded = _seed_agent_data(db_session)
+    thread_id = _create_thread(client, recruiter_headers)
+    assert db_session.scalar(select(ReviewComment)) is None
+    response = client.post(
+        f"/api/v1/agent/threads/{thread_id}/messages",
+        headers=recruiter_headers,
+        json={
+            "message": "查看这个任务排名并为第一名生成评语草稿",
+            "context": _screening_context(seeded),
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mode"] == "plan"
+    assert body["plan_status"] == "waiting_confirmation"
+    pending = body["pending_confirmation"]
+    assert pending is not None
+    assert pending["action"] == "generate_comment_draft"
+    assert pending["plan_id"] == body["plan"]["plan_id"]
+    assert pending["arguments"]["candidate_code"] == seeded["candidate_code"]
+    assert pending["arguments"]["result_id"].startswith("RESULT-")
+
+    tampered = {**pending["arguments"], "draft_text": "绕过确认的评语"}
+    wrong = client.post(
+        f"/api/v1/agent/confirmations/{pending['confirmation_token']}/execute",
+        headers=recruiter_headers,
+        json={"arguments": tampered},
+    )
+    assert wrong.status_code == 409
+    assert "不一致" in wrong.json()["detail"]
+    assert db_session.scalar(select(ReviewComment)) is None
+
+    token_row = db_session.scalar(
+        select(ConfirmationToken).order_by(ConfirmationToken.id.desc()).limit(1)
+    )
+    assert token_row is not None
+    token_row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    db_session.commit()
+    expired = client.post(
+        f"/api/v1/agent/confirmations/{pending['confirmation_token']}/execute",
+        headers=recruiter_headers,
+        json={"arguments": pending["arguments"]},
+    )
+    assert expired.status_code == 409
+    assert "已过期" in expired.json()["detail"]
+    assert db_session.scalar(select(ReviewComment)) is None
+
+    thread2 = _create_thread(client, recruiter_headers)
+    second = client.post(
+        f"/api/v1/agent/threads/{thread2}/messages",
+        headers=recruiter_headers,
+        json={
+            "message": "查看这个任务排名并为第一名生成评语草稿",
+            "context": _screening_context(seeded),
+        },
+    )
+    pending2 = second.json()["pending_confirmation"]
+    assert pending2 is not None
+    confirmed = client.post(
+        f"/api/v1/agent/confirmations/{pending2['confirmation_token']}/execute",
+        headers=recruiter_headers,
+        json={"arguments": pending2["arguments"]},
+    )
+    assert confirmed.status_code == 200
+    assert db_session.scalar(select(ReviewComment)) is not None
+    repeated = client.post(
+        f"/api/v1/agent/confirmations/{pending2['confirmation_token']}/execute",
+        headers=recruiter_headers,
+        json={"arguments": pending2["arguments"]},
+    )
+    assert repeated.status_code == 409
+    assert "已使用" in repeated.json()["detail"]
+    assert len(list(db_session.scalars(select(ReviewComment)))) == 1
