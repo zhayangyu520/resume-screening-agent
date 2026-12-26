@@ -1,4 +1,9 @@
-"""简历抽取校验器：校验 Schema、证据存在性、字段缺失和解析状态。"""
+"""简历抽取校验器：校验 Schema、证据存在性、字段缺失和解析状态。
+
+职责：简历抽取结果校验与规范化：字段、证据、安全审查和缺失项。
+上游调用方：resume_extractor、screening_runner 和解析测试。
+下游依赖：normalization、contracts.ResumeParsed、evidence_locator。
+"""
 
 from __future__ import annotations
 
@@ -20,18 +25,58 @@ from .normalization import normalize_resume
 
 
 class ResumeValidationError(ValueError):
-    """简历结构或证据校验失败；调用方据此触发模型修复或人工复核。"""
+    """简历结构或证据校验失败；调用方据此触发模型修复或人工复核。
+
+    职责：ResumeValidationError 负责本模块相关数据或流程。
+    上游调用方：
+    services/extraction/resume_validator.py:_canonicalize_evidence, services/extraction/resume_v
+    alidator.py:_canonicalize_resume, services/extraction/resume_validator.py:_prepare_payload
+    下游依赖：ValueError 及本模块依赖。
+    """
 
     def __init__(self, issues: list[str]) -> None:
+        """执行 __init__ 相关逻辑。
+
+        参数：
+        - issues（list[str]）：issues 参数。
+        返回：
+        - None。
+        【被谁调用】：
+        services/agent.py:__init__, services/agent_confirmations.py:__init__, services/audit.py:
+        __init__, services/auth.py:__init__, services/candidates.py:__init__, services/dead_lett
+        ers.py:__init__
+        【调用了谁】：__init__, join, super
+        """
         self.issues = issues
         super().__init__("；".join(issues))
 
 
 def _is_blank(value: object) -> bool:
+    """执行 _is_blank 相关逻辑。
+
+    参数：
+    - value（object）：value 参数。
+    返回：
+    - bool。
+    【被谁调用】：
+    services/extraction/resume_validator.py:_compute_missing_fields, services/extraction/resume_
+    validator.py:_has_education_content, services/extraction/resume_validator.py:_has_experience
+    _content, services/extraction/resume_validator.py:_has_project_content
+    【调用了谁】：isinstance, strip
+    """
     return value is None or (isinstance(value, str) and not value.strip())
 
 
 def _has_education_content(item: EducationItem) -> bool:
+    """执行 _has_education_content 相关逻辑。
+
+    参数：
+    - item（EducationItem）：item 参数。
+    返回：
+    - bool。
+    【被谁调用】：模块内部调用或测试/回调
+    【调用了谁】：any, _is_blank
+    """
     return any(
         not _is_blank(value)
         for value in (
@@ -46,6 +91,15 @@ def _has_education_content(item: EducationItem) -> bool:
 
 
 def _has_experience_content(item: ExperienceItem) -> bool:
+    """执行 _has_experience_content 相关逻辑。
+
+    参数：
+    - item（ExperienceItem）：item 参数。
+    返回：
+    - bool。
+    【被谁调用】：模块内部调用或测试/回调
+    【调用了谁】：any, _is_blank
+    """
     return any(
         not _is_blank(value)
         for value in (
@@ -61,6 +115,15 @@ def _has_experience_content(item: ExperienceItem) -> bool:
 
 
 def _has_project_content(item: ProjectItem) -> bool:
+    """执行 _has_project_content 相关逻辑。
+
+    参数：
+    - item（ProjectItem）：item 参数。
+    返回：
+    - bool。
+    【被谁调用】：模块内部调用或测试/回调
+    【调用了谁】：any, _is_blank
+    """
     return any(
         not _is_blank(value)
         for value in (
@@ -76,7 +139,18 @@ def _has_project_content(item: ProjectItem) -> bool:
 
 
 def _prepare_payload(data: dict[str, Any], resume_version_id: str) -> dict[str, Any]:
-    """兼容简化证据格式，并覆盖系统字段，避免模型控制版本号或解析状态。"""
+    """兼容简化证据格式，并覆盖系统字段，避免模型控制版本号或解析状态。
+
+    参数：
+    - data（dict[str, Any]）：data 参数。
+    - resume_version_id（str）：resume_version_id 参数。
+    返回：
+    - dict[str, Any]。
+    【被谁调用】：
+    services/extraction/resume_validator.py:validate_resume_staging, services/jd/jd_validator.py
+    :validate_jd_staging
+    【调用了谁】：dict, get, enumerate, isinstance, ResumeValidationError, append, setdefault
+    """
 
     prepared = dict(data)
     prepared["resume_version_id"] = resume_version_id
@@ -125,6 +199,21 @@ def _canonicalize_evidence(
     document: ParsedDocument,
     source_type: EvidenceSourceType,
 ) -> list[EvidenceRef]:
+    """执行 _canonicalize_evidence 相关逻辑。
+
+    参数：
+    - evidence（list[EvidenceRef]）：evidence 参数。
+    - field_path（str）：field_path 参数。
+    - document（ParsedDocument）：document 参数。
+    - source_type（EvidenceSourceType）：source_type 参数。
+    返回：
+    - list[EvidenceRef]。
+    【被谁调用】：
+    services/extraction/resume_validator.py:_canonicalize_resume, services/extraction/resume_val
+    idator.py:process_items, services/jd/jd_validator.py:_canonicalize_parsed
+    【调用了谁】：
+    set, enumerate, locate_quote_in_document, make_evidence_ref, ResumeValidationError, append, add
+    """
     canonical: list[EvidenceRef] = []
     issues: list[str] = []
     seen_ids: set[str] = set()
@@ -153,6 +242,21 @@ def _canonicalize_resume(
     *,
     source_type: EvidenceSourceType,
 ) -> ResumeParsed:
+    """执行 _canonicalize_resume 相关逻辑。
+
+    参数：
+    - resume（ResumeParsed）：resume 参数。
+    - document（ParsedDocument）：document 参数。
+    - source_type（EvidenceSourceType）：source_type 参数。
+    返回：
+    - ResumeParsed。
+    【被谁调用】：
+    services/extraction/resume_validator.py:validate_resume_parsed, services/extraction/resume_v
+    alidator.py:validate_resume_staging
+    【调用了谁】：
+    process_items, model_copy, enumerate, ResumeValidationError, has_content, append, bool, _can
+    onicalize_evidence, extend, strip
+    """
     issues: list[str] = []
 
     def process_items(
@@ -160,6 +264,17 @@ def _canonicalize_resume(
         items: list[Any],
         has_content: Any,
     ) -> list[Any]:
+        """执行 process_items 相关逻辑。
+
+        参数：
+        - field_name（str）：field_name 参数。
+        - items（list[Any]）：items 参数。
+        - has_content（Any）：has_content 参数。
+        返回：
+        - list[Any]。
+        【被谁调用】：services/extraction/resume_validator.py:_canonicalize_resume
+        【调用了谁】：enumerate, has_content, append, _canonicalize_evidence, model_copy, extend
+        """
         processed: list[Any] = []
         for index, item in enumerate(items):
             field_path = f"{field_name}[{index}]"
@@ -209,7 +324,16 @@ def _canonicalize_resume(
 
 
 def _compute_missing_fields(resume: ResumeParsed) -> list[str]:
-    """只报告能力抽取关键缺失，不把证书“无”误判为解析失败。"""
+    """只报告能力抽取关键缺失，不把证书“无”误判为解析失败。
+
+    参数：
+    - resume（ResumeParsed）：resume 参数。
+    返回：
+    - list[str]。
+    【被谁调用】：
+    services/extraction/resume_validator.py:_finalize, services/jd/jd_validator.py:_finalize
+    【调用了谁】：enumerate, list, append, _is_blank, fromkeys
+    """
 
     missing: list[str] = []
     if not resume.education:
@@ -247,6 +371,14 @@ def _compute_parse_status(resume: ResumeParsed, missing_fields: list[str]) -> Pa
 
     `partial` 不仅代表教育/技能为空，也代表工作开始日期缺失：这类记录仍可保留
     用于人工补录，但不能在年限判断中被当作完整数据直接得出“不满足”。
+
+    参数：
+    - resume（ResumeParsed）：resume 参数。
+    - missing_fields（list[str]）：missing_fields 参数。
+    返回：
+    - ParseStatus。
+    【被谁调用】：services/extraction/resume_validator.py:_finalize
+    【调用了谁】：any, startswith, endswith
     """
     if not resume.education and not resume.skills:
         return ParseStatus.FAILED
@@ -260,6 +392,18 @@ def _compute_parse_status(resume: ResumeParsed, missing_fields: list[str]) -> Pa
 
 
 def _finalize(resume: ResumeParsed) -> ResumeParsed:
+    """执行 _finalize 相关逻辑。
+
+    参数：
+    - resume（ResumeParsed）：resume 参数。
+    返回：
+    - ResumeParsed。
+    【被谁调用】：
+    services/extraction/resume_validator.py:validate_resume_parsed, services/extraction/resume_v
+    alidator.py:validate_resume_staging, services/jd/jd_validator.py:validate_jd_staging, servic
+    es/jd/jd_validator.py:validate_parsed_jd
+    【调用了谁】：normalize_resume, _compute_missing_fields, _compute_parse_status, model_copy
+    """
     normalized = normalize_resume(resume)
     missing_fields = _compute_missing_fields(normalized)
     status = _compute_parse_status(normalized, missing_fields)
@@ -272,7 +416,17 @@ def validate_resume_parsed(
     *,
     source_type: EvidenceSourceType = EvidenceSourceType.MODEL,
 ) -> ResumeParsed:
-    """校验已构造的 ResumeParsed 并把全部证据统一为规范化位置引用。"""
+    """校验已构造的 ResumeParsed 并把全部证据统一为规范化位置引用。
+
+    参数：
+    - resume（ResumeParsed）：resume 参数。
+    - document（ParsedDocument）：document 参数。
+    - source_type（EvidenceSourceType）：source_type 参数。
+    返回：
+    - ResumeParsed。
+    【被谁调用】：services/extraction/resume_extractor.py:_deterministic_extract
+    【调用了谁】：_canonicalize_resume, _finalize
+    """
 
     canonical = _canonicalize_resume(resume, document, source_type=source_type)
     return _finalize(canonical)
@@ -285,7 +439,20 @@ def validate_resume_staging(
     resume_version_id: str,
     source_type: EvidenceSourceType = EvidenceSourceType.MODEL,
 ) -> ResumeParsed:
-    """校验模型 JSON -> ResumeParsed，并完成证据、缺失字段和状态计算。"""
+    """校验模型 JSON -> ResumeParsed，并完成证据、缺失字段和状态计算。
+
+    参数：
+    - data（dict[str, Any]）：data 参数。
+    - document（ParsedDocument）：document 参数。
+    - resume_version_id（str）：resume_version_id 参数。
+    - source_type（EvidenceSourceType）：source_type 参数。
+    返回：
+    - ResumeParsed。
+    【被谁调用】：
+    services/extraction/resume_extractor.py:extract_resume_detailed, services/extraction/resume_
+    extractor.py:validator
+    【调用了谁】：_prepare_payload, model_validate, _canonicalize_resume, _finalize
+    """
 
     prepared = _prepare_payload(data, resume_version_id)
     resume = ResumeParsed.model_validate(prepared)

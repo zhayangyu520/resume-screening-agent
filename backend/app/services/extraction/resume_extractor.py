@@ -1,4 +1,9 @@
-"""简历结构化抽取器：LLM JSON 提取 + 本地确定性兜底 + 原文证据校验。"""
+"""简历结构化抽取器：LLM JSON 提取 + 本地确定性兜底 + 原文证据校验。
+
+职责：简历结构化抽取：调用 LLM 或规则从文档文本生成 ResumeParsed 和原文证据。
+上游调用方：screening_runner 的简历解析流程。
+下游依赖：parsing、normalization、llm_gateway、resume_validator、Prompt 注册表。
+"""
 
 from __future__ import annotations
 
@@ -43,7 +48,14 @@ INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 @dataclass(frozen=True)
 class ResumeExtractionResult:
-    """抽取结果及内部诊断信息，便于任务记录和人工复核。"""
+    """抽取结果及内部诊断信息，便于任务记录和人工复核。
+
+    职责：ResumeExtractionResult 负责本模块相关数据或流程。
+    上游调用方：
+    services/extraction/resume_extractor.py:_manual_failure, services/extraction/resume_extracto
+    r.py:_with_security_review, services/extraction/resume_extractor.py:extract_resume_detailed
+    下游依赖：无基类 及本模块依赖。
+    """
 
     resume: ResumeParsed
     warnings: list[str] = field(default_factory=list)
@@ -53,6 +65,12 @@ class ResumeExtractionResult:
 
 @dataclass(frozen=True)
 class _SourceLine:
+    """_SourceLine 数据/业务对象。
+
+    职责：_SourceLine 负责本模块相关数据或流程。
+    上游调用方：services/extraction/resume_extractor.py:_flatten_document
+    下游依赖：无基类 及本模块依赖。
+    """
     text: str
     evidence_text: str
     page_no: int | None
@@ -60,7 +78,17 @@ class _SourceLine:
 
 
 def detect_prompt_injection(text: str) -> list[str]:
-    """识别简历中的提示注入信号，仅记录标签，不执行其中任何内容。"""
+    """识别简历中的提示注入信号，仅记录标签，不执行其中任何内容。
+
+    参数：
+    - text（str）：text 参数。
+    返回：
+    - list[str]。
+    【被谁调用】：
+    services/extraction/resume_extractor.py:extract_resume_detailed, services/jd/jd_parser.py:ex
+    tract_jd_detailed
+    【调用了谁】：search, append
+    """
 
     labels: list[str] = []
     for label, pattern in INJECTION_PATTERNS:
@@ -70,6 +98,15 @@ def detect_prompt_injection(text: str) -> list[str]:
 
 
 def _document_text(document: ParsedDocument) -> str:
+    """执行 _document_text 相关逻辑。
+
+    参数：
+    - document（ParsedDocument）：document 参数。
+    返回：
+    - str。
+    【被谁调用】：services/extraction/resume_extractor.py:extract_resume_detailed
+    【调用了谁】：join, extend
+    """
     parts = [block.text for block in document.blocks]
     for table in document.tables:
         for row in table.rows:
@@ -78,7 +115,15 @@ def _document_text(document: ParsedDocument) -> str:
 
 
 def _table_row_lines(row: list[str]) -> list[tuple[str, str]]:
-    """把表格行还原为文本和可回溯的真实证据片段，过滤“内容”噪声。"""
+    """把表格行还原为文本和可回溯的真实证据片段，过滤“内容”噪声。
+
+    参数：
+    - row（list[str]）：row 参数。
+    返回：
+    - list[tuple[str, str]]。
+    【被谁调用】：services/extraction/resume_extractor.py:_flatten_document
+    【调用了谁】：splitlines, len, _section_for_line, strip, endswith, append
+    """
 
     expanded: list[str] = []
     for cell in row:
@@ -102,7 +147,18 @@ def _table_row_lines(row: list[str]) -> list[tuple[str, str]]:
 
 
 def _can_merge_experience_fragment(previous_text: str, next_text: str) -> bool:
-    """判断 PDF 双栏/表格中的断行是否属于同一条经历。"""
+    """判断 PDF 双栏/表格中的断行是否属于同一条经历。
+
+    参数：
+    - previous_text（str）：previous_text 参数。
+    - next_text（str）：next_text 参数。
+    返回：
+    - bool。
+    【被谁调用】：services/extraction/resume_extractor.py:_flatten_document
+    【调用了谁】：
+    strip, parse_date_range, endswith, startswith, isdigit, bool, all, match, len, rsplit, rstri
+    p, isalnum
+    """
 
     if "|" not in previous_text:
         return False
@@ -124,7 +180,17 @@ def _can_merge_experience_fragment(previous_text: str, next_text: str) -> bool:
 
 
 def _flatten_document(document: ParsedDocument) -> list[_SourceLine]:
-    """按阅读顺序展开段落和表格单元格，修复 PDF 表格断行并去除重复片段。"""
+    """按阅读顺序展开段落和表格单元格，修复 PDF 表格断行并去除重复片段。
+
+    参数：
+    - document（ParsedDocument）：document 参数。
+    返回：
+    - list[_SourceLine]。
+    【被谁调用】：services/extraction/resume_extractor.py:_deterministic_extract
+    【调用了谁】：
+    set, add, append, strip, _table_row_lines, _can_merge_experience_fragment, rstrip, _SourceLi
+    ne, splitlines, endswith, startswith
+    """
 
     table_cell_parts: set[str] = set()
     for table in document.tables:
@@ -187,6 +253,17 @@ def _flatten_document(document: ParsedDocument) -> list[_SourceLine]:
 
 
 def _strip_markup(text: str) -> str:
+    """执行 _strip_markup 相关逻辑。
+
+    参数：
+    - text（str）：text 参数。
+    返回：
+    - str。
+    【被谁调用】：
+    services/extraction/resume_extractor.py:_deterministic_extract, services/extraction/resume_e
+    xtractor.py:_section_for_line, services/extraction/resume_extractor.py:_split_label_value
+    【调用了谁】：strip, sub
+    """
     value = text.strip()
     value = re.sub(r"^[#>*\-\s]+", "", value)
     value = re.sub(r"^[【\[]|[】\]]$", "", value)
@@ -194,6 +271,17 @@ def _strip_markup(text: str) -> str:
 
 
 def _section_for_line(text: str) -> str | None:
+    """执行 _section_for_line 相关逻辑。
+
+    参数：
+    - text（str）：text 参数。
+    返回：
+    - str | None。
+    【被谁调用】：
+    services/extraction/resume_extractor.py:_deterministic_extract, services/extraction/resume_e
+    xtractor.py:_table_row_lines
+    【调用了谁】：_strip_markup, len
+    """
     plain = _strip_markup(text)
     if "敏感信息" in plain or "字段缺失提示" in plain:
         return "ignore"
@@ -213,6 +301,16 @@ def _section_for_line(text: str) -> str | None:
 
 
 def _new_item() -> dict[str, Any]:
+    """执行 _new_item 相关逻辑。
+
+    参数：无。
+    返回：
+    - dict[str, Any]。
+    【被谁调用】：
+    services/extraction/resume_extractor.py:_deterministic_extract, services/extraction/resume_e
+    xtractor.py:_extract_from_experience_line
+    【调用了谁】：无外部核心调用
+    """
     return {"sources": []}
 
 
@@ -222,6 +320,17 @@ def _source_evidence(
     field_path: str,
     document: ParsedDocument,
 ) -> Any:
+    """执行 _source_evidence 相关逻辑。
+
+    参数：
+    - source（_SourceLine）：source 参数。
+    - field_path（str）：field_path 参数。
+    - document（ParsedDocument）：document 参数。
+    返回：
+    - Any。
+    【被谁调用】：services/extraction/resume_extractor.py:_build_evidence
+    【调用了谁】：locate_quote_in_document, make_evidence_ref
+    """
     located = locate_quote_in_document(document, source.evidence_text)
     if located is None:
         located = locate_quote_in_document(document, source.text)
@@ -241,6 +350,19 @@ def _build_evidence(
     field_path: str,
     document: ParsedDocument,
 ) -> list[Any]:
+    """执行 _build_evidence 相关逻辑。
+
+    参数：
+    - sources（list[_SourceLine]）：sources 参数。
+    - field_path（str）：field_path 参数。
+    - document（ParsedDocument）：document 参数。
+    返回：
+    - list[Any]。
+    【被谁调用】：
+    services/extraction/resume_extractor.py:_deterministic_extract, services/extraction/resume_e
+    xtractor.py:build_items
+    【调用了谁】：set, _source_evidence, append, add
+    """
     refs = []
     seen: set[str] = set()
     for source in sources:
@@ -252,6 +374,15 @@ def _build_evidence(
 
 
 def _split_label_value(text: str) -> tuple[str, str] | None:
+    """执行 _split_label_value 相关逻辑。
+
+    参数：
+    - text（str）：text 参数。
+    返回：
+    - tuple[str, str] | None。
+    【被谁调用】：services/extraction/resume_extractor.py:_deterministic_extract
+    【调用了谁】：strip, match, lstrip, group, _strip_markup
+    """
     cleaned = _strip_markup(text).lstrip("- ").strip()
     match = re.match(r"^([^：:]{1,20})[：:]\s*(.*)$", cleaned)
     if match is None:
@@ -260,10 +391,30 @@ def _split_label_value(text: str) -> tuple[str, str] | None:
 
 
 def _is_none_value(value: str) -> bool:
+    """执行 _is_none_value 相关逻辑。
+
+    参数：
+    - value（str）：value 参数。
+    返回：
+    - bool。
+    【被谁调用】：
+    services/extraction/resume_extractor.py:_deterministic_extract, services/jd/jd_parser.py:_de
+    terministic_parse
+    【调用了谁】：lower, strip
+    """
     return value.strip().lower() in {"无", "暂无", "没有", "none", "n/a", "null", "-"}
 
 
 def _extract_from_experience_line(parts: list[str]) -> dict[str, Any] | None:
+    """执行 _extract_from_experience_line 相关逻辑。
+
+    参数：
+    - parts（list[str]）：parts 参数。
+    返回：
+    - dict[str, Any] | None。
+    【被谁调用】：services/extraction/resume_extractor.py:_deterministic_extract
+    【调用了谁】：parse_date_range, _new_item, update, len
+    """
     if len(parts) < 3:
         return None
     date_text = parts[-1]
@@ -286,7 +437,18 @@ def _extract_from_experience_line(parts: list[str]) -> dict[str, Any] | None:
 
 
 def _deterministic_extract(document: ParsedDocument, resume_version_id: str) -> ResumeParsed:
-    """从解析后的段落和表格进行保守抽取；只认明确标签，不靠猜测补字段。"""
+    """从解析后的段落和表格进行保守抽取；只认明确标签，不靠猜测补字段。
+
+    参数：
+    - document（ParsedDocument）：document 参数。
+    - resume_version_id（str）：resume_version_id 参数。
+    返回：
+    - ResumeParsed。
+    【被谁调用】：services/extraction/resume_extractor.py:extract_resume_detailed
+    【调用了谁】：
+    _flatten_document, flush_edu, flush_project, model_validate, validate_resume_parsed, _strip_
+    markup, _section_for_line, _split_label_value, enumerate, build_items, append, _is_none_value
+    """
 
     school_terms = {"学校", "院校", "毕业院校"}
     degree_terms = {"学历", "学位"}
@@ -312,12 +474,28 @@ def _deterministic_extract(document: ParsedDocument, resume_version_id: str) -> 
     current_project: dict[str, Any] | None = None
 
     def flush_edu() -> None:
+        """执行 flush_edu 相关逻辑。
+
+        参数：无。
+        返回：
+        - None。
+        【被谁调用】：services/extraction/resume_extractor.py:_deterministic_extract
+        【调用了谁】：append
+        """
         nonlocal current_edu
         if current_edu is not None:
             education.append(current_edu)
             current_edu = None
 
     def flush_project() -> None:
+        """执行 flush_project 相关逻辑。
+
+        参数：无。
+        返回：
+        - None。
+        【被谁调用】：services/extraction/resume_extractor.py:_deterministic_extract
+        【调用了谁】：append
+        """
         nonlocal current_project
         if current_project is not None:
             projects.append(current_project)
@@ -567,6 +745,18 @@ def _deterministic_extract(document: ParsedDocument, resume_version_id: str) -> 
         fields: tuple[str, ...],
         list_fields: dict[str, list[str]] | None = None,
     ) -> list[dict[str, Any]]:
+        """执行 build_items 相关逻辑。
+
+        参数：
+        - raw_items（list[dict[str, Any]]）：raw_items 参数。
+        - field_name（str）：field_name 参数。
+        - fields（tuple[str, ...]）：fields 参数。
+        - list_fields（dict[str, list[str]] | None）：list_fields 参数。
+        返回：
+        - list[dict[str, Any]]。
+        【被谁调用】：services/extraction/resume_extractor.py:_deterministic_extract
+        【调用了谁】：enumerate, items, list, _build_evidence, append, get
+        """
         result: list[dict[str, Any]] = []
         for index, raw in enumerate(raw_items):
             item = {field: raw.get(field) for field in fields}
@@ -637,6 +827,20 @@ def _manual_failure(
     warning: str,
     repair_attempts: int,
 ) -> ResumeExtractionResult:
+    """执行 _manual_failure 相关逻辑。
+
+    参数：
+    - resume_version_id（str）：resume_version_id 参数。
+    - error_code（str）：error_code 参数。
+    - warning（str）：warning 参数。
+    - repair_attempts（int）：repair_attempts 参数。
+    返回：
+    - ResumeExtractionResult。
+    【被谁调用】：
+    services/extraction/resume_extractor.py:extract_resume_detailed, services/jd/jd_parser.py:ex
+    tract_jd_detailed
+    【调用了谁】：ResumeParsed, ResumeExtractionResult
+    """
     resume = ResumeParsed(
         resume_version_id=resume_version_id,
         education=[],
@@ -660,6 +864,17 @@ def _with_security_review(
     warnings: list[str],
     error_code: str | None = None,
 ) -> ResumeExtractionResult:
+    """执行 _with_security_review 相关逻辑。
+
+    参数：
+    - resume（ResumeParsed）：resume 参数。
+    - warnings（list[str]）：warnings 参数。
+    - error_code（str | None）：error_code 参数。
+    返回：
+    - ResumeExtractionResult。
+    【被谁调用】：services/extraction/resume_extractor.py:extract_resume_detailed
+    【调用了谁】：list, ResumeExtractionResult, fromkeys, model_copy
+    """
     if not warnings:
         return ResumeExtractionResult(resume=resume, error_code=error_code)
     missing = list(dict.fromkeys([*resume.missing_fields, "security_review_required"]))
@@ -682,7 +897,19 @@ def extract_resume_detailed(
     llm_client: LLMClient | None = None,
     max_repairs: int = 2,
 ) -> ResumeExtractionResult:
-    """执行抽取并返回诊断结果；真实模式失败时降级为人工复核而非抛裸异常。"""
+    """执行抽取并返回诊断结果；真实模式失败时降级为人工复核而非抛裸异常。
+
+    参数：
+    - document（ParsedDocument）：document 参数。
+    - resume_version_id（str）：resume_version_id 参数。
+    - llm_client（LLMClient | None）：llm_client 参数。
+    - max_repairs（int）：max_repairs 参数。
+    【被谁调用】：services/extraction/resume_extractor.py:extract_resume
+    【调用了谁】：
+    _document_text, detect_prompt_injection, build_resume_user_prompt, ResumeExtractionResult, _
+    deterministic_extract, validate_resume_staging, generate_validated_json, get_default_llm_cli
+    ent, _manual_failure, _with_security_review, lower, str
+    """
 
     full_text = _document_text(document)
     injection_labels = detect_prompt_injection(full_text)
@@ -708,6 +935,15 @@ def extract_resume_detailed(
     user_prompt = build_resume_user_prompt(document, resume_version_id)
 
     def validator(data: dict[str, Any]) -> ResumeParsed:
+        """执行 validator 相关逻辑。
+
+        参数：
+        - data（dict[str, Any]）：data 参数。
+        返回：
+        - ResumeParsed。
+        【被谁调用】：services/llm_gateway.py:generate_validated_json
+        【调用了谁】：validate_resume_staging
+        """
         return validate_resume_staging(
             data,
             document,
@@ -750,7 +986,16 @@ def extract_resume(
     llm_client: LLMClient | None = None,
     max_repairs: int = 2,
 ) -> ResumeParsed:
-    """对外便捷入口：只返回共享契约 ResumeParsed。"""
+    """对外便捷入口：只返回共享契约 ResumeParsed。
+
+    参数：
+    - document（ParsedDocument）：document 参数。
+    - resume_version_id（str）：resume_version_id 参数。
+    - llm_client（LLMClient | None）：llm_client 参数。
+    - max_repairs（int）：max_repairs 参数。
+    【被谁调用】：services/screening_runner.py:_load_resume
+    【调用了谁】：extract_resume_detailed
+    """
 
     return extract_resume_detailed(
         document,

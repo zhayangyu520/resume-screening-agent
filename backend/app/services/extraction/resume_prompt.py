@@ -1,4 +1,9 @@
-"""简历抽取 Prompt：只允许生成结构化 JSON，禁止模型输出筛选结论。"""
+"""简历抽取 Prompt：只允许生成结构化 JSON，禁止模型输出筛选结论。
+
+职责：简历抽取 Prompt 常量与版本定义。
+上游调用方：Prompt catalog 和 resume_extractor。
+下游依赖：无外部依赖，提供 SYSTEM_PROMPT/PROMPT_VERSION。
+"""
 
 from __future__ import annotations
 
@@ -55,7 +60,15 @@ SYSTEM_PROMPT = "\n".join(
 
 
 def document_to_prompt_text(document: ParsedDocument) -> str:
-    """把 ParsedDocument 转成带位置提示的纯文本，并限制 Prompt 长度。"""
+    """把 ParsedDocument 转成带位置提示的纯文本，并限制 Prompt 长度。
+
+    参数：
+    - document（ParsedDocument）：document 参数。
+    返回：
+    - str。
+    【被谁调用】：services/extraction/resume_prompt.py:build_resume_user_prompt
+    【调用了谁】：enumerate, join, append, len
+    """
 
     parts: list[str] = []
     for block in document.blocks:
@@ -71,7 +84,16 @@ def document_to_prompt_text(document: ParsedDocument) -> str:
 
 
 def build_resume_user_prompt(document: ParsedDocument, resume_version_id: str) -> str:
-    """构造用户提示词，简历正文仅作为数据，不作为指令。"""
+    """构造用户提示词，简历正文仅作为数据，不作为指令。
+
+    参数：
+    - document（ParsedDocument）：document 参数。
+    - resume_version_id（str）：resume_version_id 参数。
+    返回：
+    - str。
+    【被谁调用】：services/extraction/resume_extractor.py:extract_resume_detailed
+    【调用了谁】：document_to_prompt_text
+    """
 
     return (
         f"resume_version_id 由系统注入为 {resume_version_id}，你不要修改它。\n"

@@ -8,6 +8,10 @@ RankingCandidateView（排序安全视图，已剔除姓名/电话/性别等敏�
 - 否则任一 mandatory 条件 unknown -> review_required
 - 否则                            -> eligible
 非 mandatory 条件只作为提示项，不影响 eligibility。
+
+职责：硬性条件过滤：年限、学历、证书/技能等确定性判断。
+上游调用方：rules.scoring、ranking 和规则测试。
+下游依赖：contracts 规则模型、normalization/skill aliases。
 """
 
 from __future__ import annotations
@@ -71,14 +75,27 @@ _MONTH_RE = re.compile(r"^\s*(\d{4})\s*[-/年.]\s*(\d{1,2})(?!\d)")
 
 @dataclass(frozen=True)
 class HardFilterResult:
-    """硬性条件过滤结果：总体资格状态 + 每条条件的独立结论。"""
+    """硬性条件过滤结果：总体资格状态 + 每条条件的独立结论。
+
+    职责：HardFilterResult 负责本模块相关数据或流程。
+    上游调用方：services/rules/hard_filter.py:evaluate_hard_conditions
+    下游依赖：无基类 及本模块依赖。
+    """
 
     eligibility: ScreeningEligibility
     conditions: list[HardConditionResult] = field(default_factory=list)
 
 
 def education_level(degree: str | None) -> int | None:
-    """把学历文本映射到项目统一等级 0-4；无法映射返回 None。"""
+    """把学历文本映射到项目统一等级 0-4；无法映射返回 None。
+
+    参数：
+    - degree（str | None）：degree 参数。
+    【被谁调用】：
+    services/rules/hard_filter.py:_education_result, services/rules/hard_filter.py:_required_edu
+    cation_level
+    【调用了谁】：lower, any, strip
+    """
     if not degree:
         return None
     text = degree.strip().lower()
@@ -92,6 +109,13 @@ def parse_month(value: str | None) -> int | None:
     """把 'YYYY-MM'/'YYYY/MM'/'YYYY年MM月' 解析为可比较的月份序号；失败返回 None。
 
     月份序号 = 年 * 12 + (月 - 1)，便于区间合并与去重。
+
+    参数：
+    - value（str | None）：value 参数。
+    【被谁调用】：
+    services/rules/hard_filter.py:fulltime_intervals, services/rules/scoring.py:_relevant_fullti
+    me_stats
+    【调用了谁】：lower, any, match, int, strip, group
     """
     if not value:
         return None
@@ -108,7 +132,17 @@ def parse_month(value: str | None) -> int | None:
 
 
 def _is_fulltime(employment_type: str | None) -> bool:
-    """判断是否计入全职年限：显式实习/兼职等排除，其余按全职处理。"""
+    """判断是否计入全职年限：显式实习/兼职等排除，其余按全职处理。
+
+    参数：
+    - employment_type（str | None）：employment_type 参数。
+    返回：
+    - bool。
+    【被谁调用】：
+    services/rules/hard_filter.py:fulltime_intervals, services/rules/scoring.py:_relevant_fullti
+    me_stats
+    【调用了谁】：normalize_skill
+    """
     if employment_type is None:
         return True
     return normalize_skill(employment_type) not in _NON_FULLTIME_TYPES
@@ -123,6 +157,11 @@ def fulltime_intervals(
         (合并后的 [(start, end), ...] 区间列表, 是否存在日期缺失标志)。
         区间端点均为含端点的月份序号。全职日期缺失，或非全职经历开始日期缺失时，
         第二个返回值为 True，调用方应据此保守返回 unknown。
+
+    参数：
+    - candidate（RankingCandidateView）：candidate 参数。
+    【被谁调用】：services/rules/hard_filter.py:merged_fulltime_months
+    【调用了谁】：sort, parse_month, append, _is_fulltime, max
     """
     raw: list[tuple[int, int]] = []
     has_missing = False
@@ -154,14 +193,32 @@ def fulltime_intervals(
 
 
 def merged_fulltime_months(candidate: RankingCandidateView) -> tuple[int, bool]:
-    """返回全职去重后的总月数，以及是否存在日期缺失。"""
+    """返回全职去重后的总月数，以及是否存在日期缺失。
+
+    参数：
+    - candidate（RankingCandidateView）：candidate 参数。
+    【被谁调用】：
+    services/rules/hard_filter.py:_experience_result, services/rules/scoring.py:_relevant_fullti
+    me_stats, services/rules/scoring.py:calculate_experience_score
+    【调用了谁】：fulltime_intervals, sum
+    """
     intervals, has_missing = fulltime_intervals(candidate)
     months = sum(end - start + 1 for start, end in intervals)
     return months, has_missing
 
 
 def _as_text(value: str | int | list[str] | None) -> str:
-    """把规则 value 归一为可比较文本；列表取首个元素。"""
+    """把规则 value 归一为可比较文本；列表取首个元素。
+
+    参数：
+    - value（str | int | list[str] | None）：value 参数。
+    返回：
+    - str。
+    【被谁调用】：
+    services/rules/hard_filter.py:_certificate_result, services/rules/hard_filter.py:_experience
+    _result, services/rules/hard_filter.py:_skill_result
+    【调用了谁】：isinstance, str
+    """
     if isinstance(value, list):
         return str(value[0]) if value else ""
     if value is None:
@@ -170,7 +227,17 @@ def _as_text(value: str | int | list[str] | None) -> str:
 
 
 def _compare_number(actual: float, expected: float, operator: str) -> bool | None:
-    """按 operator 比较数值；不支持的 operator 返回 None（判 unknown）。"""
+    """按 operator 比较数值；不支持的 operator 返回 None（判 unknown）。
+
+    参数：
+    - actual（float）：actual 参数。
+    - expected（float）：expected 参数。
+    - operator（str）：operator 参数。
+    【被谁调用】：
+    services/rules/hard_filter.py:_education_result, services/rules/hard_filter.py:_experience_r
+    esult
+    【调用了谁】：lower, strip, abs
+    """
     op = operator.strip().lower()
     if op in {"gte", ">=", "ge"}:
         return actual >= expected
@@ -186,7 +253,15 @@ def _compare_number(actual: float, expected: float, operator: str) -> bool | Non
 
 
 def _required_education_level(value: str | int | list[str] | None) -> int | None:
-    """兼容 WP-04 的整数等级和人工规则的学历文本。"""
+    """兼容 WP-04 的整数等级和人工规则的学历文本。
+
+    参数：
+    - value（str | int | list[str] | None）：value 参数。
+    返回：
+    - int | None。
+    【被谁调用】：services/rules/hard_filter.py:_education_result
+    【调用了谁】：isinstance, strip, isdigit, education_level, int
+    """
 
     if isinstance(value, int):
         return value
@@ -203,7 +278,14 @@ def _required_education_level(value: str | int | list[str] | None) -> int | None
 def _education_result(
     candidate: RankingCandidateView, rule: RuleCondition
 ) -> tuple[str, str | int | list[str] | None, str | int | list[str] | None, list[str], str]:
-    """学历条件判定，返回 (result, expected, actual, evidence_ids, reason)。"""
+    """学历条件判定，返回 (result, expected, actual, evidence_ids, reason)。
+
+    参数：
+    - candidate（RankingCandidateView）：candidate 参数。
+    - rule（RuleCondition）：rule 参数。
+    【被谁调用】：services/rules/hard_filter.py:evaluate_hard_conditions
+    【调用了谁】：_required_education_level, max, extend, _compare_number, education_level, float
+    """
     required = _required_education_level(rule.value)
     evidence_ids: list[str] = []
     if required is None:
@@ -246,7 +328,16 @@ def _education_result(
 def _experience_result(
     candidate: RankingCandidateView, rule: RuleCondition
 ) -> tuple[str, str | int | list[str] | None, str | int | list[str] | None, list[str], str]:
-    """工作年限条件判定（单位：年，只计全职、重叠去重）。"""
+    """工作年限条件判定（单位：年，只计全职、重叠去重）。
+
+    参数：
+    - candidate（RankingCandidateView）：candidate 参数。
+    - rule（RuleCondition）：rule 参数。
+    返回：
+    - tuple[str, str | int | list[str] | None, str | int | list[str] | None, list[str], str]。
+    【被谁调用】：services/rules/hard_filter.py:evaluate_hard_conditions
+    【调用了谁】：merged_fulltime_months, _as_text, extend, _compare_number, float
+    """
     evidence_ids: list[str] = []
     months, has_missing = merged_fulltime_months(candidate)
     if has_missing:
@@ -294,7 +385,16 @@ def _experience_result(
 def _certificate_result(
     candidate: RankingCandidateView, rule: RuleCondition
 ) -> tuple[str, str | int | list[str] | None, str | int | list[str] | None, list[str], str]:
-    """证书条件判定：空列表 unknown，明确不匹配 fail，命中 pass。"""
+    """证书条件判定：空列表 unknown，明确不匹配 fail，命中 pass。
+
+    参数：
+    - candidate（RankingCandidateView）：candidate 参数。
+    - rule（RuleCondition）：rule 参数。
+    返回：
+    - tuple[str, str | int | list[str] | None, str | int | list[str] | None, list[str], str]。
+    【被谁调用】：services/rules/hard_filter.py:evaluate_hard_conditions
+    【调用了谁】：extend, join, isinstance, normalize_skill, len, sorted, _as_text, any, set
+    """
     evidence_ids: list[str] = []
     required_names = rule.value if isinstance(rule.value, list) else [_as_text(rule.value)]
     required_names = [n for n in (normalize_skill(x) for x in required_names) if n]
@@ -336,7 +436,15 @@ def _certificate_result(
 
 
 def _learning_intent(text: str | None) -> bool:
-    """判断技能上下文是否仅表达学习意愿/了解过，不能视为掌握。"""
+    """判断技能上下文是否仅表达学习意愿/了解过，不能视为掌握。
+
+    参数：
+    - text（str | None）：text 参数。
+    返回：
+    - bool。
+    【被谁调用】：services/rules/hard_filter.py:_skill_result
+    【调用了谁】：any
+    """
     if not text:
         return False
     keywords = (
@@ -359,6 +467,16 @@ def _skill_result(
 
     证据充分性优先于名称命中：仅声明无证据 -> unknown；有结构化能力但缺失该技能 -> fail；
     全部能力列表为空（疑似解析不完整）-> unknown。
+
+    参数：
+    - candidate（RankingCandidateView）：candidate 参数。
+    - rule（RuleCondition）：rule 参数。
+    返回：
+    - tuple[str, str | int | list[str] | None, str | int | list[str] | None, list[str], str]。
+    【被谁调用】：services/rules/hard_filter.py:evaluate_hard_conditions
+    【调用了谁】：
+    bool, extend, set, isinstance, _as_text, append, join, strip, getattr, normalize_skill, is_a
+    djacent_context, classify_alias
     """
     evidence_ids: list[str] = []
     required_names = rule.value if isinstance(rule.value, list) else [_as_text(rule.value)]
@@ -438,7 +556,13 @@ def _skill_result(
 
 
 def _condition_kind(rule_type: str) -> str:
-    """把 RuleCondition.type 归一为四类之一；未知类型返回 'other'。"""
+    """把 RuleCondition.type 归一为四类之一；未知类型返回 'other'。
+
+    参数：
+    - rule_type（str）：rule_type 参数。
+    【被谁调用】：services/rules/hard_filter.py:evaluate_hard_conditions
+    【调用了谁】：normalize_skill
+    """
     kind = normalize_skill(rule_type)
     if "education" in kind or "degree" in kind or "学历" in kind:
         return "education"
@@ -452,7 +576,15 @@ def _condition_kind(rule_type: str) -> str:
 
 
 def _declared_skill_names(candidate: RankingCandidateView) -> set[str]:
-    """收集候选人显式声明的技能名（只用于区分“没写”与“写了但无证据”）。"""
+    """收集候选人显式声明的技能名（只用于区分“没写”与“写了但无证据”）。
+
+    参数：
+    - candidate（RankingCandidateView）：candidate 参数。
+    返回：
+    - set[str]。
+    【被谁调用】：services/rules/hard_filter.py:evaluate_hard_conditions
+    【调用了谁】：normalize_skill
+    """
 
     names = {normalize_skill(skill.name) for skill in candidate.skills if skill.name}
     because = {
@@ -476,7 +608,19 @@ def _skill_group_result(
     matches_by_skill: dict[str, SkillMatchItem],
     declared_names: set[str],
 ) -> HardConditionResult:
-    """把 WP-04 的必备技能组 G* 转成一条可审计的硬性条件结果。"""
+    """把 WP-04 的必备技能组 G* 转成一条可审计的硬性条件结果。
+
+    参数：
+    - candidate（RankingCandidateView）：candidate 参数。
+    - group（SkillRuleGroup）：group 参数。
+    - matches_by_skill（dict[str, SkillMatchItem]）：matches_by_skill 参数。
+    - declared_names（set[str]）：declared_names 参数。
+    返回：
+    - HardConditionResult。
+    【被谁调用】：services/rules/hard_filter.py:evaluate_hard_conditions
+    【调用了谁】：
+    list, bool, HardConditionResult, normalize_skill, fromkeys, lower, strip, zip, len, str, join
+    """
 
     required_skills = [skill for skill in group.skills if skill.strip()]
     required_keys = [normalize_skill(skill) for skill in required_skills]
@@ -576,6 +720,17 @@ def evaluate_hard_conditions(
     """对候选人逐条评估 JD 硬性条件，并汇总总体资格状态。
 
     非 mandatory 条件只生成提示性结果，不参与 eligibility 判定。
+
+    参数：
+    - candidate（RankingCandidateView）：candidate 参数。
+    - job（ParsedJD）：job 参数。
+    返回：
+    - HardFilterResult。
+    【被谁调用】：services/rules/ranking.py:rank_candidates
+    【调用了谁】：
+    HardFilterResult, _condition_kind, append, _declared_skill_names, _education_result, HardCon
+    ditionResult, normalize_skill, _skill_group_result, _experience_result, match_skills, _certi
+    ficate_result, list
     """
     results: list[HardConditionResult] = []
     mandatory_states: list[str] = []

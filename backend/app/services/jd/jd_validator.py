@@ -1,4 +1,9 @@
-"""JD 校验器：Schema、操作符、证据、权重和缺失字段校验。"""
+"""JD 校验器：Schema、操作符、证据、权重和缺失字段校验。
+
+职责：JD 解析结果校验与规范化：规则、证据、缺失项和状态。
+上游调用方：jd_parser、jobs 规则编辑和 JD 测试。
+下游依赖：contracts.ParsedJD、clean helpers 和规则约束。
+"""
 
 from __future__ import annotations
 
@@ -20,18 +25,57 @@ SCRIPT_PATTERNS = ("__import__", "eval(", "exec(", "import os", "subprocess", "o
 
 
 class JDValidationError(ValueError):
-    """JD 规则结构或证据校验失败。"""
+    """JD 规则结构或证据校验失败。
+
+    职责：JDValidationError 负责本模块相关数据或流程。
+    上游调用方：
+    services/jd/jd_validator.py:_canonicalize_evidence, services/jd/jd_validator.py:_normalize_p
+    arsed, services/jd/jd_validator.py:_prepare_evidence_list, services/jd/jd_validator.py:_prep
+    are_payload, services/jd/jd_validator.py:_validate_scripts
+    下游依赖：ValueError 及本模块依赖。
+    """
 
     def __init__(self, issues: list[str]) -> None:
+        """执行 __init__ 相关逻辑。
+
+        参数：
+        - issues（list[str]）：issues 参数。
+        返回：
+        - None。
+        【被谁调用】：
+        services/agent.py:__init__, services/agent_confirmations.py:__init__, services/audit.py:
+        __init__, services/auth.py:__init__, services/candidates.py:__init__, services/dead_lett
+        ers.py:__init__
+        【调用了谁】：__init__, join, super
+        """
         self.issues = issues
         super().__init__("；".join(issues))
 
 
 def _source_hash(jd_raw: str) -> str:
+    """执行 _source_hash 相关逻辑。
+
+    参数：
+    - jd_raw（str）：jd_raw 参数。
+    返回：
+    - str。
+    【被谁调用】：services/jd/jd_validator.py:_canonicalize_parsed
+    【调用了谁】：hexdigest, sha256, encode
+    """
     return sha256(jd_raw.encode("utf-8")).hexdigest()
 
 
 def _prepare_evidence_list(raw_items: Any, field_path: str) -> list[dict[str, Any]]:
+    """执行 _prepare_evidence_list 相关逻辑。
+
+    参数：
+    - raw_items（Any）：raw_items 参数。
+    - field_path（str）：field_path 参数。
+    返回：
+    - list[dict[str, Any]]。
+    【被谁调用】：services/jd/jd_validator.py:_prepare_payload
+    【调用了谁】：isinstance, enumerate, JDValidationError, setdefault, append, dict
+    """
     if raw_items is None:
         return []
     if isinstance(raw_items, str):
@@ -54,6 +98,20 @@ def _prepare_evidence_list(raw_items: Any, field_path: str) -> list[dict[str, An
 
 
 def _prepare_payload(data: dict[str, Any], job_id: str, version_no: int) -> dict[str, Any]:
+    """执行 _prepare_payload 相关逻辑。
+
+    参数：
+    - data（dict[str, Any]）：data 参数。
+    - job_id（str）：job_id 参数。
+    - version_no（int）：version_no 参数。
+    返回：
+    - dict[str, Any]。
+    【被谁调用】：
+    services/extraction/resume_validator.py:validate_resume_staging, services/jd/jd_validator.py
+    :validate_jd_staging
+    【调用了谁】：
+    dict, enumerate, list, _prepare_evidence_list, get, isinstance, JDValidationError, append
+    """
     prepared = dict(data)
     prepared["job_id"] = job_id
     prepared["version_no"] = version_no
@@ -95,6 +153,21 @@ def _canonicalize_evidence(
     jd_raw: str,
     source_hash: str,
 ) -> list[EvidenceRef]:
+    """执行 _canonicalize_evidence 相关逻辑。
+
+    参数：
+    - evidence（list[EvidenceRef]）：evidence 参数。
+    - field_path（str）：field_path 参数。
+    - jd_raw（str）：jd_raw 参数。
+    - source_hash（str）：source_hash 参数。
+    返回：
+    - list[EvidenceRef]。
+    【被谁调用】：
+    services/extraction/resume_validator.py:_canonicalize_resume, services/extraction/resume_val
+    idator.py:process_items, services/jd/jd_validator.py:_canonicalize_parsed
+    【调用了谁】：
+    set, enumerate, locate_quote_in_text, make_evidence_ref, JDValidationError, append, add
+    """
     refs: list[EvidenceRef] = []
     seen: set[str] = set()
     issues: list[str] = []
@@ -118,12 +191,32 @@ def _canonicalize_evidence(
 
 
 def _validate_scripts(text: str, field_path: str) -> None:
+    """执行 _validate_scripts 相关逻辑。
+
+    参数：
+    - text（str）：text 参数。
+    - field_path（str）：field_path 参数。
+    返回：
+    - None。
+    【被谁调用】：services/jd/jd_validator.py:_normalize_parsed
+    【调用了谁】：lower, any, JDValidationError
+    """
     lowered = text.lower()
     if any(pattern in lowered for pattern in SCRIPT_PATTERNS):
         raise JDValidationError([f"{field_path} 包含可执行代码特征，禁止保存"])
 
 
 def _compute_missing_fields(parsed: ParsedJD) -> list[str]:
+    """执行 _compute_missing_fields 相关逻辑。
+
+    参数：
+    - parsed（ParsedJD）：parsed 参数。
+    返回：
+    - list[str]。
+    【被谁调用】：
+    services/extraction/resume_validator.py:_finalize, services/jd/jd_validator.py:_finalize
+    【调用了谁】：append, any
+    """
     missing: list[str] = []
     if not parsed.title:
         missing.append("title")
@@ -137,12 +230,33 @@ def _compute_missing_fields(parsed: ParsedJD) -> list[str]:
 
 
 def _status_for(parsed: ParsedJD, missing: list[str]) -> ParseStatus:
+    """执行 _status_for 相关逻辑。
+
+    参数：
+    - parsed（ParsedJD）：parsed 参数。
+    - missing（list[str]）：missing 参数。
+    返回：
+    - ParseStatus。
+    【被谁调用】：services/jd/jd_validator.py:_finalize
+    【调用了谁】：无外部核心调用
+    """
     if not parsed.hard_conditions and not parsed.skill_groups:
         return ParseStatus.FAILED
     return ParseStatus.PARTIAL if missing else ParseStatus.SUCCESS
 
 
 def _normalize_parsed(parsed: ParsedJD) -> ParsedJD:
+    """执行 _normalize_parsed 相关逻辑。
+
+    参数：
+    - parsed（ParsedJD）：parsed 参数。
+    返回：
+    - ParsedJD。
+    【被谁调用】：services/jd/jd_validator.py:_finalize
+    【调用了谁】：
+    set, list, model_copy, isinstance, add, append, fromkeys, JDValidationError, _validate_scrip
+    ts, strip, str
+    """
     hard_conditions: list[RuleCondition] = []
     seen_rule_ids: set[str] = set()
     for rule in parsed.hard_conditions:
@@ -200,6 +314,17 @@ def _normalize_parsed(parsed: ParsedJD) -> ParsedJD:
 
 
 def _canonicalize_parsed(parsed: ParsedJD, jd_raw: str) -> ParsedJD:
+    """执行 _canonicalize_parsed 相关逻辑。
+
+    参数：
+    - parsed（ParsedJD）：parsed 参数。
+    - jd_raw（str）：jd_raw 参数。
+    返回：
+    - ParsedJD。
+    【被谁调用】：
+    services/jd/jd_validator.py:validate_jd_staging, services/jd/jd_validator.py:validate_parsed_jd
+    【调用了谁】：_source_hash, enumerate, model_copy, _canonicalize_evidence, append
+    """
     source_hash = _source_hash(jd_raw)
     hard_conditions = []
     for index, rule in enumerate(parsed.hard_conditions):
@@ -239,6 +364,18 @@ def _canonicalize_parsed(parsed: ParsedJD, jd_raw: str) -> ParsedJD:
 
 
 def _finalize(parsed: ParsedJD) -> ParsedJD:
+    """执行 _finalize 相关逻辑。
+
+    参数：
+    - parsed（ParsedJD）：parsed 参数。
+    返回：
+    - ParsedJD。
+    【被谁调用】：
+    services/extraction/resume_validator.py:validate_resume_parsed, services/extraction/resume_v
+    alidator.py:validate_resume_staging, services/jd/jd_validator.py:validate_jd_staging, servic
+    es/jd/jd_validator.py:validate_parsed_jd
+    【调用了谁】：_normalize_parsed, _compute_missing_fields, _status_for, model_copy
+    """
     normalized = _normalize_parsed(parsed)
     missing = _compute_missing_fields(normalized)
     status = _status_for(normalized, missing)
@@ -246,7 +383,17 @@ def _finalize(parsed: ParsedJD) -> ParsedJD:
 
 
 def validate_parsed_jd(parsed: ParsedJD, jd_raw: str) -> ParsedJD:
-    """校验已构造的 ParsedJD，供规则编辑接口与本地解析器共用。"""
+    """校验已构造的 ParsedJD，供规则编辑接口与本地解析器共用。
+
+    参数：
+    - parsed（ParsedJD）：parsed 参数。
+    - jd_raw（str）：jd_raw 参数。
+    返回：
+    - ParsedJD。
+    【被谁调用】：
+    services/jd/jd_parser.py:_deterministic_parse, services/jobs.py:create_rule_version
+    【调用了谁】：_canonicalize_parsed, _finalize
+    """
 
     canonical = _canonicalize_parsed(parsed, jd_raw)
     return _finalize(canonical)
@@ -259,7 +406,18 @@ def validate_jd_staging(
     job_id: str,
     version_no: int,
 ) -> ParsedJD:
-    """校验模型 JSON -> ParsedJD。"""
+    """校验模型 JSON -> ParsedJD。
+
+    参数：
+    - data（dict[str, Any]）：data 参数。
+    - jd_raw（str）：jd_raw 参数。
+    - job_id（str）：job_id 参数。
+    - version_no（int）：version_no 参数。
+    返回：
+    - ParsedJD。
+    【被谁调用】：services/jd/jd_parser.py:extract_jd_detailed, services/jd/jd_parser.py:validator
+    【调用了谁】：_prepare_payload, model_validate, _canonicalize_parsed, _finalize
+    """
 
     prepared = _prepare_payload(data, job_id, version_no)
     parsed = ParsedJD.model_validate(prepared)

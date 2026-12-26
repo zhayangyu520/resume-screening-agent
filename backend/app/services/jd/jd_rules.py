@@ -1,4 +1,9 @@
-"""JD 规则编辑辅助：变更摘要和版本对比，不涉及数据库。"""
+"""JD 规则编辑辅助：变更摘要和版本对比，不涉及数据库。
+
+职责：JD 规则辅助：规则签名和版本差异摘要，不涉及数据库。
+上游调用方：jobs.create_rule_version、JD 规则测试。
+下游依赖：contracts.ParsedJD/RuleCondition/SkillRuleGroup。
+"""
 
 from __future__ import annotations
 
@@ -8,6 +13,15 @@ from app.schemas.contracts import ParsedJD, RuleCondition, SkillRuleGroup
 
 
 def _rule_signature(rule: RuleCondition) -> dict[str, Any]:
+    """执行 _rule_signature 相关逻辑。
+
+    参数：
+    - rule（RuleCondition）：rule 参数。
+    返回：
+    - dict[str, Any]。
+    【被谁调用】：services/jd/jd_rules.py:diff_parsed_jd
+    【调用了谁】：无外部核心调用
+    """
     return {
         "type": rule.type,
         "operator": rule.operator,
@@ -17,6 +31,15 @@ def _rule_signature(rule: RuleCondition) -> dict[str, Any]:
 
 
 def _group_signature(group: SkillRuleGroup) -> dict[str, Any]:
+    """执行 _group_signature 相关逻辑。
+
+    参数：
+    - group（SkillRuleGroup）：group 参数。
+    返回：
+    - dict[str, Any]。
+    【被谁调用】：services/jd/jd_rules.py:diff_parsed_jd
+    【调用了谁】：无外部核心调用
+    """
     return {
         "operator": group.operator,
         "skills": group.skills,
@@ -25,7 +48,16 @@ def _group_signature(group: SkillRuleGroup) -> dict[str, Any]:
 
 
 def diff_parsed_jd(old: ParsedJD, new: ParsedJD) -> dict[str, Any]:
-    """生成规则修改摘要：新增/删除/修改的规则和技能组。"""
+    """生成规则修改摘要：新增/删除/修改的规则和技能组。
+
+    参数：
+    - old（ParsedJD）：old 参数。
+    - new（ParsedJD）：new 参数。
+    返回：
+    - dict[str, Any]。
+    【被谁调用】：services/jobs.py:create_rule_version
+    【调用了谁】：sorted, append, len, set, _rule_signature, _group_signature
+    """
 
     added: list[str] = []
     removed: list[str] = []
