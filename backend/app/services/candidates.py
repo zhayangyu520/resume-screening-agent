@@ -1,4 +1,14 @@
-"""候选人详情服务：按筛选任务读取数据库结果并投影安全简历字段。"""
+"""候选人详情服务：按筛选任务读取结果，并投影安全的简历字段。
+
+职责：
+- 根据 candidate_code 和可选 task_code 定位任务、结果、简历版本和候选人；
+- 把数据库结果转换为统一 ScreeningResult 响应；
+- 只输出 ResumeParsed 白名单字段，不读取或返回联系方式等敏感信息；
+- 提供原始文件业务编号，供授权下载接口读取 MinIO 文件。
+
+上游调用方：app.api.v1.routes.candidates。
+下游依赖：models.resume/screening、result_to_schema、contracts.CandidateDetail。
+"""
 
 from __future__ import annotations
 
@@ -13,9 +23,26 @@ from app.services.screening_tasks import result_to_schema
 
 
 class CandidateServiceError(Exception):
-    """候选人详情业务异常，携带 HTTP 状态码。"""
+    """候选人详情服务的业务异常，携带可映射为 HTTP 的状态码。
+
+    职责：统一表达任务/候选人不存在、简历未解析完成、格式错误和关联不一致。
+    上游调用方：candidates 服务内部 raise；candidates 路由捕获并转换。
+    下游依赖：无，仅保存 message 和 status_code。
+    """
 
     def __init__(self, message: str, status_code: int = 400) -> None:
+        """创建候选人服务异常。
+
+        参数：
+        - message：可安全返回前端的中文提示；
+        - status_code：建议的 HTTP 状态码，默认 400。
+
+        返回：
+        - None；异常实例由调用方抛出。
+
+        【被谁调用】：candidates 服务所有业务校验失败分支。
+        【调用了谁】：Exception.__init__。
+        """
         super().__init__(message)
         self.message = message
         self.status_code = status_code
@@ -25,8 +52,20 @@ def _parse_status_from_version(
     resume_version: ResumeVersion,
     parsed_json: dict,
 ) -> ParseStatus:
-    """读取数据库或 JSON 中的解析状态；pending 等未完成状态返回 409。"""
+    """从数据库版本或 JSON 中解析合法的简历解析状态。
 
+    参数：
+    - resume_version：简历版本 ORM 记录；
+    - parsed_json：版本中的结构化 JSON。
+
+    返回：
+    - ParseStatus：合法枚举值；pending 或无法识别时抛出 409。
+
+    【被谁调用】：_safe_resume_schema。
+    【调用了谁】：ParseStatus、CandidateServiceError。
+    """
+
+    # 数据库字段优先、JSON 字段回退；兼容旧版本数据，同时拒绝 pending 等未完成状态。
     candidates = [resume_version.parse_status, parsed_json.get("parse_status")]
     for raw_status in candidates:
         if not raw_status:
@@ -39,7 +78,18 @@ def _parse_status_from_version(
 
 
 def _safe_resume_schema(resume: Resume, resume_version: ResumeVersion) -> ResumeParsed:
-    """只保留 ResumeParsed 白名单字段，禁止姓名、联系方式等敏感字段进入响应。"""
+    """把简历版本投影为只包含白名单字段的 ResumeParsed。
+
+    参数：
+    - resume：候选人主记录；
+    - resume_version：待展示的简历版本。
+
+    返回：
+    - ResumeParsed：安全结构化简历；敏感字段不会被放入响应。
+
+    【被谁调用】：get_candidate_detail。
+    【调用了谁】：_parse_status_from_version、ResumeParsed.model_validate。
+    """
 
     parsed_json = resume_version.parsed_json or {}
     if not isinstance(parsed_json, dict):
@@ -48,6 +98,7 @@ def _safe_resume_schema(resume: Resume, resume_version: ResumeVersion) -> Resume
     if resume_version.parsed_json is None and parse_status != ParseStatus.FAILED:
         raise CandidateServiceError("候选人简历尚未解析完成", 409)
 
+    # 用 ResumeParsed 字段白名单过滤，确保敏感表字段或额外 JSON 键不会泄漏到响应。
     excluded = {"resume_version_id", "parse_status", "missing_fields"}
     allowed = set(ResumeParsed.model_fields) - excluded
     safe_data = {key: parsed_json[key] for key in allowed if key in parsed_json}
@@ -69,8 +120,21 @@ def _resolve_candidate_context(
     *,
     task_code: str | None = None,
 ) -> tuple[ScreeningTask, ScreeningResult, ResumeVersion, Resume]:
-    """定位候选人、任务、结果和简历版本；不存在或关联异常时抛出明确错误。"""
+    """定位候选人、任务、筛选结果和简历版本的完整上下文。
 
+    参数：
+    - db：数据库 Session；
+    - candidate_code：候选人业务编号；
+    - task_code：可选历史任务编号；为空时取最近一次结果。
+
+    返回：
+    - tuple[ScreeningTask, ScreeningResult, ResumeVersion, Resume]：关联对象。
+
+    【被谁调用】：get_candidate_detail、get_candidate_source_file_code。
+    【调用了谁】：Session.scalar/get、CandidateServiceError。
+    """
+
+    # 指定任务时必须确认任务存在且候选人属于该任务，防止跨任务读取错误结果。
     if task_code:
         task = db.scalar(select(ScreeningTask).where(ScreeningTask.task_code == task_code))
         if task is None:
@@ -83,6 +147,7 @@ def _resolve_candidate_context(
         )
         if result_row is None:
             raise CandidateServiceError("候选人结果不存在", 404)
+    # 未指定任务时取最近创建的结果；同一候选人可能在多个历史任务中出现。
     else:
         result_row = db.scalar(
             select(ScreeningResult)
@@ -113,7 +178,19 @@ def get_candidate_detail(
     *,
     task_code: str | None = None,
 ) -> CandidateDetail:
-    """查询候选人的筛选结果和安全简历详情，可按 task_code 回看历史任务。"""
+    """读取候选人的筛选结果和安全简历详情。
+
+    参数：
+    - db：数据库 Session；
+    - candidate_code：候选人业务编号；
+    - task_code：可选任务编号，用于回看指定历史任务。
+
+    返回：
+    - CandidateDetail：结构化结果和安全 ResumeParsed。
+
+    【被谁调用】：candidates 路由的 get_candidate。
+    【调用了谁】：_resolve_candidate_context、_safe_resume_schema、result_to_schema。
+    """
 
     task, result_row, resume_version, resume = _resolve_candidate_context(
         db,
@@ -132,13 +209,26 @@ def get_candidate_source_file_code(
     *,
     task_code: str | None = None,
 ) -> str:
-    """返回候选人当前/指定任务简历版本对应的原始文件业务编号。"""
+    """获取候选人指定简历版本对应的原始文件业务编号。
+
+    参数：
+    - db：数据库 Session；
+    - candidate_code：候选人业务编号；
+    - task_code：可选任务编号。
+
+    返回：
+    - str：FILE 编号，供下载接口读取 MinIO 对象。
+
+    【被谁调用】：candidates 路由的 download_candidate_source_file。
+    【调用了谁】：_resolve_candidate_context、Session.get(StoredFile)。
+    """
 
     _, _, resume_version, _ = _resolve_candidate_context(
         db,
         candidate_code,
         task_code=task_code,
     )
+    # 只返回文件业务编号，真实 MinIO object_key 仍由文件服务在授权下载时解析。
     stored_file = db.get(StoredFile, resume_version.source_file_id)
     if stored_file is None:
         raise CandidateServiceError("原始文件不存在", 404)
