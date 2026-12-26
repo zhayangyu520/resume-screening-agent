@@ -1,4 +1,14 @@
-"""Agent 只读业务工具执行器：只调用高层业务服务，不暴露数据库 CRUD。"""
+"""Agent 只读业务工具执行器：按工具名调用高层业务服务并返回 ToolResult。
+
+职责：
+- 把工具参数限制到安全范围，避免一次读取过多数据；
+- 分发 search_jobs、get_job、get_task_status、get_rankings、候选人、比较和审计工具；
+- 只调用业务服务，不直接做任意数据库 CRUD；
+- 把已知业务异常转换为结构化 ToolResult，不把堆栈交给 Agent 或 LLM。
+
+上游调用方：graph execute_tool 节点、ReAct 执行器和工具容错测试。
+下游依赖：jobs/candidates/screening_tasks/audit 服务、ToolResult、CurrentUser。
+"""
 
 from __future__ import annotations
 
@@ -40,7 +50,20 @@ def _success(
     task_id: str | None = None,
     evidence_ids: list[str] | None = None,
 ) -> ToolResult:
-    """构造成功的 ToolResult。"""
+    """构造成功的 ToolResult。
+
+    参数：
+    - data：业务响应字典；
+    - message：给用户/模型的安全摘要；
+    - task_id：可选 TASK 编号；
+    - evidence_ids：可选证据编号列表。
+
+    返回：
+    - ToolResult：success=True、status=SUCCESS。
+
+    【被谁调用】：各只读工具 handler。
+    【调用了谁】：ToolResult、ToolStatus。
+    """
 
     return ToolResult(
         success=True,
@@ -58,7 +81,19 @@ def _failure(
     task_id: str | None = None,
     error_code: str = "business_error",
 ) -> ToolResult:
-    """构造失败的 ToolResult。"""
+    """构造失败的 ToolResult。
+
+    参数：
+    - message：安全错误提示；
+    - task_id：可选任务编号；
+    - error_code：稳定错误码，默认 business_error。
+
+    返回：
+    - ToolResult：success=False、status=FAILED。
+
+    【被谁调用】：各只读工具参数/业务失败分支。
+    【调用了谁】：ToolResult、ToolStatus。
+    """
 
     return ToolResult(
         success=False,
@@ -72,7 +107,19 @@ def _failure(
 
 
 def _bounded_int(value: Any, default: int, *, minimum: int = 1, maximum: int = 50) -> int:
-    """把工具参数限制在安全范围内，避免一次读取过多数据。"""
+    """把工具整数参数限制在安全上下界内。
+
+    参数：
+    - value：原始参数；
+    - default：解析失败时的默认值；
+    - minimum/maximum：允许范围。
+
+    返回：
+    - int：夹紧后的整数。
+
+    【被谁调用】：search_jobs、get_rankings、get_audit_log 等。
+    【调用了谁】：int、max、min。
+    """
 
     try:
         number = int(value)
@@ -82,7 +129,17 @@ def _bounded_int(value: Any, default: int, *, minimum: int = 1, maximum: int = 5
 
 
 def _evidence_ids(items: list[Any]) -> list[str]:
-    """去重聚合结果中的证据编号。"""
+    """去重收集结果对象中的证据编号。
+
+    参数：
+    - items：包含 evidence 属性的结果对象列表。
+
+    返回：
+    - list[str]：保持首次出现顺序的 EVID 编号。
+
+    【被谁调用】：get_rankings、get_candidate_detail_tool、explain_candidate、compare_candidates。
+    【调用了谁】：getattr、list 去重。
+    """
 
     seen: list[str] = []
     for item in items:
@@ -94,11 +151,23 @@ def _evidence_ids(items: list[Any]) -> list[str]:
 
 
 def search_jobs(db: Session, args: dict[str, Any]) -> ToolResult:
-    """按关键词搜索岗位摘要。"""
+    """按关键词和数量读取岗位摘要列表。
+
+    参数：
+    - db：数据库 Session；
+    - args：keyword、limit。
+
+    返回：
+    - ToolResult：岗位摘要 items、total 和 keyword。
+
+    【被谁调用】：execute_read_tool。
+    【调用了谁】：_bounded_int、Job 查询、get_latest_version_no、get_user_display_name、_success。
+    """
 
     keyword = str(args.get("keyword") or "").strip()
     limit = _bounded_int(args.get("limit"), 10, minimum=1, maximum=20)
     statement = select(Job).order_by(Job.created_at.desc(), Job.id.desc())
+    # 关键词只匹配岗位标题并用参数化 ilike；limit 已夹紧，避免一次返回大量岗位。
     if keyword:
         statement = statement.where(Job.title.ilike(f"%{keyword}%"))
     jobs = list(db.scalars(statement.limit(limit)))
@@ -121,7 +190,18 @@ def search_jobs(db: Session, args: dict[str, Any]) -> ToolResult:
 
 
 def get_job(db: Session, args: dict[str, Any]) -> ToolResult:
-    """读取岗位详情和最新 JD 解析结果。"""
+    """读取指定岗位详情和最新 JD 解析结果。
+
+    参数：
+    - db：数据库 Session；
+    - args：job_id 业务编号。
+
+    返回：
+    - ToolResult：JobDetail 的安全 JSON 数据或参数错误。
+
+    【被谁调用】：execute_read_tool。
+    【调用了谁】：get_job_by_code、get_latest_version、ParsedJD.model_validate、JobDetail、_success/_failure。
+    """
 
     job_code = str(args.get("job_id") or "").strip()
     if not job_code:
@@ -146,7 +226,18 @@ def get_job(db: Session, args: dict[str, Any]) -> ToolResult:
 
 
 def get_task_status(db: Session, args: dict[str, Any]) -> ToolResult:
-    """读取筛选任务状态和版本快照。"""
+    """读取筛选任务状态和冻结版本快照。
+
+    参数：
+    - db：数据库 Session；
+    - args：task_id 业务编号。
+
+    返回：
+    - ToolResult：TaskStatusResponse 数据或缺少参数错误。
+
+    【被谁调用】：execute_read_tool。
+    【调用了谁】：get_task_by_code、task_to_response、_success/_failure。
+    """
 
     task_code = str(args.get("task_id") or "").strip()
     if not task_code:
@@ -162,7 +253,18 @@ def get_task_status(db: Session, args: dict[str, Any]) -> ToolResult:
 
 
 def get_rankings(db: Session, args: dict[str, Any]) -> ToolResult:
-    """读取任务排名结果，默认限制返回数量。"""
+    """读取任务排名结果并聚合证据编号。
+
+    参数：
+    - db：数据库 Session；
+    - args：task_id、limit。
+
+    返回：
+    - ToolResult：按总分排序的候选人结果和证据编号。
+
+    【被谁调用】：execute_read_tool。
+    【调用了谁】：list_task_results、_bounded_int、_evidence_ids、_success/_failure。
+    """
 
     task_code = str(args.get("task_id") or "").strip()
     if not task_code:
@@ -178,7 +280,18 @@ def get_rankings(db: Session, args: dict[str, Any]) -> ToolResult:
 
 
 def get_candidate_detail_tool(db: Session, args: dict[str, Any]) -> ToolResult:
-    """读取候选人安全详情并返回证据编号。"""
+    """读取候选人安全详情，避免与 candidates 服务函数同名冲突。
+
+    参数：
+    - db：数据库 Session；
+    - args：candidate_code、可选 task_id。
+
+    返回：
+    - ToolResult：候选人结果与安全简历详情。
+
+    【被谁调用】：execute_read_tool。
+    【调用了谁】：get_candidate_detail、_success/_failure。
+    """
 
     candidate_code = str(args.get("candidate_code") or "").strip()
     if not candidate_code:
@@ -196,7 +309,18 @@ def get_candidate_detail_tool(db: Session, args: dict[str, Any]) -> ToolResult:
 
 
 def explain_candidate(db: Session, args: dict[str, Any]) -> ToolResult:
-    """基于筛选结果、分数、理由和证据解释候选人。"""
+    """基于排名理由、分数和证据解释候选人匹配情况。
+
+    参数：
+    - db：数据库 Session；
+    - args：candidate_code、可选 task_id。
+
+    返回：
+    - ToolResult：结果数据、中文解释摘要和证据编号。
+
+    【被谁调用】：execute_read_tool。
+    【调用了谁】：get_candidate_detail、_evidence_ids、_success/_failure。
+    """
 
     candidate_code = str(args.get("candidate_code") or "").strip()
     if not candidate_code:
@@ -217,7 +341,18 @@ def explain_candidate(db: Session, args: dict[str, Any]) -> ToolResult:
 
 
 def compare_candidates(db: Session, args: dict[str, Any]) -> ToolResult:
-    """比较最多五位候选人的筛选结果；未提供编号时比较该任务前两名。"""
+    """比较最多五位候选人的结果，未给编号时取任务前两名。
+
+    参数：
+    - db：数据库 Session；
+    - args：task_id、candidate_codes。
+
+    返回：
+    - ToolResult：可比较候选人列表、缺失候选错误和安全摘要。
+
+    【被谁调用】：execute_read_tool。
+    【调用了谁】：list_task_results、get_candidate_detail、_evidence_ids、_success/_failure。
+    """
 
     task_code = str(args.get("task_id") or "").strip() or None
     raw_codes = args.get("candidate_codes") or []
@@ -273,7 +408,19 @@ def compare_candidates(db: Session, args: dict[str, Any]) -> ToolResult:
 
 
 def get_audit_log(db: Session, args: dict[str, Any], user: CurrentUser) -> ToolResult:
-    """查询脱敏审计记录，只有 reviewer 和 admin 可以调用。"""
+    """查询脱敏审计日志，仅 reviewer/admin 可用。
+
+    参数：
+    - db：数据库 Session；
+    - args：task_id、page_size；
+    - user：当前用户。
+
+    返回：
+    - ToolResult：审计分页数据或权限拒绝。
+
+    【被谁调用】：execute_read_tool。
+    【调用了谁】：list_audit_events、_bounded_int、_success/_failure。
+    """
 
     if user.role not in {UserRole.REVIEWER, UserRole.ADMIN}:
         return _failure("当前角色无权查询审计日志。")
@@ -293,8 +440,22 @@ def execute_read_tool(
     tool_name: str,
     arguments: dict[str, Any],
 ) -> ToolResult:
-    """按工具名分发只读业务工具，并把已知业务异常转换为 ToolResult。"""
+    """按白名单分发只读工具并统一转换业务异常。
 
+    参数：
+    - db：数据库 Session；
+    - user：当前用户；
+    - tool_name：工具名；
+    - arguments：已校验参数字典。
+
+    返回：
+    - ToolResult：工具结果；未知工具返回 unsupported_tool，业务异常返回失败结果。
+
+    【被谁调用】：graph execute_tool、ReAct 执行器。
+    【调用了谁】：handlers 映射、各工具 handler、业务异常类型、_failure。
+    """
+
+    # 工具名到 handler 的映射就是 Agent 的只读能力白名单；不在表内的工具直接失败。
     handlers = {
         "search_jobs": lambda: search_jobs(db, arguments),
         "get_job": lambda: get_job(db, arguments),
@@ -310,6 +471,7 @@ def execute_read_tool(
         return _failure(f"不支持的只读工具：{tool_name}", error_code="unsupported_tool")
     try:
         return handler()
+    # 已知业务异常转成稳定 ToolResult；未知异常留给上层错误边界统一兜底。
     except (JobServiceError, TaskServiceError, CandidateServiceError, AuditServiceError) as exc:
         return _failure(getattr(exc, "message", str(exc)))
     except ValueError as exc:

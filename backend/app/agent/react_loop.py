@@ -1,4 +1,15 @@
-"""有限 ReAct 只读开放式分析：有步数、工具、重复和无进展边界。"""
+"""有限 ReAct 只读开放式分析：在步数、工具次数、重复和无进展边界内循环。
+
+职责：
+- 判断消息是否适合进入只读 ReAct；
+- mock 模式提供确定性决策器，real 模式用 LLM 决策；
+- 每步只允许白名单只读工具，写工具只挂起并转人工确认；
+- 记录观察摘要、证据、错误和事件，防止重复调用与无进展循环；
+- 最终用确定性模板或 LLM 合成回答，并校验证据编号不越界。
+
+上游调用方：graph run_react_node、ReAct 评测和测试。
+下游依赖：tools、plan_validator、Prompt 注册表、LLM gateway、AgentPlan 和 ToolResult。
+"""
 
 from __future__ import annotations
 
@@ -24,6 +35,7 @@ from app.services.llm_gateway import (
     get_default_llm_client,
 )
 
+# 只有带分析/评价/风险等开放式问题标记，且有具体业务对象时才进入有限 ReAct。
 REACT_ANALYSIS_MARKERS = (
     "分析",
     "评价",
@@ -35,11 +47,18 @@ REACT_ANALYSIS_MARKERS = (
     "面试重点",
     "建议",
 )
+# ReAct 是只读分析路径；涉及写操作的表达不得把它当普通分析执行。
 _REACT_WRITE_MARKERS = ("生成面试题", "生成评语", "创建任务", "修改规则", "调整顺序", "确认规则")
 
 
 class ReactDecision(BaseModel):
-    """有限 ReAct 单步决策。"""
+    """有限 ReAct 单步结构化决策。
+
+    职责：模型每步只能选择 call_tool 或 finish，并提交工具名、参数、原因和结束原因；
+    extra=forbid 防止模型返回未声明字段。
+    上游调用方：_make_llm_decider、_default_mock_decider、ReAct 测试。
+    下游依赖：Pydantic BaseModel、ConfigDict、Field。
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -51,7 +70,13 @@ class ReactDecision(BaseModel):
 
 
 class ReactAnswer(BaseModel):
-    """基于工具观察生成的最终回答。"""
+    """ReAct 最终回答结构。
+
+    职责：保存回答正文、完成状态、证据编号和下一步建议；
+    状态限制为 completed/partial/needs_clarification。
+    上游调用方：_compose_answer、_deterministic_answer。
+    下游依赖：Pydantic BaseModel、Field。
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -63,7 +88,13 @@ class ReactAnswer(BaseModel):
 
 @dataclass(frozen=True)
 class ReactObservation:
-    """一次只读工具观察，保存安全摘要和内部结构化数据。"""
+    """一次只读工具观察。
+
+    职责：保存步骤、工具、成功标记、安全摘要、证据、错误码、重试次数和内部数据；
+    提示词渲染只使用 prompt_payload 的脱敏截断版本。
+    上游调用方：run_react_analysis。
+    下游依赖：dataclass、field。
+    """
 
     step_id: str
     tool_name: str
@@ -75,7 +106,14 @@ class ReactObservation:
     data: dict[str, Any] = field(default_factory=dict)
 
     def prompt_payload(self) -> dict[str, Any]:
-        """只给 LLM 的脱敏且有长度上限的观察摘要。"""
+        """返回给 LLM 的观察摘要，不含完整内部 data。
+
+        参数：无。
+        返回：dict[str, Any]：截断的 summary、证据编号和错误信息。
+
+        【被谁调用】：_make_llm_decider、_compose_answer。
+        【调用了谁】：字符串切片、列表切片。
+        """
 
         return {
             "step_id": self.step_id,
@@ -89,7 +127,18 @@ class ReactObservation:
 
 
 def is_open_analysis_message(message: str, context: dict[str, Any] | None = None) -> bool:
-    """判断消息是否适合进入有限 ReAct 开放式分析。"""
+    """判断消息是否适合进入有限只读 ReAct 分支。
+
+    参数：
+    - message：用户消息；
+    - context：业务上下文，可为空。
+
+    返回：
+    - bool：包含分析标记、不含写意图且存在业务对象时为 True。
+
+    【被谁调用】：graph 路由分支和 ReAct 入口测试。
+    【调用了谁】：REACT_ANALYSIS_MARKERS、_REACT_WRITE_MARKERS、context 字段。
+    """
 
     text = message.strip()
     if not any(marker in text for marker in REACT_ANALYSIS_MARKERS):
@@ -101,7 +150,18 @@ def is_open_analysis_message(message: str, context: dict[str, Any] | None = None
 
 
 def _safe_text(value: str, limit: int = 800) -> str:
-    """遮蔽常见敏感格式并截断，避免把完整数据发给模型。"""
+    """遮蔽手机号和邮箱并截断文本，避免把完整敏感数据发给模型。
+
+    参数：
+    - value：原始文本；
+    - limit：最大保留字符数，默认 800。
+
+    返回：
+    - str：脱敏并截断后的安全文本。
+
+    【被谁调用】：LLM decider 和 _compose_answer。
+    【调用了谁】：re.sub、字符串切片。
+    """
 
     text = re.sub(r"1[3-9]\d{9}", "[手机号已脱敏]", value)
     text = re.sub(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", "[邮箱已脱敏]", text)
@@ -109,6 +169,14 @@ def _safe_text(value: str, limit: int = 800) -> str:
 
 
 def _allowed_read_only_tools() -> list[dict[str, Any]]:
+    """列出可提供给 LLM 的只读工具及必需参数。
+
+    参数：无。
+    返回：list[dict[str, Any]]：name、description、required 的轻量工具清单。
+
+    【被谁调用】：_make_llm_decider 构造模型输入。
+    【调用了谁】：TOOLS_BY_NAME、tool.read_only。
+    """
     return [
         {
             "name": tool.name,
@@ -128,11 +196,26 @@ def _default_mock_decider(
     remaining_steps: int,
     remaining_tool_calls: int,
 ) -> ReactDecision | None:
-    """mock 模式的确定性决策器，用于验证 ReAct 边界而不消耗模型费用。"""
+    """mock 模式的确定性 ReAct 决策器。
 
+    参数：
+    - message：用户消息；
+    - context：业务上下文；
+    - observations：已有观察；
+    - remaining_steps/remaining_tool_calls：剩余预算。
+
+    返回：
+    - ReactDecision | None：下一步调用或结束决策。
+
+    【被谁调用】：run_react_analysis 的默认 decider。
+    【调用了谁】：ReactDecision、get_rankings、get_candidate_detail、compare/explain 逻辑。
+    """
+
+    # 两个预算任一耗尽都必须结束，防止循环无限请求模型或工具。
     if remaining_steps <= 0 or remaining_tool_calls <= 0:
         return ReactDecision(action="finish", finish_reason="budget_exhausted")
     task_id = str(context.get("task_id") or "").strip()
+    # 首步只选择与当前业务对象匹配的只读入口，不直接访问敏感表或写工具。
     if not observations:
         if task_id:
             return ReactDecision(
@@ -180,8 +263,16 @@ def _default_mock_decider(
 
 
 def _make_llm_decider():
-    """创建真实 LLM 决策器；mock 模式返回 None。"""
+    """创建 real 模式下的 LLM ReAct 决策器。
 
+    参数：无；读取 settings.llm_mode 和模型配置。
+    返回：Callable | None：real 模式返回 decider，mock 或客户端不可用返回 None。
+
+    【被谁调用】：run_react_analysis。
+    【调用了谁】：get_default_llm_client、generate_validated_json、get_active_prompt、_safe_text。
+    """
+
+    # mock 模式完全不构造真实 LLM，保证测试快且零费用。
     if settings.llm_mode != "real":
         return None
     try:
@@ -204,6 +295,18 @@ def _make_llm_decider():
         remaining_steps: int,
         remaining_tool_calls: int,
     ) -> ReactDecision | None:
+        """调用 LLM 生成下一步 ReactDecision。
+
+        参数：
+        - message/context/observations：当前分析状态；
+        - remaining_steps/remaining_tool_calls：剩余预算。
+
+        返回：
+        - ReactDecision | None：模型决策；解析失败时返回 finish(llm_decision_failed)。
+
+        【被谁调用】：run_react_analysis。
+        【调用了谁】：_safe_text、_allowed_read_only_tools、JSON 序列化、generate_validated_json。
+        """
         payload = {
             "message": _safe_text(message),
             "context": {
@@ -234,6 +337,17 @@ def _make_llm_decider():
 
 
 def _data_fingerprint(data: dict[str, Any] | None) -> str:
+    """对观察数据生成稳定指纹，用于识别“没有新信息”的循环。
+
+    参数：
+    - data：工具返回的结构化数据，可为 None。
+
+    返回：
+    - str：排序 JSON 后的 SHA256 指纹。
+
+    【被谁调用】：run_react_analysis。
+    【调用了谁】：json.dumps、sha256。
+    """
     raw = json.dumps(data or {}, ensure_ascii=False, sort_keys=True, default=str)
     return sha256(raw.encode("utf-8")).hexdigest()
 
@@ -244,6 +358,19 @@ def _deterministic_answer(
     stop_reason: str | None,
     plan_status: PlanStatus,
 ) -> ReactAnswer:
+    """在无观察、mock 或 LLM 失败时生成确定性安全回答。
+
+    参数：
+    - observations：本次所有观察；
+    - stop_reason：停止原因；
+    - plan_status：计划最终状态。
+
+    返回：
+    - ReactAnswer：completed/partial/needs_clarification 回答和证据编号。
+
+    【被谁调用】：_compose_answer、run_react_analysis。
+    【调用了谁】：ReactAnswer、观察摘要拼接、证据去重。
+    """
     if not observations:
         if stop_reason == "write_tool_blocked":
             return ReactAnswer(
@@ -280,7 +407,18 @@ def _requires_evidence_refusal(
     message: str,
     observations: list[ReactObservation],
 ) -> bool:
-    """证书或证据要求超出观察范围时，禁止模型补造结论或证据编号。"""
+    """判断用户要求的证书/证据是否超出工具观察范围。
+
+    参数：
+    - message：用户消息；
+    - observations：只读工具观察。
+
+    返回：
+    - bool：要求证书或证据但观察中没有对应信息时返回 True。
+
+    【被谁调用】：_compose_answer。
+    【调用了谁】：观察 data/summary、证据编号检查。
+    """
 
     if not observations:
         return False
@@ -310,7 +448,21 @@ def _compose_answer(
     stop_reason: str | None,
     plan_status: PlanStatus,
 ) -> ReactAnswer:
-    """真实模式用 LLM 生成回答，失败时回退确定性安全模板。"""
+    """合成 ReAct 最终回答，并对证据范围和模型异常做安全兜底。
+
+    参数：
+    - message：用户问题；
+    - observations：工具观察；
+    - stop_reason：停止原因；
+    - plan_status：计划状态。
+
+    返回：
+    - ReactAnswer：LLM 回答或确定性降级回答。
+
+    【被谁调用】：run_react_analysis。
+    【调用了谁】：_deterministic_answer、_requires_evidence_refusal、get_default_llm_client、
+    generate_validated_json、ReactAnswer.model_validate。
+    """
 
     if not observations:
         return _deterministic_answer(observations, stop_reason=stop_reason, plan_status=plan_status)
@@ -381,7 +533,19 @@ def run_react_analysis(
     execute_tool_fn: Callable[[dict[str, Any]], dict[str, Any]],
     validate_arguments_fn: Callable[[dict[str, Any]], dict[str, Any]],
 ) -> dict[str, Any]:
-    """运行有限 ReAct 只读分析，返回与 Plan 相同的计划/回答结构。"""
+    """执行有限 ReAct 只读分析主循环。
+
+    参数：
+    - state：包含 message/context/db/user/计数器/回调的图状态；
+    - execute_tool_fn：工具执行函数；
+    - validate_arguments_fn：参数校验函数。
+
+    返回：
+    - dict[str, Any]：answer、plan、plan_status、stop_reason、evidence_ids 和确认交接字段。
+
+    【被谁调用】：graph run_react_node、ReAct 单元测试和评测。
+    【调用了谁】：react_decider、execute_tool_fn、validate_arguments_fn、validate_plan、事件回调。
+    """
 
     if not settings.agent_react_enabled:
         return {
@@ -423,6 +587,18 @@ def run_react_analysis(
     on_plan_event = state.get("on_plan_event")
 
     def emit(event_type: str, payload: dict[str, Any]) -> None:
+        """把 ReAct 计划事件转发给图层的 on_plan_event 回调。
+
+        参数：
+        - event_type：事件类型；
+        - payload：事件内容。
+
+        返回：
+        - None；若 state 提供 callable 回调则调用它。
+
+        【被谁调用】：run_react_analysis 各执行阶段。
+        【调用了谁】：state["on_plan_event"]。
+        """
         if callable(on_plan_event):
             on_plan_event(event_type, {"plan_id": plan_id, **payload})
 
@@ -442,6 +618,7 @@ def run_react_analysis(
     stop_reason: str | None = None
     pending_write_step: dict[str, Any] | None = None
 
+    # 主循环每一步都重新读取剩余预算；即使模型反复要求调用也不能突破上限。
     for step_index in range(1, max_steps + 1):
         if tool_call_count >= max_tool_calls:
             stop_reason = "tool_budget_exceeded"
@@ -483,6 +660,7 @@ def run_react_analysis(
                 },
             )
             break
+        # ReAct 永远不执行写工具：只记录挂起步骤，交由 confirmations 流程生成确认令牌。
         if not tool.read_only:
             step = AgentPlanStep(
                 step_id=f"r{step_index}",
@@ -534,6 +712,7 @@ def run_react_analysis(
             tool_name,
             json.dumps(arguments, ensure_ascii=False, sort_keys=True, default=str),
         )
+        # 工具名 + 排序后的参数必须唯一，重复调用直接停止，防止模型陷入循环。
         if call_key in seen_calls:
             step.status = PlanStepStatus.SKIPPED
             step.error_code = "repeated_action"
@@ -557,6 +736,7 @@ def run_react_analysis(
             "validation_error": None,
         }
         validation = validate_arguments_fn(step_state)
+        # 每次工具调用前复用统一参数校验器，确保工具白名单和参数边界一致。
         if validation.get("validation_error"):
             step.status = PlanStepStatus.FAILED
             step.error_code = "invalid_arguments"
@@ -608,6 +788,7 @@ def run_react_analysis(
                     data=data,
                 )
             )
+            # 成功但返回完全相同数据说明没有进展，继续循环只会消耗预算和延迟。
             if fingerprint in seen_data:
                 stop_reason = "no_progress"
                 break
@@ -642,6 +823,7 @@ def run_react_analysis(
             stop_reason = step.error_code
             break
 
+    # 写步骤被拦截时计划进入 waiting_confirmation，而不是 completed。
     if pending_write_step is not None:
         plan_status = PlanStatus.WAITING_CONFIRMATION
     elif bool(steps) and all(step.status == PlanStepStatus.SUCCESS for step in steps):
@@ -670,6 +852,7 @@ def run_react_analysis(
         evidence_ids=evidence_ids,
     )
     # 复用计划校验器检查模式/工具边界；ReAct 只允许只读工具，不允许写工具。
+    # 最终再用统一计划校验器检查工具和模式边界，防止 ReAct 生成非法步骤。
     plan_validation = validate_plan(plan, user=user, max_steps=max_steps)
     if not plan_validation.ok and plan_status == PlanStatus.COMPLETED:
         plan.status = PlanStatus.FAILED
