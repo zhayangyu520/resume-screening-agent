@@ -1,4 +1,10 @@
-"""Agent 写操作确认令牌：创建、参数绑定、权限校验和单次执行。"""
+"""Agent 写操作确认令牌：创建、参数绑定、权限校验和单次执行。
+
+职责：只允许受控写动作进入人工确认；对参数做白名单遮蔽和规范化；生成短时随机令牌，
+数据库只保存哈希；确认时校验用户、角色、过期、使用状态和参数哈希后执行一次写操作。
+上游调用方：services.agent.process_agent_message、routes.agent 确认接口和确认测试。
+下游依赖：Agent 模型、工具定义、screening/review/job/file 服务、审计和事件服务。
+"""
 
 from __future__ import annotations
 
@@ -56,6 +62,7 @@ from app.services.reviews import (
 )
 from app.services.screening_tasks import TaskServiceError, create_task, task_to_response
 
+# 确认令牌默认 5 分钟有效，既给人工预览时间，又限制泄露后的可用窗口。
 CONFIRMATION_TTL_SECONDS = 300
 SUPPORTED_WRITE_ACTIONS = {
     "start_screening",
@@ -73,6 +80,7 @@ ACTION_ALLOWED_ROLES: dict[str, set[UserRole]] = {
     },
     "generate_comment_draft": {UserRole.RECRUITER, UserRole.REVIEWER, UserRole.ADMIN},
 }
+# 轨迹和事件只允许保存这些白名单参数，避免用户正文或敏感字段进入日志。
 SAFE_ARGUMENT_KEYS = {
     "job_id",
     "job_code",
@@ -97,9 +105,20 @@ SAFE_ARGUMENT_KEYS = {
 
 
 class AgentConfirmationError(Exception):
-    """确认令牌或写操作业务异常，携带 HTTP 状态码。"""
+    """确认令牌或写操作业务异常，携带 HTTP 状态码。
+
+    职责：表达动作未接入、角色无权、参数不一致、令牌过期/已用等业务错误。
+    上游调用方：确认服务内部；routes.agent 捕获转换。
+    下游依赖：Exception，仅保存 message/status_code。
+    """
 
     def __init__(self, message: str, status_code: int = 400) -> None:
+        """创建确认服务异常。
+
+        参数：- message：安全错误消息；- status_code：HTTP 状态码。
+        返回：None。
+        【被谁调用】：确认服务校验失败分支。【调用了谁】：Exception.__init__。
+        """
         super().__init__(message)
         self.message = message
         self.status_code = status_code
@@ -107,7 +126,13 @@ class AgentConfirmationError(Exception):
 
 @dataclass(slots=True)
 class IssuedConfirmation:
-    """已创建但尚未返回给客户端的确认令牌信息。"""
+    """已签发但尚未返回客户端的确认令牌信息。
+
+    职责：组合 ConfirmationToken、原始令牌、规范化参数、摘要、影响和可逆性；
+    原始令牌只在签发响应/确认卡片返回。
+    上游调用方：issue_confirmation、create_confirmation。
+    下游依赖：ConfirmationToken、PendingConfirmation。
+    """
 
     token: ConfirmationToken
     raw_token: str
@@ -119,7 +144,12 @@ class IssuedConfirmation:
 
 
 def mask_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
-    """只保留白名单工具参数，避免把任意消息内容写入调用或事件表。"""
+    """只保留白名单工具参数并截断长度，避免把任意消息写入轨迹/事件。
+
+    参数：- arguments：原始工具参数。
+    返回：dict[str, Any]：脱敏截断后的参数。
+    【被谁调用】：Agent 工具回调、确认动作。 【调用了谁】：SAFE_ARGUMENT_KEYS、str 切片。
+    """
 
     masked: dict[str, Any] = {}
     for key in SAFE_ARGUMENT_KEYS:
@@ -138,7 +168,12 @@ def mask_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
 
 
 def mask_tool_result(tool_result: dict[str, Any] | None) -> dict[str, Any] | None:
-    """保存工具结果摘要和证据编号，不把完整简历或审计详情复制进调用表。"""
+    """提取工具结果的安全摘要和证据编号，丢弃完整业务数据。
+
+    参数：- tool_result：ToolResult.model_dump 后的字典，可为 None。
+    返回：dict | None：安全摘要。
+    【被谁调用】：Agent 工具回调、确认响应。 【调用了谁】：字段白名单、字符串切片。
+    """
 
     if not isinstance(tool_result, dict):
         return None
@@ -158,7 +193,13 @@ def mask_tool_result(tool_result: dict[str, Any] | None) -> dict[str, Any] | Non
 
 
 def _canonical_hash(arguments: dict[str, Any]) -> str:
-    """对规范化参数计算稳定 SHA256，用作确认令牌参数绑定。"""
+    """生成与键顺序无关的参数 SHA256 哈希。
+
+    参数：- arguments：规范化参数字典。
+    返回：str：64 位哈希。
+    【被谁调用】：issue_confirmation、execute_confirmation。 【调用了谁】：
+    json.dumps(sort_keys=True)、sha256。
+    """
 
     raw = json.dumps(
         arguments,
@@ -171,10 +212,22 @@ def _canonical_hash(arguments: dict[str, Any]) -> str:
 
 
 def _token_hash(token: str) -> str:
+    """对原始确认令牌计算不可逆哈希，数据库只保存该哈希。
+
+    参数：- token：原始 CONF 令牌。
+    返回：str：SHA256 哈希。
+    【被谁调用】：issue_confirmation。 【调用了谁】：hashlib.sha256。
+    """
     return sha256(token.encode("utf-8")).hexdigest()
 
 
 def _as_utc(value: datetime) -> datetime:
+    """把 naive 时间按 UTC 解释并转换为 UTC aware 时间。
+
+    参数：- value：datetime。
+    返回：UTC aware datetime。
+    【被谁调用】：execute_confirmation 的过期检查。 【调用了谁】：replace/astimezone。
+    """
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
     return value.astimezone(UTC)
@@ -185,7 +238,13 @@ def _normalize_start_screening_arguments(
     thread: AgentThread,
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
-    """规范化 start_screening 参数并验证岗位、版本和批次存在。"""
+    """规范化和校验启动筛选动作参数，并确认岗位版本和批次存在。
+
+    参数：- db：Session；- thread：会话；- arguments：原始参数。
+    返回：dict：规范化后的任务参数。
+    【被谁调用】：_normalize_action_arguments。 【调用了谁】：get_job_by_code、get_job_version、
+    get_batch_by_code。
+    """
 
     raw_job = str(arguments.get("job_code") or arguments.get("job_id") or "").strip().upper()
     if not raw_job and thread.job_id:
@@ -246,7 +305,13 @@ def _normalize_start_screening_arguments(
 
 
 def _ensure_action_role(action: str, current_user: CurrentUser) -> None:
-    """校验当前角色是否有权创建或执行指定 Agent 写操作。"""
+    """校验当前角色是否允许创建/执行指定写操作。
+
+    参数：- action：动作名；- current_user：当前用户。
+    返回：None；不满足时抛 403/409。
+    【被谁调用】：issue_confirmation、execute_confirmation。 【调用了谁】：
+    ACTION_ALLOWED_ROLES、UserRole。
+    """
 
     allowed = ACTION_ALLOWED_ROLES.get(action)
     if allowed is None:
@@ -268,7 +333,12 @@ def _ensure_action_role(action: str, current_user: CurrentUser) -> None:
 
 
 def _parse_positive_int(value: Any, *, field_name: str) -> int:
-    """把可空的正整数工具参数转换为 int，非法值返回 422。"""
+    """把工具正整数参数解析为 int 并校验大于 0。
+
+    参数：- value：原始值；- field_name：错误信息字段名。
+    返回：int。
+    【被谁调用】：多个动作参数规范化函数。 【调用了谁】：int、AgentConfirmationError。
+    """
 
     if isinstance(value, bool) or not isinstance(value, (int, str)):
         raise AgentConfirmationError(f"{field_name} 必须是正整数。", 422)
@@ -282,7 +352,12 @@ def _parse_positive_int(value: Any, *, field_name: str) -> int:
 
 
 def _result_code_to_id(code: str) -> int:
-    """把 RESULT-xx 转换为数据库主键，格式非法返回 422。"""
+    """把 RESULT-xx 解析为正整数主键。
+
+    参数：- code：RESULT 编号。
+    返回：int。
+    【被谁调用】：_resolve_target_result。 【调用了谁】：split、int。
+    """
 
     if not code.upper().startswith("RESULT-"):
         raise AgentConfirmationError("结果编号格式无效，应为 RESULT-xx。", 422)
@@ -300,7 +375,13 @@ def _resolve_target_result(
     thread: AgentThread,
     arguments: dict[str, Any],
 ) -> tuple[ScreeningResultRow, ScreeningTask]:
-    """解析 Agent 动作目标结果；优先使用 result_id，其次使用任务+候选人上下文。"""
+    """解析写动作目标结果，优先 result_id，其次任务和候选人上下文。
+
+    参数：- db：Session；- thread：会话；- arguments：动作参数。
+    返回：tuple[ScreeningResultRow, ScreeningTask]：目标结果和任务。
+    【被谁调用】：多个动作规范化、_execute_confirmed_action。 【调用了谁】：Session.get/scalar、
+    _result_code_to_id。
+    """
 
     raw_result = str(arguments.get("result_id") or "").strip()
     raw_task = str(arguments.get("task_id") or arguments.get("task_code") or "").strip().upper()
@@ -347,7 +428,13 @@ def _normalize_resolve_unknown_arguments(
     thread: AgentThread,
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
-    """规范化 unknown 条件确认动作并校验规则当前确实处于 unknown。"""
+    """规范化 unknown 确认动作并确认规则确实为 unknown。
+
+    参数：- db：Session；- thread：会话；- arguments：原始参数。
+    返回：dict：包含 result/task/candidate/rule/decision/reason 的规范参数。
+    【被谁调用】：_normalize_action_arguments。 【调用了谁】：_resolve_target_result、
+    hard_conditions 检查。
+    """
 
     result, task = _resolve_target_result(db, thread, arguments)
     raw_rule = str(arguments.get("rule_id") or "").strip()
@@ -390,7 +477,13 @@ def _normalize_generate_interview_arguments(
     thread: AgentThread,
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
-    """规范化面试题生成动作；Agent 仅支持为指定结果生成草稿组。"""
+    """规范化面试题生成动作，只支持 generate_all 且 count 不超过 10。
+
+    参数：- db：Session；- thread：会话；- arguments：原始参数。
+    返回：dict：规范化参数。
+    【被谁调用】：_normalize_action_arguments。 【调用了谁】：_resolve_target_result、
+    _parse_positive_int。
+    """
 
     result, task = _resolve_target_result(db, thread, arguments)
     mode = str(arguments.get("mode") or "generate_all").strip()
@@ -414,7 +507,12 @@ def _normalize_generate_comment_arguments(
     thread: AgentThread,
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
-    """规范化评语草稿生成动作，自动绑定真实证据并拒绝重复评语。"""
+    """规范化评语草稿动作并校验目标和证据参数。
+
+    参数：- db：Session；- thread：会话；- arguments：原始参数。
+    返回：dict：规范化参数。
+    【被谁调用】：_normalize_action_arguments。 【调用了谁】：_resolve_target_result、参数校验逻辑。
+    """
 
     result, task = _resolve_target_result(db, thread, arguments)
     existing = db.scalar(select(ReviewComment).where(ReviewComment.result_id == result.id))
@@ -463,7 +561,12 @@ def _normalize_action_arguments(
     action: str,
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
-    """按动作分派参数规范化和业务前置校验。"""
+    """按 action 分派到对应参数规范化器。
+
+    参数：- db：Session；- thread：会话；- action：写动作名；- arguments：原始参数。
+    返回：dict：规范化并绑定目标的参数。
+    【被谁调用】：issue_confirmation。 【调用了谁】：四个 _normalize_* 函数。
+    """
 
     if action == "start_screening":
         return _normalize_start_screening_arguments(db, thread, arguments)
@@ -476,7 +579,12 @@ def _normalize_action_arguments(
     raise AgentConfirmationError("该写操作尚未接入执行器，暂不能确认执行。", 409)
 
 def _describe_action(action: str, arguments: dict[str, Any]) -> tuple[str, str, bool]:
-    """返回确认卡片所需的动作摘要、影响范围和是否可撤销。"""
+    """生成确认卡片的人类可读动作摘要、影响范围和可逆性。
+
+    参数：- action：动作名；- arguments：规范化参数。
+    返回：tuple[summary, impact, reversible]。
+    【被谁调用】：issue_confirmation。 【调用了谁】：字符串格式化、动作分支。
+    """
 
     if action == "start_screening":
         summary = (
@@ -520,16 +628,25 @@ def issue_confirmation(
     plan_id: str | None = None,
     step_id: str | None = None,
 ) -> IssuedConfirmation:
-    """创建 5 分钟有效、单次使用、参数哈希绑定的写操作确认令牌。"""
+    """创建 5 分钟有效、单次使用、参数哈希绑定的写操作确认令牌。
+
+    参数：- db：Session；- thread：会话；- current_user：当前用户；- action：动作；- arguments：
+    原始参数；- plan_id/step_id：可选计划绑定。
+    返回：IssuedConfirmation：原始令牌和确认信息。
+    【被谁调用】：create_confirmation、确认测试。 【调用了谁】：TOOLS_BY_NAME、
+    _ensure_action_role、_normalize_action_arguments、_describe_action、Token/哈希。
+    """
 
     tool = TOOLS_BY_NAME.get(action)
     if tool is None or tool.read_only:
         raise AgentConfirmationError("该动作不是需要人工确认的写操作。", 400)
+    # 只允许已接入执行器和有明确审计链路的写动作进入确认流程。
     if action not in SUPPORTED_WRITE_ACTIONS:
         raise AgentConfirmationError("该写操作尚未接入执行器，暂不能确认执行。", 409)
     _ensure_action_role(action, current_user)
 
     normalized = _normalize_action_arguments(db, thread, action, arguments)
+    # 使用密码学安全随机令牌；数据库只保存 SHA256，不保存 raw_token。
     raw_token = f"CONF-{secrets.token_urlsafe(32)}"
     expires_at = datetime.now(UTC) + timedelta(seconds=CONFIRMATION_TTL_SECONDS)
     token = ConfirmationToken(
@@ -558,7 +675,12 @@ def issue_confirmation(
 
 
 def build_pending_confirmation(issued: IssuedConfirmation) -> PendingConfirmation:
-    """构造返回给 Agent UI 的确认卡片信息。"""
+    """把 IssuedConfirmation 转换为前端 PendingConfirmation 卡片。
+
+    参数：- issued：已签发确认信息。
+    返回：PendingConfirmation：包含原始令牌、参数、影响和过期时间。
+    【被谁调用】：agent.process_agent_message。 【调用了谁】：PendingConfirmation。
+    """
 
     return PendingConfirmation(
         action=issued.action,
@@ -574,7 +696,12 @@ def build_pending_confirmation(issued: IssuedConfirmation) -> PendingConfirmatio
 
 
 def confirmation_public_payload(issued: IssuedConfirmation) -> dict[str, Any]:
-    """构造 SSE / 事件日志载荷，不包含原始确认令牌。"""
+    """构造 SSE/事件日志的确认事件载荷，不包含原始确认令牌。
+
+    参数：- issued：已签发确认信息。
+    返回：dict：仅含 confirmation_id、摘要、影响和计划绑定。
+    【被谁调用】：create_confirmation。 【调用了谁】：issued 字段读取。
+    """
 
     return {
         "confirmation_id": f"CONF-{issued.token.id}",
@@ -600,8 +727,16 @@ def create_confirmation(
     step_id: str | None = None,
     commit: bool = False,
 ) -> IssuedConfirmation:
-    """创建确认令牌，并写入 confirmation_required 事件和审计。"""
+    """创建确认令牌并写入 confirmation_required 事件和审计。
 
+    参数：- db：Session；- thread：会话；- current_user：用户；- action/arguments：动作与参数；
+    - plan_id/step_id：计划绑定；- commit：是否提交。
+    返回：IssuedConfirmation。
+    【被谁调用】：routes.agent、agent.process_agent_message。 【调用了谁】：issue_confirmation、
+    append_agent_event、record_audit_event。
+    """
+
+    # 创建令牌后追加 confirmation_required 事件和审计，SSE 只发送脱敏公开载荷。
     issued = issue_confirmation(
         db,
         thread=thread,
@@ -646,7 +781,14 @@ def _execute_confirmed_action(
     normalized: dict[str, Any],
     current_user: CurrentUser,
 ) -> tuple[int | None, str | None, str, dict[str, Any]]:
-    """在确认令牌校验通过后执行具体写动作，返回任务、消息和响应数据。"""
+    """在令牌校验通过后执行具体写动作并返回结果数据。
+
+    参数：- db：Session；- thread：会话；- action：动作；- normalized：规范参数；
+    - current_user：用户。
+    返回：tuple[task_id, task_code, message, data]。
+    【被谁调用】：execute_confirmation。 【调用了谁】：create_task、resolve_unknown_condition、
+    create_interview_questions、create_review_comment。
+    """
 
     if action == "start_screening":
         task = create_task(db, ScreeningTaskCreate(**normalized), current_user.id)
@@ -718,7 +860,13 @@ def _complete_plan_after_confirmation(
     token: ConfirmationToken,
     message: str,
 ) -> dict[str, Any] | None:
-    """确认执行后把对应计划步骤和计划状态落为完成，并追加恢复事件。"""
+    """确认执行后把对应计划步骤/计划状态落为 completed，并追加恢复事件。
+
+    参数：- db：Session；- thread_id：线程主键；- token：确认令牌；- message：执行摘要。
+    返回：dict | None：更新后的计划快照。
+    【被谁调用】：execute_confirmation。 【调用了谁】：AgentPlan.model_validate、
+    append_agent_event。
+    """
 
     if not token.plan_id:
         return None
@@ -772,7 +920,14 @@ def execute_confirmation(
     arguments: dict[str, Any],
     current_user: CurrentUser,
 ) -> ConfirmationExecuteResponse:
-    """校验一次性确认令牌并执行对应 Agent 写操作。"""
+    """校验确认令牌并原子执行对应写操作，令牌只能成功使用一次。
+
+    参数：- db：Session；- raw_token：原始令牌；- arguments：用户提交确认的参数；
+    - current_user：当前用户。
+    返回：ConfirmationExecuteResponse：写操作结果。
+    【被谁调用】：routes.agent.execute_confirmation_endpoint。 【调用了谁】：_token_hash、
+    ConfirmationToken 查询、权限/过期/哈希校验、_execute_confirmed_action、计划完成和审计。
+    """
 
     token = db.scalar(
         select(ConfirmationToken)
@@ -796,9 +951,11 @@ def execute_confirmation(
         raise AgentConfirmationError("Agent 会话不存在。", 404)
 
     normalized = _normalize_action_arguments(db, thread, token.action, arguments)
+    # 参数哈希必须与签发时一致，防止用户确认期间替换目标或修改副作用参数。
     if _canonical_hash(normalized) != token.arguments_hash:
         raise AgentConfirmationError("确认参数与令牌不一致。", 409)
 
+    # 先标记已使用并 flush，再执行写动作；事务回滚会恢复，成功后令牌不可再次使用。
     token.used_at = datetime.now(UTC)
     db.flush()
 
@@ -892,6 +1049,7 @@ def execute_confirmation(
         },
         commit=False,
     )
+    # 确认执行审计同时记录工具调用、计划绑定和最终成功消息。
     record_audit_event(
         db,
         actor_id=current_user.id,
