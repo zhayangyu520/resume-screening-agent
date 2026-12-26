@@ -1,4 +1,14 @@
-"""招聘 Copilot Agent 的 LangGraph：意图识别、参数抽取、权限校验、工具执行和回答组织。"""
+"""招聘 Copilot 的 LangGraph 主图：意图识别、参数抽取、校验、执行和回答组织。
+
+职责：
+- 串起规则/语义/LLM 三层意图路由、上下文和混合意图保护；
+- 根据分类结果进入单工具、只读多意图 Plan 或有限 ReAct 分支；
+- 执行前做工具白名单、权限、参数和预算校验，执行后统一组织回答；
+- 支持只读瞬态重试、写操作人工确认挂起、计划依赖绑定和事件回调。
+
+上游调用方：Agent API/服务层调用 agent_graph.invoke；Agent 图测试与评测。
+下游依赖：intent_router、executors、planner、plan_validator、react_loop、工具定义和 Schema。
+"""
 
 from __future__ import annotations
 
@@ -40,9 +50,11 @@ from app.core.config import settings
 from app.schemas.agent_plan import AgentMode, AgentPlan, PlanStatus, PlanStepStatus
 from app.schemas.contracts import AgentIntent, ToolResult, ToolStatus
 
+# 单轮 Agent 决策和工具调用的硬预算，防止路由/循环异常导致无限调用。
 MAX_DECISION_STEPS = 8
 MAX_TOOL_CALLS = 12
 
+# 业务编码正则只用于抽取显式引用，不用来猜测模糊用户输入的业务对象。
 JOB_CODE_PATTERN = re.compile(r"JOB-[A-Za-z0-9-]+")
 BATCH_CODE_PATTERN = re.compile(r"BATCH-[A-Za-z0-9-]+")
 TASK_CODE_PATTERN = re.compile(r"TASK-[A-Za-z0-9-]+")
@@ -51,7 +63,13 @@ RESULT_CODE_PATTERN = re.compile(r"RESULT-\d+")
 
 
 class AgentGraphState(TypedDict, total=False):
-    """Agent 单轮请求状态；数据库会话和当前用户只在进程内传递，不进入响应。"""
+    """Agent 单轮请求的 LangGraph 状态。
+
+    职责：承载消息、上下文、意图、工具、参数、结果、计划、事件回调、追踪统计和数据库会话；
+    db/user 只在进程内传递，不进入最终 API 响应。
+    上游调用方：graph 各节点读写，Agent 服务传入初始状态。
+    下游依赖：TypedDict，所有字段可选。
+    """
 
     message: str
     context: dict[str, Any]
@@ -96,7 +114,18 @@ class AgentGraphState(TypedDict, total=False):
 
 
 def _codes(pattern: re.Pattern[str], message: str) -> list[str]:
-    """提取消息中的业务编码并保序去重。"""
+    """从消息中按正则提取业务编码并保序去重。
+
+    参数：
+    - pattern：编码正则；
+    - message：用户消息。
+
+    返回：
+    - list[str]：转为大写后的编码列表。
+
+    【被谁调用】：extract_arguments、意图参数补全。
+    【调用了谁】：pattern.findall、str.upper。
+    """
 
     codes: list[str] = []
     for match in pattern.findall(message):
@@ -125,7 +154,17 @@ _JOB_KEYWORD_STOPWORDS = {"岗位", "职位", "工作", "岗位信息", "职位�
 
 
 def _parse_count_token(token: str) -> int | None:
-    """解析阿拉伯数字或 0~99 的中文数量词，例如“五”“十五”“二十五”。"""
+    """解析阿拉伯数字或 0~99 的中文数量词。
+
+    参数：
+    - token：数量词字符串，例如 5、五、十五、二十五。
+
+    返回：
+    - int | None：合法数量，否则 None。
+
+    【被谁调用】：_extract_limit。
+    【调用了谁】：str.isdigit、split、_CN_DIGITS。
+    """
 
     cleaned = token.strip()
     if cleaned.isdigit():
@@ -145,7 +184,17 @@ def _parse_count_token(token: str) -> int | None:
 
 
 def _extract_limit(message: str) -> int | None:
-    """从“前五名 / 8 套 / 3 条 / limit=3”等表达中提取返回数量。"""
+    """从“前五名/8 套/limit=3”等表达中提取返回数量。
+
+    参数：
+    - message：用户消息。
+
+    返回：
+    - int | None：限制在 1 到 50 的数量，未找到返回 None。
+
+    【被谁调用】：extract_arguments、generate_interview_questions 参数解析。
+    【调用了谁】：re.search、_parse_count_token。
+    """
 
     patterns = (
         rf"前\s*({_CN_COUNT_TOKEN})",
@@ -163,7 +212,17 @@ def _extract_limit(message: str) -> int | None:
 
 
 def _clean_job_keyword(raw: str) -> str | None:
-    """清理岗位搜索关键词前后的口语填充词，只保留业务关键词。"""
+    """清理岗位搜索关键词前后的口语填充词。
+
+    参数：
+    - raw：原始提取文本。
+
+    返回：
+    - str | None：清理后的业务关键词，空值返回 None。
+
+    【被谁调用】：_extract_keyword。
+    【调用了谁】：re.sub、_JOB_KEYWORD_STOPWORDS。
+    """
 
     value = re.sub(r"\s+", " ", raw.strip())
     for _ in range(3):
@@ -187,7 +246,17 @@ def _clean_job_keyword(raw: str) -> str | None:
 
 
 def _extract_keyword(message: str) -> str | None:
-    """从“搜索 Java 岗位”等短语中提取并清理岗位搜索关键词。"""
+    """从“搜索/查找某岗位”类消息中提取岗位关键词。
+
+    参数：
+    - message：用户消息。
+
+    返回：
+    - str | None：清理后的关键词。
+
+    【被谁调用】：extract_arguments。
+    【调用了谁】：_clean_job_keyword、re.search。
+    """
 
     patterns = (
         r"(?:搜索|查找|查|找)(?:一下)?\s*([A-Za-z0-9\u4e00-\u9fff+#._ -]{1,40}?)(?:岗位|职位)",
@@ -203,7 +272,17 @@ def _extract_keyword(message: str) -> str | None:
 
 
 def _extract_rule_id(message: str) -> str | None:
-    """从自然语言中提取待确认规则编号，保留原始大小写。"""
+    """从自然语言中提取硬性规则编号。
+
+    参数：
+    - message：用户消息。
+
+    返回：
+    - str | None：规则编号或 None。
+
+    【被谁调用】：extract_arguments 的 resolve_unknown 分支。
+    【调用了谁】：正则匹配。
+    """
 
     explicit = re.search(
         r"(?:规则|条件|rule_id)\s*[:：]?\s*([A-Za-z0-9][A-Za-z0-9_-]{0,63})",
@@ -225,7 +304,17 @@ def _extract_rule_id(message: str) -> str | None:
 
 
 def _extract_decision(message: str) -> str | None:
-    """从“满足/不满足”等短语提取 unknown 条件确认结论。"""
+    """从用户消息中提取 pass/fail 确认结论。
+
+    参数：
+    - message：用户消息。
+
+    返回：
+    - str | None：pass 或 fail。
+
+    【被谁调用】：extract_arguments 的 resolve_unknown 分支。
+    【调用了谁】：字符串/正则判断。
+    """
 
     lower = message.lower()
     if any(token in message for token in ("不满足", "不符合", "不通过", "未通过")):
@@ -240,7 +329,17 @@ def _extract_decision(message: str) -> str | None:
 
 
 def _extract_reason(message: str) -> str | None:
-    """提取“原因：/理由：/依据：”后的说明文本。"""
+    """提取人工确认或审核原因文本。
+
+    参数：
+    - message：用户消息。
+
+    返回：
+    - str | None：清理后的原因，最大长度由 Schema 约束。
+
+    【被谁调用】：extract_arguments 的 resolve_unknown 分支。
+    【调用了谁】：字符串清理和正则。
+    """
 
     match = re.search(
         r"(?:原因|理由|依据|reason)\s*[:：]\s*(.+)$",
@@ -254,7 +353,17 @@ def _extract_reason(message: str) -> str | None:
 
 
 def _extract_comment_text(message: str) -> str | None:
-    """提取用户明确提供的评语草稿正文，避免把整段对话当作评语。"""
+    """提取生成评语草稿时用户给出的评语正文。
+
+    参数：
+    - message：用户消息。
+
+    返回：
+    - str | None：评语文本或 None。
+
+    【被谁调用】：extract_arguments 的 generate_comment_draft 分支。
+    【调用了谁】：字符串/正则清理。
+    """
 
     match = re.search(
         r"(?:评语|评语草稿|评语内容|draft_text)\s*[:：]\s*(.+)$",
@@ -292,11 +401,35 @@ def _intent_scores(
     lower: str,
     context: dict[str, Any],
 ) -> dict[AgentIntent, int]:
-    """按业务证据给各意图累计分数，避免规则顺序改变造成误判。"""
+    """计算规则层各意图的匹配分数。
+
+    参数：
+    - message：清洗后的消息；
+    - lower：小写消息；
+    - context：业务上下文。
+
+    返回：
+    - dict[AgentIntent, int]：各意图规则分数。
+
+    【被谁调用】：classify_intent。
+    【调用了谁】：关键词匹配、上下文加分、内部 add。
+    """
 
     scores: dict[AgentIntent, int] = {intent: 0 for intent in INTENT_TOOL_MAP}
 
     def add(intent: AgentIntent, points: int) -> None:
+        """给指定意图累加规则分数并封顶。
+
+        参数：
+        - intent：意图；
+        - points：本次加分。
+
+        返回：
+        - None；直接更新 scores。
+
+        【被谁调用】：_intent_scores 内部匹配函数。
+        【调用了谁】：dict 读写和 max。
+        """
         scores[intent] += points
 
     upper = message.upper()
@@ -469,7 +602,17 @@ def _intent_scores(
 
 
 def classify_intent(state: AgentGraphState) -> dict[str, Any]:
-    """三层意图路由 + 否定清洗 + 多轮历史 + 混合意图保护。"""
+    """执行规则优先、上下文/历史/语义/LLM 兜底的意图分类。
+
+    参数：
+    - state：包含 message/context/history/llm_router 的图状态。
+
+    返回：
+    - dict：intent、mode、detected_intents、route source、分数、追踪和版本信息。
+
+    【被谁调用】：build_agent_graph 的 classify_intent 节点。
+    【调用了谁】：_intent_scores、strip_negated_clauses、infer_intent_*、semantic_route、route_with_llm。
+    """
 
     started = perf_counter()
     message = str(state.get("message") or "").strip()
@@ -477,6 +620,7 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
     conversation_history = state.get("conversation_history") or []
     rule_message = strip_negated_clauses(message)
     scores = _intent_scores(rule_message or message, (rule_message or message).lower(), context)
+    # 规则分数先作为主路径；强意图差距、连接词和写意图共同判断是否进入多意图规划。
     best_intent = max(scores, key=lambda intent: scores[intent])
     best_score = scores[best_intent]
     strong_intents = sorted(
@@ -497,6 +641,7 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
     plan_intents = parse_intents(intent.value for _, intent in strong_intents)
     plan_connected = len(plan_intents) >= 2 and any(marker in message for marker in plan_markers)
     has_write_intent = any(intent in WRITE_INTENTS for intent in plan_intents)
+    # 多意图 Plan 同时受功能开关、步骤上限、意图可编排性和写开关保护。
     plan_candidate = (
         settings.agent_multi_intent_plan_enabled
         and plan_connected
@@ -515,6 +660,7 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
         and has_write_intent
         and not plan_candidate
     )
+    # 开放式分析只在 ReAct 开关开启、无写意图且有具体业务对象时进入。
     react_mode = (
         settings.agent_react_enabled
         and not has_write_intent
@@ -533,6 +679,7 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
         "下一步",
         "接着",
     }
+    # 分类结果的 mode 决定 StateGraph 的下一节点；单意图仍继续走规则/语义/LLM。
     if react_mode:
         decision = IntentDecision(intent=AgentIntent.UNKNOWN, source="react_candidate")
     elif is_mixed:
@@ -613,7 +760,17 @@ def classify_intent(state: AgentGraphState) -> dict[str, Any]:
 
 
 def extract_arguments(state: AgentGraphState) -> dict[str, Any]:
-    """从当前消息和线程上下文中抽取工具参数。"""
+    """按工具名把消息和上下文字段抽取为参数。
+
+    参数：
+    - state：包含 message/context/intent/tool_name 的图状态。
+
+    返回：
+    - dict：arguments 和递增后的 step_count。
+
+    【被谁调用】：单意图节点和 Plan 的 extract_for_tool。
+    【调用了谁】：_codes、_extract_limit、_extract_keyword、_extract_rule_id、_extract_decision 等。
+    """
 
     tool_name = state.get("tool_name")
     message = str(state.get("message") or "")
@@ -723,7 +880,17 @@ def extract_arguments(state: AgentGraphState) -> dict[str, Any]:
 
 
 def validate_arguments(state: AgentGraphState) -> dict[str, Any]:
-    """校验工具是否存在、必填参数、权限和循环预算。"""
+    """校验工具白名单、预算、必填参数和 audit 工具角色。
+
+    参数：
+    - state：包含 tool_name、arguments、user 的图状态。
+
+    返回：
+    - dict：validation_error 为 None 或安全错误消息。
+
+    【被谁调用】：build_agent_graph 的 validate_arguments 节点和 ReAct 参数校验回调。
+    【调用了谁】：TOOLS_BY_NAME、参数 Schema、角色判断、MAX_* 常量。
+    """
 
     tool_name = state.get("tool_name")
     if not tool_name:
@@ -734,6 +901,7 @@ def validate_arguments(state: AgentGraphState) -> dict[str, Any]:
         return {"validation_error": f"未知工具：{tool_name}"}
 
     step_count = int(state.get("step_count") or 0)
+    # 参数校验前先检查步数和工具调用预算，超限不再执行任何业务服务。
     if step_count > MAX_DECISION_STEPS:
         return {"validation_error": "Agent 决策步数超过上限，请缩小问题范围。"}
 
@@ -747,6 +915,7 @@ def validate_arguments(state: AgentGraphState) -> dict[str, Any]:
     if missing:
         return {"validation_error": f"缺少必要参数：{', '.join(missing)}。"}
 
+    # 审计工具权限必须在执行前检查，防止模型通过工具名绕过路由权限。
     if tool_name == "get_audit_log":
         user = state.get("user")
         role = getattr(user, "role", None)
@@ -758,7 +927,17 @@ def validate_arguments(state: AgentGraphState) -> dict[str, Any]:
 
 
 def _exhausted_transient_message(retry_count: int) -> str:
-    """生成瞬态故障最终失败提示，明确重试次数与无副作用。"""
+    """生成只读工具瞬态故障最终失败提示。
+
+    参数：
+    - retry_count：已自动重试次数。
+
+    返回：
+    - str：说明是否重试及“未修改任何数据”的安全提示。
+
+    【被谁调用】：execute_tool 的重试耗尽分支。
+    【调用了谁】：f-string。
+    """
 
     if retry_count > 0:
         return (
@@ -769,7 +948,17 @@ def _exhausted_transient_message(retry_count: int) -> str:
 
 
 def execute_tool(state: AgentGraphState) -> dict[str, Any]:
-    """执行只读工具并按瞬态故障策略有限重试；写工具仍需人工确认。"""
+    """执行单个只读工具，并对瞬态异常做有限自动重试。
+
+    参数：
+    - state：包含 tool_name、arguments、user、计数和回调的图状态。
+
+    返回：
+    - dict：tool_result、tool_duration_ms、tool_call_count、invocation_id 等执行结果。
+
+    【被谁调用】：build_agent_graph 的 execute_tool 节点、Plan/ReAct 执行回调。
+    【调用了谁】：execute_read_tool、is_retryable_result、classify_tool_exception、回调。
+    """
 
     tool_name = state.get("tool_name")
     if not tool_name:
@@ -782,6 +971,14 @@ def execute_tool(state: AgentGraphState) -> dict[str, Any]:
     on_complete = state.get("on_tool_complete")
 
     def start_attempt() -> int | None:
+        """在工具开始执行前触发 on_tool_start 回调并生成调用编号。
+
+        参数：无；读取外层 state/counters。
+        返回：dict | None：事件基础信息。
+
+        【被谁调用】：execute_tool。
+        【调用了谁】：time、回调函数。
+        """
         if callable(on_start):
             return on_start(tool_name, arguments)
         return None
@@ -791,6 +988,19 @@ def execute_tool(state: AgentGraphState) -> dict[str, Any]:
         result: ToolResult,
         duration_ms: int,
     ) -> None:
+        """记录一次工具尝试的完成事件和耗时。
+
+        参数：
+        - invocation_id：调用编号；
+        - result：ToolResult；
+        - duration_ms：耗时。
+
+        返回：
+        - None；触发 on_tool_complete 回调。
+
+        【被谁调用】：execute_tool 的每次尝试。
+        【调用了谁】：回调函数。
+        """
         if invocation_id is not None and callable(on_complete):
             on_complete(invocation_id, result, duration_ms)
 
@@ -799,6 +1009,19 @@ def execute_tool(state: AgentGraphState) -> dict[str, Any]:
         duration_ms: int,
         invocation_id: int | None,
     ) -> dict[str, Any]:
+        """把最终 ToolResult 包装成图状态更新。
+
+        参数：
+        - result：最终工具结果；
+        - duration_ms：总耗时；
+        - invocation_id：调用编号。
+
+        返回：
+        - dict：tool_result 和耗时字段。
+
+        【被谁调用】：execute_tool 返回路径。
+        【调用了谁】：model_dump。
+        """
         return {
             "tool_result": result.model_dump(mode="json"),
             "tool_call_count": current_tool_call_count,
@@ -852,6 +1075,7 @@ def execute_tool(state: AgentGraphState) -> dict[str, Any]:
     retries_done = 0
     total_duration_ms = 0
     attempt_invocation_id: int | None = None
+    # 只读工具最多做有限次瞬态重试；写工具和权限错误不在该循环内自动重试。
     attempt_result: ToolResult | None = None
 
     while True:
@@ -923,7 +1147,18 @@ def execute_tool(state: AgentGraphState) -> dict[str, Any]:
 
 
 def _format_number(value: Any, digits: int = 1) -> str:
-    """格式化分数或进度，避免回答中出现 None。"""
+    """把数值格式化为固定小数位字符串。
+
+    参数：
+    - value：数值或 None；
+    - digits：小数位。
+
+    返回：
+    - str：格式化结果或 "-"。
+
+    【被谁调用】：_compose_success_answer。
+    【调用了谁】：f-string。
+    """
 
     try:
         return f"{float(value):.{digits}f}"
@@ -932,7 +1167,18 @@ def _format_number(value: Any, digits: int = 1) -> str:
 
 
 def _compose_success_answer(tool_name: str, result: ToolResult) -> str:
-    """把结构化 ToolResult 转成可读的中文回答，不暴露完整敏感数据。"""
+    """把成功工具结果压缩为面向用户的回答摘要。
+
+    参数：
+    - tool_name：工具名；
+    - result：成功的 ToolResult。
+
+    返回：
+    - str：中文回答文本。
+
+    【被谁调用】：compose_answer、execute_plan_node。
+    【调用了谁】：_format_number、result.data 字段读取。
+    """
 
     data: dict[str, Any] = result.data if isinstance(result.data, dict) else {}
     if tool_name == "get_task_status":
@@ -1010,7 +1256,18 @@ def _compose_success_answer(tool_name: str, result: ToolResult) -> str:
 
 
 def _lookup_step_path(root: Any, path: str) -> Any:
-    """按简单 JSON 路径读取步骤结果，例如 items[0].candidate_code。"""
+    """按 `$steps.sN...` 路径从已执行步骤结果中读取值。
+
+    参数：
+    - root：step_results 根字典；
+    - path：点号/下标路径。
+
+    返回：
+    - Any：查到的值，缺失返回 None。
+
+    【被谁调用】：_resolve_plan_value。
+    【调用了谁】：路径分割、dict/list 索引。
+    """
 
     current = root
     for token in path.split("."):
@@ -1037,7 +1294,17 @@ def _lookup_step_path(root: Any, path: str) -> Any:
 
 
 def _has_unresolved_plan_value(value: Any) -> bool:
-    """检查绑定路径是否未解析成功，避免把 None 或占位符传给工具。"""
+    """判断参数中是否仍存在未解析的 `$steps.*` 引用。
+
+    参数：
+    - value：任意参数值，可能是列表/字典。
+
+    返回：
+    - bool：仍含未解析引用时返回 True。
+
+    【被谁调用】：_resolve_plan_value。
+    【调用了谁】：递归遍历、字符串前缀判断。
+    """
 
     if value is None:
         return True
@@ -1051,7 +1318,18 @@ def _has_unresolved_plan_value(value: Any) -> bool:
 
 
 def _resolve_plan_value(value: Any, step_results: dict[str, Any]) -> Any:
-    """递归解析 $steps.s1.items[0].candidate_code 形式的计划参数。"""
+    """递归解析计划参数中的 `$steps.*` 动态引用。
+
+    参数：
+    - value：计划参数值；
+    - step_results：已完成步骤的结果字典。
+
+    返回：
+    - Any：替换引用后的参数值。
+
+    【被谁调用】：execute_plan_node。
+    【调用了谁】：_lookup_step_path、_has_unresolved_plan_value、递归 list/dict。
+    """
 
     if isinstance(value, str) and value.startswith("$steps."):
         parts = value.split(".", 2)
@@ -1068,7 +1346,19 @@ def _resolve_plan_value(value: Any, step_results: dict[str, Any]) -> Any:
 
 
 def _emit_plan_event(state: AgentGraphState, event_type: str, payload: dict[str, Any]) -> None:
-    """调用服务层事件回调；图单元测试没有回调时保持无副作用。"""
+    """调用服务层 on_plan_event 回调，测试无回调时保持无副作用。
+
+    参数：
+    - state：图状态；
+    - event_type：事件类型；
+    - payload：事件内容。
+
+    返回：
+    - None。
+
+    【被谁调用】：build_plan_node、execute_plan_node、ReAct。
+    【调用了谁】：state["on_plan_event"]。
+    """
 
     callback = state.get("on_plan_event")
     if callable(callback):
@@ -1076,13 +1366,25 @@ def _emit_plan_event(state: AgentGraphState, event_type: str, payload: dict[str,
 
 
 def build_plan_node(state: AgentGraphState) -> dict[str, Any]:
-    """把多意图识别结果转换为只读计划并进行校验。"""
+    """把多意图识别结果转换为计划并执行统一校验。
+
+    参数：
+    - state：包含 message/context/detected_intents/user 的状态。
+
+    返回：
+    - dict：plan、plan_status、stop_reason 和 answer。
+
+    【被谁调用】：build_agent_graph 的 build_plan 节点。
+    【调用了谁】：parse_intents、build_plan、validate_plan、_emit_plan_event、
+    内部 extract_for_tool。
+    """
 
     message = str(state.get("message") or "")
     context = state.get("context") or {}
     ambiguous_task_codes = [
         str(code) for code in (context.get("ambiguous_task_codes") or []) if str(code).strip()
     ]
+    # 上下文存在多个候选任务时要求用户明确选择，不猜测指代对象。
     if ambiguous_task_codes:
         options = "、".join(ambiguous_task_codes[:5])
         return {
@@ -1094,6 +1396,17 @@ def build_plan_node(state: AgentGraphState) -> dict[str, Any]:
     intents = parse_intents(state.get("detected_intents") or [])
 
     def extract_for_tool(tool_name: str) -> dict[str, Any]:
+        """为 Planned 工具复用单工具参数提取逻辑。
+
+        参数：
+        - tool_name：计划中的工具名。
+
+        返回：
+        - dict：该工具的基础参数。
+
+        【被谁调用】：build_plan。
+        【调用了谁】：extract_arguments。
+        """
         args_state = cast(
             AgentGraphState,
             {
@@ -1159,7 +1472,17 @@ def build_plan_node(state: AgentGraphState) -> dict[str, Any]:
 
 
 def execute_plan_node(state: AgentGraphState) -> dict[str, Any]:
-    """串行执行只读计划步骤，保存步骤结果和安全回答摘要。"""
+    """串行执行计划步骤、解析依赖绑定并在写步骤前挂起确认。
+
+    参数：
+    - state：包含 plan、step_results、计数和回调的状态。
+
+    返回：
+    - dict：更新后的 plan、plan_status、step_results、证据、回答行和 pending_plan_step。
+
+    【被谁调用】：build_agent_graph 的 execute_plan 节点。
+    【调用了谁】：AgentPlan.model_validate、_resolve_plan_value、validate_arguments、execute_tool、_emit_plan_event。
+    """
 
     raw_plan = state.get("plan")
     if not isinstance(raw_plan, dict):
@@ -1176,6 +1499,7 @@ def execute_plan_node(state: AgentGraphState) -> dict[str, Any]:
     for index, step in enumerate(plan.steps, start=1):
         if step.status in {PlanStepStatus.SKIPPED, PlanStepStatus.SUCCESS}:
             continue
+        # 执行前把 $steps.* 引用替换为上游步骤真实数据，保证依赖绑定不是字符串占位。
         resolved_arguments = _resolve_plan_value(step.arguments, step_results)
         step.arguments = resolved_arguments
         step.status = PlanStepStatus.RUNNING
@@ -1249,6 +1573,7 @@ def execute_plan_node(state: AgentGraphState) -> dict[str, Any]:
             break
 
         tool = TOOLS_BY_NAME.get(step.tool_name)
+        # 写步骤到达时立即挂起，不执行工具；由确认令牌流程在人工确认后继续。
         if tool is not None and not tool.read_only:
             step.status = PlanStepStatus.WAITING_CONFIRMATION
             plan.status = PlanStatus.WAITING_CONFIRMATION
@@ -1388,7 +1713,17 @@ def execute_plan_node(state: AgentGraphState) -> dict[str, Any]:
 
 
 def compose_plan_answer_node(state: AgentGraphState) -> dict[str, Any]:
-    """把计划步骤状态汇总为用户可读回答。"""
+    """把计划步骤状态汇总为最终回答和确认交接字段。
+
+    参数：
+    - state：包含 plan、plan_answer_lines、pending_plan_step 的状态。
+
+    返回：
+    - dict：answer、mode、plan、plan_status、证据和确认参数。
+
+    【被谁调用】：build_agent_graph 的 compose_plan_answer 节点。
+    【调用了谁】：AgentPlan.model_validate、步骤摘要拼接。
+    """
 
     raw_plan = state.get("plan")
     if not isinstance(raw_plan, dict):
@@ -1406,6 +1741,7 @@ def compose_plan_answer_node(state: AgentGraphState) -> dict[str, Any]:
         }
     plan = AgentPlan.model_validate(raw_plan)
     lines = list(state.get("plan_answer_lines") or [])
+    # 计划回答必须明确“需要确认且当前未修改数据”，并交给 API 层生成确认令牌。
     if plan.status == PlanStatus.WAITING_CONFIRMATION:
         pending = state.get("pending_plan_step") or {}
         tool_name = str(pending.get("tool_name") or "")
@@ -1451,7 +1787,17 @@ def compose_plan_answer_node(state: AgentGraphState) -> dict[str, Any]:
 
 
 def run_react_node(state: AgentGraphState) -> dict[str, Any]:
-    """图节点包装：复用现有工具执行器运行有限 ReAct 只读分析。"""
+    """运行有限 ReAct 只读分析节点，并复用单工具执行/校验函数。
+
+    参数：
+    - state：图状态。
+
+    返回：
+    - dict：run_react_analysis 返回的 answer/plan/plan_status 等。
+
+    【被谁调用】：build_agent_graph 的 run_react 节点。
+    【调用了谁】：run_react_analysis、execute_tool、validate_arguments。
+    """
 
     return run_react_analysis(
         cast(dict[str, Any], state),
@@ -1465,7 +1811,17 @@ def run_react_node(state: AgentGraphState) -> dict[str, Any]:
 
 
 def _route_after_classify(state: AgentGraphState) -> str:
-    """根据分类结果选择单意图、只读计划或有限 ReAct 路径。"""
+    """根据 classify_intent 设置的 mode 选择下一节点。
+
+    参数：
+    - state：包含 mode 的图状态。
+
+    返回：
+    - str：plan、react 或 single。
+
+    【被谁调用】：StateGraph 条件边。
+    【调用了谁】：AgentMode、state.get。
+    """
 
     if state.get("mode") == AgentMode.PLAN.value:
         return "plan"
@@ -1475,7 +1831,17 @@ def _route_after_classify(state: AgentGraphState) -> str:
 
 
 def compose_answer(state: AgentGraphState) -> dict[str, Any]:
-    """根据工具结果生成面向用户的回答。"""
+    """根据单工具执行结果组织最终回答。
+
+    参数：
+    - state：包含 intent、tool_name、tool_result、routing_source 的状态。
+
+    返回：
+    - dict：answer、evidence_ids、requires_confirmation。
+
+    【被谁调用】：build_agent_graph 的 compose_answer 节点。
+    【调用了谁】：ToolResult.model_validate、_compose_success_answer。
+    """
 
     intent_value = state.get("intent", AgentIntent.UNKNOWN.value)
     tool_name = state.get("tool_name")
@@ -1504,6 +1870,7 @@ def compose_answer(state: AgentGraphState) -> dict[str, Any]:
         }
 
     result = ToolResult.model_validate(tool_result_data)
+    # 单工具写操作只返回确认提示和确认字段，绝不在 compose_answer 中执行副作用。
     if result.requires_human_confirmation:
         answer = (
             f"工具 {tool_name} 属于写操作，需要人工明确确认后才会执行；"
@@ -1526,7 +1893,14 @@ def compose_answer(state: AgentGraphState) -> dict[str, Any]:
 
 
 def build_agent_graph():
-    """构建并编译 Agent 主图，保持固定节点顺序和可解释的边界。"""
+    """构建并编译带条件分支的 Agent StateGraph。
+
+    参数：无。
+    返回：CompiledStateGraph：可直接 invoke 的 Agent 图。
+
+    【被谁调用】：模块导入时创建 agent_graph。
+    【调用了谁】：StateGraph、add_node、add_edge、add_conditional_edges、compile。
+    """
 
     graph = StateGraph(AgentGraphState)
     graph.add_node("classify_intent", classify_intent)
@@ -1539,6 +1913,7 @@ def build_agent_graph():
     graph.add_node("run_react", run_react_node)
     graph.add_node("compose_answer", compose_answer)
     graph.add_edge(START, "classify_intent")
+    # 分类节点按 mode 条件路由到单工具、Plan 或有限 ReAct；后两条路径共享只读工具执行器。
     graph.add_conditional_edges(
         "classify_intent",
         _route_after_classify,
