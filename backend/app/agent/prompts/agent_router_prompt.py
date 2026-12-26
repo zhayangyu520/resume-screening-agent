@@ -1,4 +1,9 @@
-"""Agent 意图路由 Prompt 的版本化定义。"""
+"""Agent 意图路由 Prompt 的版本化定义。
+
+职责：定义 Agent 三层意图路由 Prompt 常量和版本。
+上游调用方：Prompt catalog 与 intent_router。
+下游依赖：registry.PromptSpec。
+"""
 
 from app.agent.prompts.registry import PromptSpec
 

@@ -1,4 +1,9 @@
-"""有限 ReAct 只读分析 Prompt 的版本化定义。"""
+"""有限 ReAct 只读分析 Prompt 的版本化定义。
+
+职责：定义有限 ReAct 决策 Prompt 常量和版本。
+上游调用方：Prompt catalog 与 react_loop。
+下游依赖：registry.PromptSpec。
+"""
 
 from app.agent.prompts.registry import PromptSpec
 
