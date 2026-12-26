@@ -1,4 +1,8 @@
-"""DOCX 解析适配器：使用 python-docx 提取段落和表格。"""
+"""DOCX 解析适配器：按文档顺序提取段落和表格。
+
+职责：使用 python-docx 读取段落、标题和表格，保留顺序并输出 ParsedDocument。
+上游调用方：parsing.factory。下游依赖：python-docx、base 文本块工具。
+"""
 
 from __future__ import annotations
 
@@ -18,7 +22,11 @@ from .base import DocumentAdapter, DocumentParseError, append_block, normalize_t
 
 
 def _iter_document_blocks(document):
-    """按正文顺序遍历段落和表格。"""
+    """按正文顺序遍历 DOCX 段落和表格。
+
+    参数：- document：python-docx Document。返回：块迭代器。
+    【被谁调用】：DocxDocumentAdapter.parse。 【调用了谁】：document.paragraphs/tables。
+    """
 
     for child in document.element.body.iterchildren():
         if isinstance(child, CT_P):
@@ -28,11 +36,22 @@ def _iter_document_blocks(document):
 
 
 class DocxDocumentAdapter(DocumentAdapter):
-    """DOCX 文档解析适配器。"""
+    """DOCX 文档解析适配器。
+
+    职责：校验 DOCX、读取文档结构并输出 ParsedDocument。
+    上游调用方：parsing.factory。下游依赖：python-docx、base 工具。
+    """
 
     mime_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
     def parse(self, file_name: str, content: bytes, *, document_id: str) -> ParsedDocument:
+        """解析 DOCX 字节并输出段落/表格块。
+
+        参数：- file_name：安全文件名；- content：DOCX 字节；- document_id：稳定编号。返回：
+        ParsedDocument。
+        【被谁调用】：parse_document。 【调用了谁】：python-docx、_iter_document_blocks、
+        append_block。
+        """
         try:
             document = DocxDocument(BytesIO(content))
         except (PackageNotFoundError, BadZipFile, KeyError, ValueError) as exc:
