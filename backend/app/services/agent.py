@@ -1,4 +1,10 @@
-"""Agent 会话服务：持久化线程、消息、工具轨迹、确认令牌和事件日志。"""
+"""Agent 会话服务：持久化线程、消息、工具轨迹、确认令牌和事件日志。
+
+职责：为每个用户维护 AgentThread，合并消息/请求/历史上下文，调用 LangGraph，保存工具调用、
+计划事件、确认令牌和助手回答。
+上游调用方：routes.agent、Agent 会话测试和前端抽屉恢复接口。
+下游依赖：agent_graph、Agent 模型、确认服务、事件服务、entity_resolver、审计和合同 Schema。
+"""
 
 from __future__ import annotations
 
@@ -57,21 +63,45 @@ RESULT_CODE_PATTERN = re.compile(r"RESULT-\d+")
 
 
 class AgentServiceError(Exception):
-    """Agent 会话业务异常，携带 HTTP 状态码。"""
+    """Agent 会话业务异常，携带 HTTP 状态码。
+
+    职责：统一表达线程不存在、归属不匹配和会话处理错误。
+    上游调用方：agent 服务内部；routes.agent 捕获转换。
+    下游依赖：Exception，仅保存 message/status_code。
+    """
 
     def __init__(self, message: str, status_code: int = 400) -> None:
+        """创建 Agent 会话异常。
+
+        参数：- message：安全错误消息；- status_code：HTTP 状态码。
+        返回：None。
+        【被谁调用】：agent 服务校验失败分支。【调用了谁】：Exception.__init__。
+        """
         super().__init__(message)
         self.message = message
         self.status_code = status_code
 
 
 def _first_code(pattern: re.Pattern[str], text: str) -> str | None:
+    """从文本提取第一个匹配业务编码并转大写。
+
+    参数：- pattern：编码正则；- text：用户消息。
+    返回：str | None：编码或 None。
+    【被谁调用】：_merge_context、_ambiguous_history_task_codes。【调用了谁】：pattern.search、
+    upper。
+    """
     match = pattern.search(text)
     return match.group(0).upper() if match else None
 
 
 def create_agent_thread(db: Session, user_id: int) -> AgentThread:
-    """为当前用户创建一个新的持久化 Agent 会话。"""
+    """为当前用户创建新的持久化 Agent 线程。
+
+    参数：- db：数据库 Session；- user_id：线程所属用户。
+    返回：AgentThread：已创建的线程。
+    【被谁调用】：routes.agent.create_thread。【调用了谁】：AgentThread、
+    Session.add/commit/refresh。
+    """
 
     thread = AgentThread(
         thread_code=f"THREAD-{uuid4().hex[:12].upper()}",
@@ -85,7 +115,14 @@ def create_agent_thread(db: Session, user_id: int) -> AgentThread:
 
 
 def get_owned_agent_thread(db: Session, thread_code: str, user_id: int) -> AgentThread:
-    """按业务编码和用户归属查询线程；不向其他用户泄露线程是否存在。"""
+    """按业务编号和用户归属读取线程，防止跨用户访问。
+
+    参数：- db：数据库 Session；- thread_code：THREAD 业务编号；- user_id：当前用户。
+    返回：AgentThread：归属于当前用户的线程。
+    【被谁调用】：routes.agent、process_agent_message、get_agent_thread_detail。【调用了谁】：
+    Session.scalar、
+    select、AgentServiceError。
+    """
 
     thread = db.scalar(
         select(AgentThread).where(
@@ -99,7 +136,12 @@ def get_owned_agent_thread(db: Session, thread_code: str, user_id: int) -> Agent
 
 
 def _result_primary_key(code: str | None) -> int | None:
-    """把 RESULT-xx 业务编码解析为数据库主键，非法值返回 None 交给后续校验。"""
+    """把 RESULT-xx 业务编号解析为正整数主键。
+
+    参数：- code：RESULT 业务编号或 None。
+    返回：int | None：合法结果主键，否则 None。
+    【被谁调用】：_merge_context。【调用了谁】：字符串分割、int。
+    """
 
     if not code or not code.upper().startswith("RESULT-"):
         return None
@@ -115,8 +157,15 @@ def _merge_context(
     thread: AgentThread,
     payload: AgentMessageRequest,
 ) -> dict[str, Any]:
-    """合并消息、请求上下文和线程历史上下文，并把持久化字段写回线程。"""
+    """合并消息、请求上下文和历史线程上下文，并解析自然语言对象引用。
 
+    参数：- db：数据库 Session；- thread：当前 AgentThread；- payload：当前消息与上下文。
+    返回：dict：最终传给图的 context 字段。
+    【被谁调用】：process_agent_message。【调用了谁】：_first_code、_result_primary_key、
+    resolve_entity_reference、Session 查询。
+    """
+
+    # 同时解析消息、请求和线程历史上下文；消息显式业务编码优先级最高。
     message = payload.message
     request_context = payload.context
 
@@ -174,6 +223,7 @@ def _merge_context(
         )
         if thread_result is not None:
             resolver_result_code = f"RESULT-{thread_result.id}"
+    # 让自然语言解析器处理“今天第一个任务/这个任务第一名”等相对引用。
     resolution = resolve_entity_reference(
         db,
         message,
@@ -241,7 +291,13 @@ def _ambiguous_history_task_codes(
     payload: AgentMessageRequest,
     conversation_history: list[dict[str, Any]],
 ) -> list[str]:
-    """当前句只说“那个任务”且历史出现多个任务时，拒绝擅自沿用首个任务。"""
+    """检测“那个任务”等模糊指代在历史中出现多个任务的情况。
+
+    参数：- db：数据库 Session；- payload：当前消息请求；- conversation_history：最近历史。
+    返回：list[str]：存在歧义的 TASK 编号列表。
+    【被谁调用】：process_agent_message。【调用了谁】：TASK_CODE_PATTERN、历史内容扫描、
+    Session.scalars。
+    """
 
     message = payload.message
     if payload.context.task_id or _first_code(TASK_CODE_PATTERN, message):
@@ -274,7 +330,14 @@ def _mark_confirmation_unavailable(
     graph_result: dict[str, Any],
     message: str,
 ) -> None:
-    """写意图无法生成确认令牌时，把工具轨迹和 SSE 事件标记为失败。"""
+    """当写操作无法生成确认令牌时，把工具轨迹和 SSE 事件标记为失败。
+
+    参数：- db：数据库 Session；- thread_id：线程主键；- graph_result：图执行结果；- message：
+    安全原因。
+    返回：None；更新 ToolInvocation 并追加 tool_failed 事件。
+    【被谁调用】：process_agent_message 的确认失败分支。【调用了谁】：Session.get、
+    append_agent_event。
+    """
 
     invocation_id = graph_result.get("tool_invocation_id")
     if isinstance(invocation_id, int):
@@ -316,7 +379,14 @@ def process_agent_message(
     payload: AgentMessageRequest,
     current_user: CurrentUser,
 ) -> AgentMessageResponse:
-    """处理一轮 Agent 对话：意图、工具、确认令牌、事件和消息落库。"""
+    """处理一轮 Agent 对话并持久化工具、计划和确认流程。
+
+    参数：- db：数据库 Session；- thread_code：线程业务编号；- payload：用户消息和上下文；
+    - current_user：当前用户。
+    返回：AgentMessageResponse：助手回答、意图、工具、计划和待确认信息。
+    【被谁调用】：routes.agent.send_message。【调用了谁】：agent_graph.invoke、_merge_context、
+    _ambiguous_history_task_codes、create_confirmation、append_agent_event、record_audit_event。
+    """
 
     thread = get_owned_agent_thread(db, thread_code, current_user.id)
     history_rows = list(
@@ -324,6 +394,7 @@ def process_agent_message(
             select(AgentMessage)
             .where(AgentMessage.thread_id == thread.id)
             .order_by(AgentMessage.id.desc())
+        # 历史只取最近 6 轮，既给模型有限上下文，也避免长会话拖慢路由。
             .limit(6)
         )
     )
@@ -337,6 +408,7 @@ def process_agent_message(
         for row in reversed(history_rows)
     ]
     context = _merge_context(db, thread, payload)
+    # 若历史里出现多个任务而当前只说“那个任务”，先标记歧义，不擅自选择。
     ambiguous_task_codes = _ambiguous_history_task_codes(
         db,
         payload=payload,
@@ -350,7 +422,14 @@ def process_agent_message(
     db.flush()
 
     def on_tool_start(tool_name: str, arguments: dict[str, Any]) -> int:
-        """执行前写入 running 工具调用和 tool_started 事件。"""
+        """工具执行前写入 running ToolInvocation 和 tool_started 事件。
+
+        参数：- tool_name：工具名；- arguments：原始参数。
+        返回：int：本轮工具调用主键 ID。
+        【被谁调用】：agent_graph 工具节点回调。【调用了谁】：mask_arguments、ToolInvocation、
+        append_agent_event、
+        Session.commit。
+        """
 
         masked_args = mask_arguments(arguments)
         invocation = ToolInvocation(
@@ -377,7 +456,13 @@ def process_agent_message(
         return invocation.id
 
     def on_tool_complete(invocation_id: int, result: ToolResult, duration_ms: int) -> None:
-        """执行后更新工具调用，写入完成/失败事件和审计。"""
+        """工具执行后更新轨迹、写入完成/失败事件和审计。
+
+        参数：- invocation_id：工具调用主键；- result：ToolResult；- duration_ms：耗时毫秒。
+        返回：None。
+        【被谁调用】：agent_graph 工具节点回调。【调用了谁】：mask_tool_result、append_agent_event、
+        record_audit_event、Session.commit。
+        """
 
         invocation = db.get(ToolInvocation, invocation_id)
         if invocation is None:
@@ -442,10 +527,17 @@ def process_agent_message(
         db.commit()
 
     def on_plan_event(event_type: str, payload: dict[str, Any]) -> None:
-        """将计划/步骤事件追加到同一线程时间线，供前端和 SSE 展示。"""
+        """把图层的计划事件追加到当前线程事件时间线。
+
+        参数：- event_type：事件名；- payload：事件内容。
+        返回：None。
+        【被谁调用】：agent_graph 的 Plan/ReAct 回调。【调用了谁】：
+        append_agent_event(commit=False)。
+        """
 
         append_agent_event(db, thread.id, event_type, payload, commit=False)
 
+    # 图执行期间通过回调同步持久化工具调用、计划事件和 SSE 事件。
     graph_result = agent_graph.invoke(
         {
             "message": payload.message,
@@ -501,6 +593,7 @@ def process_agent_message(
             )
             _mark_confirmation_unavailable(db, thread.id, graph_result, answer)
         else:
+            # 写操作仅生成短时一次性确认令牌，不直接执行；路由返回卡片的参数和影响说明。
             try:
                 issued = create_confirmation(
                     db,
@@ -529,6 +622,7 @@ def process_agent_message(
                     )
                 _mark_confirmation_unavailable(db, thread.id, graph_result, answer)
 
+    # 无论成功、澄清还是等待确认，都把本轮助手回答写入线程消息表供刷新恢复。
     assistant_message = AgentMessage(
         thread_id=thread.id,
         role="assistant",
@@ -554,6 +648,7 @@ def process_agent_message(
             "impact": pending_confirmation.impact,
             "reversible": pending_confirmation.reversible,
         }
+    # 消息事件写入后由 SSE 推送；同一个事务内写入保证刷新页面和实时流看到一致结果。
     append_agent_event(
         db,
         thread.id,
@@ -603,6 +698,12 @@ def process_agent_message(
 
 
 def _as_utc(value: datetime) -> datetime:
+    """把 naive 时间按 UTC 解释，已带时区时转换为 UTC。
+
+    参数：- value：datetime。
+    返回：带 UTC 时区的 datetime。
+    【被谁调用】：_latest_confirmation 等时间比较。【调用了谁】：replace/astimezone。
+    """
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
     return value.astimezone(UTC)
@@ -612,7 +713,13 @@ def _latest_confirmation(
     db: Session,
     thread: AgentThread,
 ) -> AgentConfirmationHistoryItem | None:
-    """读取最近一次 confirmation_required 事件并还原确认状态。"""
+    """从最近 confirmation_required 事件恢复最近一次确认状态。
+
+    参数：- db：数据库 Session；- thread：AgentThread。
+    返回：AgentConfirmationHistoryItem | None：最近确认卡片或 None。
+    【被谁调用】：get_agent_thread_detail。【调用了谁】：AgentEvent 查询、
+    ConfirmationToken 查询、_as_utc。
+    """
 
     event = db.scalar(
         select(AgentEvent)
@@ -659,7 +766,12 @@ def _latest_confirmation(
 
 
 def _latest_plan(db: Session, thread: AgentThread) -> AgentPlan | None:
-    """读取线程最近一条含计划快照的事件，用于页面刷新后恢复计划展示。"""
+    """读取线程最近一条含计划快照的事件并解析为 AgentPlan。
+
+    参数：- db：数据库 Session；- thread：AgentThread。
+    返回：AgentPlan | None：最近计划快照或 None。
+    【被谁调用】：get_agent_thread_detail。【调用了谁】：AgentEvent 查询、AgentPlan.model_validate。
+    """
 
     events = list(
         db.scalars(
@@ -698,7 +810,14 @@ def get_agent_thread_detail(
     message_limit: int = 50,
     tool_limit: int = 50,
 ) -> AgentThreadDetail:
-    """返回页面刷新后恢复 Agent 抽屉所需的线程上下文、消息和工具轨迹。"""
+    """返回页面刷新恢复 Agent 抽屉所需的线程完整详情。
+
+    参数：- db：数据库 Session；- thread_code：线程编号；- user_id：当前用户；
+    - message_limit/tool_limit：历史数量上限。
+    返回：AgentThreadDetail：上下文、消息、工具轨迹、最新确认和计划。
+    【被谁调用】：routes.agent.get_thread_detail。【调用了谁】：get_owned_agent_thread、
+    AgentMessage/ToolInvocation 查询、_latest_confirmation、_latest_plan。
+    """
 
     thread = get_owned_agent_thread(db, thread_code, user_id)
     job = db.get(Job, thread.job_id) if thread.job_id is not None else None

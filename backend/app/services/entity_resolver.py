@@ -1,4 +1,10 @@
-"""Agent 自然语言对象引用解析：把“今天第一个任务”等表达解析成业务编码。"""
+"""Agent 自然语言对象引用解析：把“今天第一个任务”“给这个任务筛选的第一名”解析成业务编码。
+
+职责：解析相对日期和最早/最新任务，优先使用显式编码，再回退上下文；解析 RESULT/候选人指代；
+无法确定时返回 None 交给澄清。
+上游调用方：services.agent._merge_context、Agent 会话测试。
+下游依赖：ScreeningTask/ScreeningResult、screening_tasks 服务、zoneinfo 时区。
+"""
 
 from __future__ import annotations
 
@@ -29,7 +35,12 @@ TOP_RESULT_PATTERN = re.compile(r"(?:任务.{0,16})?(?:筛选|排名)(?:的)?第
 
 @dataclass(frozen=True)
 class ResolvedReference:
-    """自然语言引用解析结果；kind 为 task/result/candidate 之一。"""
+    """自然语言引用解析结果。
+
+    职责：表示解析出的 task/result/candidate、任务编号、结果编号、候选人和解析来源。
+    上游调用方：resolve_entity_reference。
+    下游依赖：无，纯不可变数据对象。
+    """
 
     kind: str
     task_code: str | None = None
@@ -39,7 +50,13 @@ class ResolvedReference:
 
 
 def _as_utc(value: datetime) -> datetime:
-    """把无时区时间按 UTC 解释，并返回带时区的 UTC 时间。"""
+    """把 naive 时间按 UTC 解释并转换为带时区 UTC 时间。
+
+    参数：- value：datetime。
+    返回：UTC aware datetime。
+    【被谁调用】：_utc_naive、_day_bounds、resolve_entity_reference。【调用了谁】：
+    replace/astimezone。
+    """
 
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
@@ -47,14 +64,25 @@ def _as_utc(value: datetime) -> datetime:
 
 
 def _utc_naive(value: datetime) -> datetime:
-    """数据库 MySQL DateTime 保存无时区 UTC，比较前统一成 naive UTC。"""
+    """把 datetime 转为 MySQL DateTime 比较使用的 naive UTC。
+
+    参数：- value：datetime。
+    返回：naive UTC datetime。
+    【被谁调用】：_day_bounds、_resolve_temporal_task。【调用了谁】：_as_utc、replace。
+    """
 
     return _as_utc(value).replace(tzinfo=None)
 
 
 def _day_bounds(now: datetime, day_offset: int) -> tuple[datetime, datetime]:
-    """返回相对上海本地日期偏移 day_offset 的 UTC naive 起止边界。"""
+    """计算上海本地某一天对应的 UTC naive 起止边界。
 
+    参数：- now：当前时间；- day_offset：0 为今天，-1 为昨天。
+    返回：tuple[start, end]：UTC naive 左闭右开区间。
+    【被谁调用】：_resolve_temporal_task。【调用了谁】：astimezone、datetime.combine、timedelta。
+    """
+
+    # “今天/昨天”按上海时区解释，再转换为数据库存储使用的 UTC naive 边界。
     local_now = _as_utc(now).astimezone(SHANGHAI_TZ)
     target_day = local_now.date() + timedelta(days=day_offset)
     start_local = datetime.combine(target_day, time.min).replace(tzinfo=SHANGHAI_TZ)
@@ -63,14 +91,32 @@ def _day_bounds(now: datetime, day_offset: int) -> tuple[datetime, datetime]:
 
 
 def _has_first_ordinal(message: str) -> bool:
+    """判断消息是否包含“第一个/最早”序数表达。
+
+    参数：- message：用户消息。
+    返回：bool。
+    【被谁调用】：_resolve_temporal_task。【调用了谁】：字符串包含判断。
+    """
     return any(keyword in message for keyword in ("第一个", "首个", "最早一个", "最早任务"))
 
 
 def _has_last_ordinal(message: str) -> bool:
+    """判断消息是否包含“最后一个/最新”序数表达。
+
+    参数：- message：用户消息。
+    返回：bool。
+    【被谁调用】：_resolve_temporal_task。【调用了谁】：字符串包含判断。
+    """
     return any(keyword in message for keyword in ("最后一个", "最新一个", "最新任务"))
 
 
 def _is_recent_task_reference(message: str) -> bool:
+    """判断消息是否在说最近/最新任务。
+
+    参数：- message：用户消息。
+    返回：bool。
+    【被谁调用】：_resolve_temporal_task。【调用了谁】：关键词包含判断。
+    """
     return "任务" in message and any(
         keyword in message for keyword in ("最近一个任务", "最近的任务", "最近的任务", "最新任务")
     )
@@ -84,7 +130,13 @@ def _task_query(
     now_utc: datetime,
     descending: bool,
 ) -> ScreeningTask | None:
-    """在指定 UTC 边界内按创建时间取最早或最新的任务。"""
+    """在时间边界内按创建时间取最早或最新的任务。
+
+    参数：- db：数据库 Session；- start/end：UTC naive 时间边界；- now_utc：当前时间；
+    - descending：是否最新优先。
+    返回：ScreeningTask | None。
+    【被谁调用】：_resolve_temporal_task。【调用了谁】：select、where、order_by、Session.scalar。
+    """
 
     statement = select(ScreeningTask).where(ScreeningTask.created_at <= now_utc)
     if start is not None:
@@ -103,7 +155,13 @@ def _resolve_temporal_task(
     message: str,
     now: datetime,
 ) -> tuple[ScreeningTask | None, str | None]:
-    """解析今天/昨天第一个/最后一个任务，以及最近一个任务。"""
+    """解析今天/昨天第一个/最后一个任务及最近任务。
+
+    参数：- db：数据库 Session；- message：用户消息；- now：当前时间。
+    返回：tuple[ScreeningTask | None, str | None]：任务和来源标签。
+    【被谁调用】：_resolve_task_reference。【调用了谁】：_is_recent_task_reference、_day_bounds、
+    _has_first/last_ordinal、_task_query。
+    """
 
     now_utc = _utc_naive(now)
     if _is_recent_task_reference(message):
@@ -130,7 +188,12 @@ def _resolve_temporal_task(
 
 
 def _task_from_code(db: Session, task_code: str | None) -> ScreeningTask | None:
-    """把任务业务编码解析为任务；不存在或格式错误返回 None。"""
+    """把 TASK 业务编号解析为任务，失败返回 None。
+
+    参数：- db：数据库 Session；- task_code：任务编号。
+    返回：ScreeningTask | None。
+    【被谁调用】：_resolve_task_reference。【调用了谁】：get_task_by_code、TaskServiceError。
+    """
 
     if not task_code:
         return None
@@ -146,7 +209,13 @@ def _resolve_task_reference(
     context: dict[str, Any],
     now: datetime,
 ) -> tuple[ScreeningTask | None, str | None]:
-    """按时间引用、显式编码、当前上下文的优先级解析任务。"""
+    """按时间引用、显式 TASK 编码、上下文任务优先级解析任务。
+
+    参数：- db：数据库 Session；- message：消息；- context：当前上下文；- now：当前时间。
+    返回：tuple[ScreeningTask | None, str | None]：任务和来源。
+    【被谁调用】：resolve_entity_reference。【调用了谁】：_resolve_temporal_task、
+    TASK_CODE_PATTERN、_task_from_code。
+    """
 
     temporal_task, temporal_source = _resolve_temporal_task(db, message, now)
     if temporal_task is not None:
@@ -164,7 +233,12 @@ def _resolve_task_reference(
 
 
 def _result_from_code(db: Session, result_code: str | None) -> ScreeningResult | None:
-    """把 RESULT-xx 解析为数据库结果，非法或不存在返回 None。"""
+    """把 RESULT-xx 编号解析为筛选结果记录。
+
+    参数：- db：数据库 Session；- result_code：结果业务编号。
+    返回：ScreeningResult | None。
+    【被谁调用】：resolve_entity_reference。【调用了谁】：int、Session.get。
+    """
 
     if not result_code or not result_code.upper().startswith("RESULT-"):
         return None
@@ -182,12 +256,19 @@ def resolve_entity_reference(
     *,
     now: datetime | None = None,
 ) -> ResolvedReference | None:
-    """解析自然语言业务对象引用；无法确定时返回 None 交给后续澄清。"""
+    """解析消息中的任务、结果或候选人引用，无法确定时返回 None。
+
+    参数：- db：数据库 Session；- message：用户消息；- context：业务上下文；- now：可选当前时间。
+    返回：ResolvedReference | None：解析出的对象引用或 None。
+    【被谁调用】：agent._merge_context。【调用了谁】：_resolve_task_reference、list_task_results、
+    _result_from_code、Session.get。
+    """
 
     current_utc = _as_utc(now) if now is not None else datetime.now(UTC)
     task, task_source = _resolve_task_reference(db, message, context, current_utc)
 
     # “给这个任务筛选的第一名……”：先解析任务，再取该任务后端排序的第一条结果。
+    # “筛选的第一名”必须先解析出任务，再按结果页相同排名取第一条，避免把序号当候选编号。
     if TOP_RESULT_PATTERN.search(message):
         if task is None:
             return None
