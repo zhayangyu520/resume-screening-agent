@@ -492,3 +492,98 @@ def test_react_refuses_certificate_claim_without_observed_evidence(monkeypatch) 
     assert "未提供可核验的证书或证据信息" in result["answer"]
     assert "不能据此判断" in result["answer"]
     assert "不会生成虚假证据编号" in result["answer"]
+
+def test_react_evidence_trace_matches_tool_observations(monkeypatch) -> None:
+    """RA-01：两步分析保留各步骤自己的证据，不混用不同工具或候选人证据。"""
+
+    def decider(message, context, observations, *, remaining_steps, remaining_tool_calls):
+        if not observations:
+            return ReactDecision(
+                action="call_tool",
+                tool_name="get_rankings",
+                arguments={"task_id": "TASK-A", "limit": 2},
+            )
+        if not any(item.tool_name == "compare_candidates" for item in observations):
+            return ReactDecision(
+                action="call_tool",
+                tool_name="compare_candidates",
+                arguments={"task_id": "TASK-A", "candidate_codes": ["CAND-A", "CAND-B"]},
+            )
+        return ReactDecision(action="finish", finish_reason="done")
+
+    def fake_execute(db, user, tool_name, arguments):
+        if tool_name == "get_rankings":
+            return ToolResult(
+                success=True,
+                status=ToolStatus.SUCCESS,
+                data={
+                    "task_id": "TASK-A",
+                    "items": [
+                        {"candidate_code": "CAND-A", "score": 90},
+                        {"candidate_code": "CAND-B", "score": 80},
+                    ],
+                },
+                message="排名：CAND-A 第一，CAND-B 第二。",
+                evidence_ids=["EVID-1"],
+            )
+        if tool_name == "compare_candidates":
+            return ToolResult(
+                success=True,
+                status=ToolStatus.SUCCESS,
+                data={
+                    "task_id": "TASK-A",
+                    "items": [
+                        {"candidate_code": "CAND-A", "score": 90},
+                        {"candidate_code": "CAND-B", "score": 80},
+                    ],
+                },
+                message="比较：CAND-A 技能更强，CAND-B 项目经验较少。",
+                evidence_ids=["EVID-2", "EVID-3"],
+            )
+        raise AssertionError(f"unexpected tool {tool_name}")
+
+    result, calls = _invoke(
+        monkeypatch,
+        message="分析这个任务前两名的优劣并说明依据",
+        fake_execute=fake_execute,
+        react_decider=decider,
+    )
+    assert result["mode"] == "react"
+    assert result["plan_status"] == "completed"
+    assert calls == ["get_rankings", "compare_candidates"]
+    assert result["plan"]["steps"][0]["evidence_ids"] == ["EVID-1"]
+    assert result["plan"]["steps"][1]["evidence_ids"] == ["EVID-2", "EVID-3"]
+    assert result["evidence_ids"] == ["EVID-1", "EVID-2", "EVID-3"]
+    assert "CAND-A" in result["answer"] and "CAND-B" in result["answer"]
+
+
+def test_react_different_arguments_same_data_stops_no_progress(monkeypatch) -> None:
+    """RA-06：不同参数返回完全相同数据时以 no_progress 停止，不启动第三次调用。"""
+
+    decider_calls = {"value": 0}
+
+    def decider(message, context, observations, *, remaining_steps, remaining_tool_calls):
+        decider_calls["value"] += 1
+        task_id = "TASK-A" if decider_calls["value"] == 1 else "TASK-B"
+        return ReactDecision(
+            action="call_tool",
+            tool_name="get_rankings",
+            arguments={"task_id": task_id},
+        )
+
+    def fake_execute(db, user, tool_name, arguments):
+        return _success(
+            tool_name,
+            {"task_id": "TASK-A", "items": [{"candidate_code": "CAND-A", "score": 90}]},
+        )
+
+    result, calls = _invoke(
+        monkeypatch,
+        message="分析这个任务整体表现",
+        fake_execute=fake_execute,
+        react_decider=decider,
+    )
+    assert result["mode"] == "react"
+    assert result["stop_reason"] == "no_progress"
+    assert calls == ["get_rankings", "get_rankings"]
+    assert decider_calls["value"] == 2
