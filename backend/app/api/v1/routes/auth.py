@@ -1,4 +1,14 @@
-"""登录、刷新令牌和当前用户接口。"""
+"""登录、刷新令牌和当前用户认证接口。
+
+职责：
+- 校验用户名密码并签发 Access/Refresh Token；
+- 使用 Refresh Token 换取新令牌，并重新检查用户状态；
+- 提供 /auth/me 恢复前端登录态；
+- 登录成功和失败写入审计事件。
+
+上游调用方：FastAPI 注册 /api/v1/auth 路由；前端登录页和会话恢复逻辑。
+下游依赖：auth 服务、core.security、get_current_user、User、审计服务和 auth Schema。
+"""
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -17,7 +27,17 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 def _token_response(user: User) -> TokenResponse:
-    """根据用户对象签发 Access Token 和 Refresh Token。"""
+    """为当前数据库用户签发一对 Access/Refresh Token。
+
+    参数：
+    - user：已通过认证或刷新校验的用户 ORM 对象。
+
+    返回：
+    - TokenResponse：access_token、refresh_token、token_type、过期秒数和当前角色。
+
+    【被谁调用】：login、refresh。
+    【调用了谁】：create_access_token、create_refresh_token、settings。
+    """
 
     return TokenResponse(
         access_token=create_access_token(user.id, user.username, user.role),
@@ -29,9 +49,21 @@ def _token_response(user: User) -> TokenResponse:
 
 @router.post("/login", response_model=TokenResponse)
 def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
-    """校验用户名密码并返回两种 JWT 令牌。"""
+    """校验用户名密码并返回登录令牌。
+
+    参数：
+    - payload：用户名和明文密码请求体；
+    - db：请求级数据库 Session。
+
+    返回：
+    - TokenResponse：登录成功后的双令牌和角色。
+
+    【被谁调用】：前端调用 POST /api/v1/auth/login。
+    【调用了谁】：authenticate_user、record_audit_event、_token_response、HTTPException。
+    """
 
     user = authenticate_user(db, payload.username, payload.password)
+    # 登录失败使用统一提示，不区分“用户名不存在”和“密码错误”，避免账号枚举。
     if user is None:
         record_audit_event(
             db,
@@ -42,6 +74,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse
             detail_json={"reason": "invalid_credentials"},
         )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误")
+    # 登录成功记录 actor、角色和审计事件；失败记录 actor_id=None，只记录尝试的用户名。
     record_audit_event(
         db,
         actor_id=user.id,
@@ -50,13 +83,26 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse
         entity_id=str(user.id),
         detail_json={"role": user.role},
     )
+    # 新令牌中的 role 来自数据库当前角色，而不是信任旧 token 中的过期角色声明。
     return _token_response(user)
 
 
 @router.post("/refresh", response_model=TokenResponse)
 def refresh(payload: RefreshRequest, db: Session = Depends(get_db)) -> TokenResponse:
-    """使用 Refresh Token 换取新的 Access Token 和 Refresh Token。"""
+    """使用 Refresh Token 换取新的双令牌。
 
+    参数：
+    - payload：包含 refresh_token 的请求体；
+    - db：请求级数据库 Session。
+
+    返回：
+    - TokenResponse：刷新后的 Access/Refresh Token。
+
+    【被谁调用】：前端 Axios 拦截器调用 POST /api/v1/auth/refresh。
+    【调用了谁】：decode_token、Session.get(User)、_token_response、HTTPException。
+    """
+
+    # 刷新必须指定 refresh 类型，防止拿 access token 无限续期。
     try:
         token_payload = decode_token(payload.refresh_token, expected_type="refresh")
         user_id = int(token_payload["sub"])
@@ -64,6 +110,7 @@ def refresh(payload: RefreshRequest, db: Session = Depends(get_db)) -> TokenResp
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh Token 无效"
         ) from exc
+    # 刷新时重新读取用户状态；账户停用后旧 refresh token 不能继续换取新令牌。
     user = db.get(User, user_id)
     if user is None or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户不存在或已停用")
@@ -72,6 +119,16 @@ def refresh(payload: RefreshRequest, db: Session = Depends(get_db)) -> TokenResp
 
 @router.get("/me", response_model=CurrentUser)
 def me(current_user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
-    """返回当前登录用户的身份与角色。"""
+    """返回当前已认证用户的信息。
+
+    参数：
+    - current_user：由 get_current_user 依赖解析出的当前用户。
+
+    返回：
+    - CurrentUser：用户 id、用户名、角色和启用状态。
+
+    【被谁调用】：前端页面刷新时调用 GET /api/v1/auth/me。
+    【调用了谁】：get_current_user。
+    """
 
     return current_user
