@@ -1,4 +1,14 @@
-"""筛选任务结果导出：CSV、JSON、PDF 生成与导出审计。"""
+"""筛选任务结果导出服务：生成 CSV、JSON、PDF，并记录导出审计。
+
+职责：
+- 读取已完成任务的冻结快照和完整结果列表；
+- 生成中文友好的 CSV、结构化 JSON 和多页 PDF 报告；
+- 只输出安全字段，不包含姓名、手机号、邮箱等敏感信息；
+- 计算导出文件 SHA256，并写入 screening_task.exported 审计。
+
+上游调用方：app.api.v1.routes.tasks 的 CSV/JSON/PDF 导出接口。
+下游依赖：screening_tasks 服务、PyMuPDF、audit 服务、任务/结果 Schema 和模型。
+"""
 
 from __future__ import annotations
 
@@ -30,6 +40,7 @@ from app.services.screening_tasks import (
 
 ExportFormat = Literal["csv", "json", "pdf"]
 
+# 只有已完成或部分完成的任务才有稳定结果可导出；运行中/取消/失败任务禁止导出。
 EXPORTABLE_TASK_STATUSES = {
     TaskStatus.COMPLETED.value,
     TaskStatus.COMPLETED_WITH_ERRORS.value,
@@ -55,6 +66,7 @@ PDF_PAGE_HEIGHT = 595.0
 PDF_MARGIN = 24.0
 PDF_ROW_HEIGHT = 28.0
 PDF_BOTTOM_LIMIT = 548.0
+# 每列包含显示标题、实际宽度（点）和最大字符数，PDF 绘制时据此预截断文本。
 PDF_TABLE_COLUMNS: tuple[tuple[str, float, int], ...] = (
     ("排名", 28.0, 4),
     ("候选人编号", 184.0, 24),
@@ -72,7 +84,13 @@ PDF_TABLE_COLUMNS: tuple[tuple[str, float, int], ...] = (
 
 @dataclass(frozen=True)
 class ExportArtifact:
-    """一次导出生成的二进制文件和响应元数据。"""
+    """一次导出生成的文件内容和响应元数据。
+
+    职责：同时返回二进制内容、媒体类型、下载文件名、格式和行数；
+    不可变对象避免路由层在构造响应前意外修改导出结果。
+    上游调用方：export_task_results。
+    下游依赖：无，纯数据对象。
+    """
 
     content: bytes
     media_type: str
@@ -83,7 +101,13 @@ class ExportArtifact:
 
 @dataclass(frozen=True)
 class ExportDataset:
-    """导出所需的任务快照、展示元数据和完整结果列表。"""
+    """导出所需的任务快照、展示元数据和完整结果列表。
+
+    职责：把任务 ORM、任务状态响应、岗位/批次元数据和按稳定顺序排列的结果聚在一起；
+    让 CSV、JSON、PDF 三种导出共享同一份数据，避免各自查询产生口径差异。
+    上游调用方：_load_export_dataset。
+    下游依赖：ScreeningTask、TaskStatusResponse、ScreeningResult。
+    """
 
     task: ScreeningTask
     task_status: TaskStatusResponse
@@ -92,9 +116,21 @@ class ExportDataset:
 
 
 def _load_export_dataset(db: Session, task_code: str) -> ExportDataset:
-    """读取任务、快照和完整结果；只允许导出已结束且有结果的任务。"""
+    """读取一个可导出任务的快照、元数据和完整结果。
+
+    参数：
+    - db：数据库 Session；
+    - task_code：对外 TASK 编号。
+
+    返回：
+    - ExportDataset：任务、任务状态、岗位/批次元数据和结果列表。
+
+    【被谁调用】：export_task_results。
+    【调用了谁】：get_task_by_code、task_to_response、result_to_schema、Session.get/scalars。
+    """
 
     task = get_task_by_code(db, task_code)
+    # 导出前先检查任务终态，运行中的结果可能还在变化，不能生成误导性文件。
     if task.status not in EXPORTABLE_TASK_STATUSES:
         raise TaskServiceError("只有已完成的任务可以导出结果", 409)
 
@@ -105,6 +141,7 @@ def _load_export_dataset(db: Session, task_code: str) -> ExportDataset:
     if job_version is None or batch is None or job is None:
         raise TaskServiceError("任务关联数据不完整", 500)
 
+    # 与结果页使用相同排序：总分降序、候选人编号升序，保证导出顺序稳定可复现。
     rows = list(
         db.scalars(
             select(ScreeningResultRow)
@@ -116,6 +153,7 @@ def _load_export_dataset(db: Session, task_code: str) -> ExportDataset:
         )
     )
     items = [result_to_schema(db, task.task_code, row) for row in rows]
+    # task_meta 同时包含冻结快照和岗位/批次业务编号，CSV/JSON/PDF 都从这里取元数据。
     task_meta = task_status.model_dump(mode="json")
     task_meta.update(
         {
@@ -133,39 +171,103 @@ def _load_export_dataset(db: Session, task_code: str) -> ExportDataset:
 
 
 def _format_score(value: float | None, digits: int = 2) -> str:
-    """把可空分项分格式化为空字符串或固定小数位。"""
+    """把可空分数格式化为固定小数位或空字符串。
+
+    参数：
+    - value：分数值，允许为 None；
+    - digits：保留小数位数，默认 2。
+
+    返回：
+    - str：空值返回空字符串，否则返回固定小数格式。
+
+    【被谁调用】：_build_csv、_build_pdf。
+    【调用了谁】：f-string 浮点格式化。
+    """
 
     return "" if value is None else f"{value:.{digits}f}"
 
 
 def _eligibility_label(value: str) -> str:
-    """返回系统分类的中文展示名。"""
+    """返回系统 eligibility 的中文展示名。
+
+    参数：
+    - value：数据库中的 eligibility 字符串。
+
+    返回：
+    - str：中文标签；未知值原样返回。
+
+    【被谁调用】：_build_csv、_build_pdf。
+    【调用了谁】：ELIGIBILITY_LABELS。
+    """
 
     return ELIGIBILITY_LABELS.get(value, value)
 
 
 def _disposition_label(value: str) -> str:
-    """返回人工处置的中文展示名。"""
+    """返回人工处置状态的中文展示名。
+
+    参数：
+    - value：数据库中的 human_disposition 字符串。
+
+    返回：
+    - str：中文标签；未知值原样返回。
+
+    【被谁调用】：_build_csv、_build_pdf。
+    【调用了谁】：DISPOSITION_LABELS。
+    """
 
     return DISPOSITION_LABELS.get(value, value)
 
 
 def _reason_summary(item: ScreeningResult) -> str:
-    """把排序理由压缩为单字段摘要，保留原始顺序。"""
+    """把排序理由列表压缩成单字段中文摘要。
+
+    参数：
+    - item：单条筛选结果。
+
+    返回：
+    - str：用中文分号连接的排序理由；空列表返回 "-"。
+
+    【被谁调用】：_build_csv、_build_pdf。
+    【调用了谁】：list 推导、str.strip、str.join。
+    """
 
     reasons = [reason.strip() for reason in item.ranking_reasons if reason.strip()]
     return "；".join(reasons) if reasons else "-"
 
 
 def _csv_value(value: Any) -> str:
-    """将可空值转为 CSV 文本，避免 None 被写成字符串 None。"""
+    """把可空值转换为 CSV 文本，避免写出字符串 None。
+
+    参数：
+    - value：任意可序列化值。
+
+    返回：
+    - str：空字符串或 str(value)。
+
+    【被谁调用】：_build_csv。
+    【调用了谁】：str。
+    """
 
     return "" if value is None else str(value)
 
 
 def _build_csv(dataset: ExportDataset, exported_at: datetime, actor: CurrentUser) -> bytes:
-    """生成 UTF-8 BOM 的 CSV；每个候选人为一行，字段顺序固定。"""
+    """生成带 UTF-8 BOM 的 CSV 导出文件。
 
+    参数：
+    - dataset：已加载的导出数据集；
+    - exported_at：导出时间；
+    - actor：执行导出的当前用户。
+
+    返回：
+    - bytes：可直接作为附件下载的 CSV 字节。
+
+    【被谁调用】：export_task_results。
+    【调用了谁】：csv.DictWriter、StringIO、_format_score、标签函数、_reason_summary。
+    """
+
+    # 人为固定字段顺序，确保不同批次导出的列结构稳定，便于 Excel 和下游程序读取。
     fieldnames = [
         "task_id",
         "status",
@@ -246,16 +348,30 @@ def _build_csv(dataset: ExportDataset, exported_at: datetime, actor: CurrentUser
                 "profile_summary": _csv_value(item.profile_summary),
             }
         )
+    # utf-8-sig 带 BOM，Excel 直接打开中文 CSV 时不会出现乱码。
     return output.getvalue().encode("utf-8-sig")
 
 
 def _build_json(dataset: ExportDataset, exported_at: datetime, actor: CurrentUser) -> bytes:
-    """生成包含任务快照、完整结果和证据引用的 JSON 文件。"""
+    """生成包含任务快照、完整结果和证据引用的 JSON 导出文件。
+
+    参数：
+    - dataset：已加载的导出数据集；
+    - exported_at：导出时间；
+    - actor：执行导出的当前用户。
+
+    返回：
+    - bytes：UTF-8 编码的 JSON 字节。
+
+    【被谁调用】：export_task_results。
+    【调用了谁】：model_dump、json.dumps、result_to_schema 已生成的模型对象。
+    """
 
     items = [
         {"rank_no": rank_no, **item.model_dump(mode="json")}
         for rank_no, item in enumerate(dataset.items, start=1)
     ]
+    # JSON 导出带 export_version 和 result_order，便于未来格式升级和结果排序核对。
     payload = {
         "export_version": "v1",
         "exported_at": exported_at.isoformat(),
@@ -273,7 +389,18 @@ def _build_json(dataset: ExportDataset, exported_at: datetime, actor: CurrentUse
 
 
 def _shorten(text: str, max_chars: int) -> str:
-    """限制 PDF 单元格文本长度，避免跨列或溢出。"""
+    """限制 PDF 单元格文本长度，防止列宽溢出。
+
+    参数：
+    - text：原始文本；
+    - max_chars：单元格允许的最大字符数。
+
+    返回：
+    - str：去除多余空白并截断/省略后的文本。
+
+    【被谁调用】：_draw_pdf_page_header、_build_pdf。
+    【调用了谁】：str.split/join、len、切片。
+    """
 
     clean = " ".join((text or "-").split())
     if len(clean) <= max_chars:
@@ -289,7 +416,21 @@ def _draw_pdf_cell(
     fontsize: float = 8.0,
     color: tuple[float, float, float] = (0.12, 0.16, 0.2),
 ) -> None:
-    """在单元格矩形内绘制中文文本；单元格文本已按列宽预截断。"""
+    """在指定 PDF 矩形中绘制一个中文文本单元格。
+
+    参数：
+    - page：PyMuPDF 页面对象；
+    - rect：单元格矩形区域；
+    - text：要绘制的文本；
+    - fontsize：字号；
+    - color：RGB 颜色元组。
+
+    返回：
+    - None；文本直接写入页面。
+
+    【被谁调用】：_draw_pdf_table_header、_build_pdf。
+    【调用了谁】：page.insert_textbox、PDF_FONT。
+    """
 
     page.insert_textbox(
         rect,
@@ -301,7 +442,18 @@ def _draw_pdf_cell(
 
 
 def _draw_pdf_table_header(page: Any, y: float) -> float:
-    """绘制表头并返回第一条数据行的起始 y 坐标。"""
+    """绘制 PDF 表头和列分隔线，并返回第一行数据起始 y。
+
+    参数：
+    - page：PyMuPDF 页面；
+    - y：表头顶部 y 坐标。
+
+    返回：
+    - float：表头下方的下一行 y 坐标。
+
+    【被谁调用】：_build_pdf。
+    【调用了谁】：page.draw_rect/draw_line、_draw_pdf_cell、PDF_TABLE_COLUMNS。
+    """
 
     total_width = sum(width for _, width, _ in PDF_TABLE_COLUMNS)
     page.draw_rect(
@@ -337,7 +489,21 @@ def _draw_pdf_page_header(
     actor: CurrentUser,
     page_no: int,
 ) -> float:
-    """绘制首页摘要或续页标题，返回表格起始 y 坐标。"""
+    """绘制 PDF 首页摘要或续页标题。
+
+    参数：
+    - page：PyMuPDF 页面；
+    - dataset：导出数据集；
+    - exported_at：导出时间；
+    - actor：导出用户；
+    - page_no：当前页码，从 1 开始。
+
+    返回：
+    - float：摘要区域之后表格开始的 y 坐标。
+
+    【被谁调用】：_build_pdf。
+    【调用了谁】：page.insert_text、_shorten、_format。
+    """
 
     task = dataset.task
     task_meta = dataset.task_meta
@@ -391,8 +557,21 @@ def _draw_pdf_page_header(
 
 
 def _build_pdf(dataset: ExportDataset, exported_at: datetime, actor: CurrentUser) -> bytes:
-    """使用 PyMuPDF 内置中文字体生成可复制文本的多页 PDF 报告。"""
+    """使用 PyMuPDF 内置中文字体生成可复制文本的多页 PDF。
 
+    参数：
+    - dataset：导出数据集；
+    - exported_at：导出时间；
+    - actor：导出用户。
+
+    返回：
+    - bytes：压缩后的 PDF 文件字节。
+
+    【被谁调用】：export_task_results。
+    【调用了谁】：pymupdf.open/new_page/load_page、页眉表格绘制函数、document.close。
+    """
+
+    # PDF 使用内置中文字体，所有单元格文本提前截断，避免中文换行破坏表格布局。
     document = pymupdf.open()
     try:
         page_no = 1
@@ -412,6 +591,7 @@ def _build_pdf(dataset: ExportDataset, exported_at: datetime, actor: CurrentUser
             )
         else:
             for rank_no, item in enumerate(dataset.items, start=1):
+                # 预留底部页脚空间，超出时新建页面并重画表头，避免内容被截断。
                 if y + PDF_ROW_HEIGHT > PDF_BOTTOM_LIMIT:
                     page_no += 1
                     page = document.new_page(width=PDF_PAGE_WIDTH, height=PDF_PAGE_HEIGHT)
@@ -482,6 +662,7 @@ def _build_pdf(dataset: ExportDataset, exported_at: datetime, actor: CurrentUser
                 color=(0.4, 0.45, 0.5),
             )
         return bytes(document.tobytes(garbage=4, deflate=True))
+    # 无论成功还是异常都关闭 PyMuPDF 文档，释放底层文件句柄和内存。
     finally:
         document.close()
 
@@ -493,7 +674,21 @@ def export_task_results(
     export_format: ExportFormat,
     actor: CurrentUser,
 ) -> ExportArtifact:
-    """生成指定格式导出文件，写入审计并返回可下载产物。"""
+    """按指定格式生成导出文件、写入审计并返回可下载产物。
+
+    参数：
+    - db：数据库 Session；
+    - task_code：对外 TASK 编号；
+    - export_format：csv、json 或 pdf；
+    - actor：执行导出的当前用户。
+
+    返回：
+    - ExportArtifact：文件字节、MIME、文件名、格式和行数。
+
+    【被谁调用】：tasks 路由的三个导出接口。
+    【调用了谁】：_load_export_dataset、_build_csv/_build_json/_build_pdf、
+    record_audit_event、hashlib.sha256。
+    """
 
     dataset = _load_export_dataset(db, task_code)
     exported_at = datetime.now(UTC)
@@ -510,6 +705,7 @@ def export_task_results(
         media_type = "application/pdf"
         file_name = f"screening_{dataset.task.task_code}_report.pdf"
 
+    # 导出审计记录格式、行数、文件名和 content SHA256；不把导出正文写进审计表。
     record_audit_event(
         db,
         actor_id=actor.id,
