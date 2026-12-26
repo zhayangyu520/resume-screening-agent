@@ -1,4 +1,9 @@
-"""简历字段归一化：学历枚举、YYYY-MM 日期、技能去重和时间排序。"""
+"""简历字段归一化：学历枚举、YYYY-MM 日期、技能去重和时间排序。
+
+职责：简历字段归一化：学历、日期、技能去重和时间排序。
+上游调用方：extraction 工作流、resume_extractor 和 ResumeParsed 校验。
+下游依赖：正则、contracts 数据模型。
+"""
 
 from __future__ import annotations
 
@@ -30,7 +35,15 @@ DEGREE_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
 
 
 def normalize_date(value: str | None) -> str | None:
-    """把常见日期格式统一为 YYYY-MM；无法确定月份时返回 None，不猜测。"""
+    """把常见日期格式统一为 YYYY-MM；无法确定月份时返回 None，不猜测。
+
+    参数：
+    - value（str | None）：value 参数。
+    【被谁调用】：
+    services/extraction/normalization.py:normalize_resume, services/extraction/normalization.py:
+    parse_date_range
+    【调用了谁】：search, strip, int, group, str
+    """
 
     if not value:
         return None
@@ -44,7 +57,16 @@ def normalize_date(value: str | None) -> str | None:
 
 
 def parse_date_range(value: str | None) -> tuple[str | None, str | None]:
-    """解析“YYYY-MM 至 YYYY-MM”等形式，返回规范化的起止年月。"""
+    """解析“YYYY-MM 至 YYYY-MM”等形式，返回规范化的起止年月。
+
+    参数：
+    - value（str | None）：value 参数。
+    【被谁调用】：
+    services/extraction/resume_extractor.py:_can_merge_experience_fragment, services/extraction/
+    resume_extractor.py:_deterministic_extract, services/extraction/resume_extractor.py:_extract
+    _from_experience_line
+    【调用了谁】：search, str, normalize_date, group
+    """
 
     if not value:
         return None, None
@@ -55,7 +77,16 @@ def parse_date_range(value: str | None) -> tuple[str | None, str | None]:
 
 
 def normalize_degree(value: str | None) -> str | None:
-    """把常见学历表达归一化为受控中文枚举；未知时保留 None。"""
+    """把常见学历表达归一化为受控中文枚举；未知时保留 None。
+
+    参数：
+    - value（str | None）：value 参数。
+    返回：
+    - str | None。
+    【被谁调用】：
+    services/extraction/normalization.py:normalize_resume, services/jd/jd_parser.py:_degree_level
+    【调用了谁】：lower, any, strip, str
+    """
 
     if not value:
         return None
@@ -67,13 +98,32 @@ def normalize_degree(value: str | None) -> str | None:
 
 
 def split_skills(value: str) -> list[str]:
-    """按中英文常见分隔符拆分技能并去空。"""
+    """按中英文常见分隔符拆分技能并去空。
+
+    参数：
+    - value（str）：value 参数。
+    返回：
+    - list[str]。
+    【被谁调用】：
+    services/extraction/resume_extractor.py:_deterministic_extract, services/jd/jd_parser.py:_de
+    terministic_parse
+    【调用了谁】：split, strip
+    """
 
     raw = re.split(r"[、,，;；|]", value or "")
     return [part.strip(" \t\r\n。.") for part in raw if part.strip(" \t\r\n。.")]
 
 
 def _dedupe_skills(skills: Iterable[SkillItem]) -> list[SkillItem]:
+    """执行 _dedupe_skills 相关逻辑。
+
+    参数：
+    - skills（Iterable[SkillItem]）：skills 参数。
+    返回：
+    - list[SkillItem]。
+    【被谁调用】：services/extraction/normalization.py:normalize_resume
+    【调用了谁】：list, casefold, model_copy, values, setdefault, strip, append, join
+    """
     merged: dict[str, SkillItem] = {}
     for skill in skills:
         key = skill.name.strip().casefold()
@@ -101,6 +151,15 @@ def _dedupe_skills(skills: Iterable[SkillItem]) -> list[SkillItem]:
 
 
 def _dedupe_certificates(certificates: Iterable[CertificateItem]) -> list[CertificateItem]:
+    """执行 _dedupe_certificates 相关逻辑。
+
+    参数：
+    - certificates（Iterable[CertificateItem]）：certificates 参数。
+    返回：
+    - list[CertificateItem]。
+    【被谁调用】：services/extraction/normalization.py:normalize_resume
+    【调用了谁】：list, casefold, values, strip
+    """
     merged: dict[str, CertificateItem] = {}
     for certificate in certificates:
         key = certificate.name.strip().casefold()
@@ -110,7 +169,15 @@ def _dedupe_certificates(certificates: Iterable[CertificateItem]) -> list[Certif
 
 
 def _sort_by_period(items: list[ExperienceItem] | list[ProjectItem]):
-    """按开始日期倒序，日期缺失的条目放在最后并保持相对顺序。"""
+    """按开始日期倒序，日期缺失的条目放在最后并保持相对顺序。
+
+    参数：
+    - items（list[ExperienceItem] | list[ProjectItem]）：items 参数。
+    返回：
+    - None/业务返回值。
+    【被谁调用】：services/extraction/normalization.py:normalize_resume
+    【调用了谁】：sorted
+    """
 
     return sorted(
         items,
@@ -124,7 +191,17 @@ def _sort_by_period(items: list[ExperienceItem] | list[ProjectItem]):
 
 
 def normalize_resume(resume: ResumeParsed) -> ResumeParsed:
-    """执行确定性归一化；不调用 LLM，不计算任何筛选分数。"""
+    """执行确定性归一化；不调用 LLM，不计算任何筛选分数。
+
+    参数：
+    - resume（ResumeParsed）：resume 参数。
+    返回：
+    - ResumeParsed。
+    【被谁调用】：services/extraction/resume_validator.py:_finalize
+    【调用了谁】：
+    model_copy, model_validate, model_dump, normalize_degree, normalize_date, list, _sort_by_per
+    iod, _dedupe_skills, _dedupe_certificates, fromkeys, strip
+    """
 
     education = [
         EducationItem.model_validate(

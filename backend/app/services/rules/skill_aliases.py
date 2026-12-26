@@ -7,6 +7,10 @@
 
 判定函数 :func:`classify_alias` 只回答"两个规范化技能名是否构成保守同族关系"，
 证据是否充分由 skill_matcher 单独负责，避免别名逻辑越权决定掌握程度。
+
+职责：技能别名归一化：把不同写法映射到同一技能族。
+上游调用方：skill_matcher、scoring 和 hard_filter。
+下游依赖：无外部服务，仅规则数据。
 """
 
 from __future__ import annotations
@@ -18,7 +22,19 @@ _SEPARATORS = str.maketrans({"_": " ", "-": " ", "/": " "})
 
 
 def normalize_skill(name: str) -> str:
-    """把技能名归一为可比较的小写形式，仅做无损格式清理。"""
+    """把技能名归一为可比较的小写形式，仅做无损格式清理。
+
+    参数：
+    - name（str）：name 参数。
+    返回：
+    - str。
+    【被谁调用】：
+    services/rules/hard_filter.py:_certificate_result, services/rules/hard_filter.py:_condition_
+    kind, services/rules/hard_filter.py:_declared_skill_names, services/rules/hard_filter.py:_is
+    _fulltime, services/rules/hard_filter.py:_skill_group_result, services/rules/hard_filter.py:
+    _skill_result
+    【调用了谁】：join, split, translate, lower, strip
+    """
     return " ".join(name.strip().lower().translate(_SEPARATORS).split())
 
 
@@ -54,6 +70,12 @@ def _build_family_index() -> dict[str, frozenset[str]]:
 
     把 key 与所有别名都映射到同一个集合，使任一成员都能查到整个同族群，
     从而保证 adjacent 判定对称、可重复。
+
+    参数：无。
+    返回：
+    - dict[str, frozenset[str]]。
+    【被谁调用】：模块内部调用或测试/回调
+    【调用了谁】：items, frozenset, normalize_skill, update, setdefault, set
     """
     index: dict[str, set[str]] = {}
     for canonical, aliases in _SKILL_FAMILIES.items():
@@ -77,6 +99,16 @@ def classify_alias(required: str, declared: str) -> bool:
         True 表示两者规范化后同属一个明确同族群；否则 False。
         注意本函数不判断是否 direct（名称完全相同由调用方负责），
         也不判断证据充分性，仅回答"是否保守同义/同族"。
+
+    参数：
+    - required（str）：required 参数。
+    - declared（str）：declared 参数。
+    返回：
+    - bool。
+    【被谁调用】：
+    services/rules/hard_filter.py:_skill_result, services/rules/scoring.py:_text_hits_skill, ser
+    vices/rules/skill_matcher.py:_match_one_skill
+    【调用了谁】：normalize_skill, get, bool
     """
     req = normalize_skill(required)
     dec = normalize_skill(declared)

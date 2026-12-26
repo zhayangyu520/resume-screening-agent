@@ -2,6 +2,10 @@
 
 所有分数由代码按任务书第 7 节公式计算，LLM 不参与。任何正向得分都需要证据，
 没有证据的项按 0 分处理（或标记待核验）。
+
+职责：确定性评分：技能/经验/项目权重和证据约束。
+上游调用方：rules.ranking、screening_runner 和评分测试。
+下游依赖：hard_filter、skill_matcher、contracts。
 """
 
 from __future__ import annotations
@@ -28,7 +32,12 @@ DEFAULT_REFERENCE_MONTHS = 36
 
 @dataclass(frozen=True)
 class WeightConfig:
-    """评分权重配置，V1 固定为 skill=0.50 / experience=0.30 / project=0.20。"""
+    """评分权重配置，V1 固定为 skill=0.50 / experience=0.30 / project=0.20。
+
+    职责：WeightConfig 负责本模块相关数据或流程。
+    上游调用方：services/rules/scoring.py:calculate_score
+    下游依赖：无基类 及本模块依赖。
+    """
 
     skill: float = 0.50
     experience: float = 0.30
@@ -36,12 +45,31 @@ class WeightConfig:
 
 
 def _round2(value: float) -> float:
-    """统一保留 2 位小数，避免浮点误差影响排序。"""
+    """统一保留 2 位小数，避免浮点误差影响排序。
+
+    参数：
+    - value（float）：value 参数。
+    返回：
+    - float。
+    【被谁调用】：
+    services/rules/scoring.py:calculate_experience_score, services/rules/scoring.py:calculate_pr
+    oject_score, services/rules/scoring.py:calculate_score, services/rules/scoring.py:calculate_
+    skill_score
+    【调用了谁】：round
+    """
     return round(value + 0.0, 2)
 
 
 def _required_reference_months(job: ParsedJD) -> int:
-    """从 JD 硬性年限要求中取最大年限 * 12；无要求时用默认 36 个月。"""
+    """从 JD 硬性年限要求中取最大年限 * 12；无要求时用默认 36 个月。
+
+    参数：
+    - job（ParsedJD）：job 参数。
+    返回：
+    - int。
+    【被谁调用】：services/rules/scoring.py:calculate_experience_score
+    【调用了谁】：int, normalize_skill, isinstance, append, max, float
+    """
     years: list[float] = []
     for rule in job.hard_conditions:
         kind = normalize_skill(rule.type)
@@ -60,7 +88,17 @@ def _required_reference_months(job: ParsedJD) -> int:
 
 
 def _jd_skill_names(job: ParsedJD) -> list[str]:
-    """提取 JD 全部要求技能名（保留原始写法，去重）。"""
+    """提取 JD 全部要求技能名（保留原始写法，去重）。
+
+    参数：
+    - job（ParsedJD）：job 参数。
+    返回：
+    - list[str]。
+    【被谁调用】：
+    services/rules/scoring.py:_relevant_fulltime_stats, services/rules/scoring.py:calculate_proj
+    ect_score
+    【调用了谁】：set, normalize_skill, add, append
+    """
     names: list[str] = []
     seen: set[str] = set()
     for group in job.skill_groups:
@@ -73,7 +111,18 @@ def _jd_skill_names(job: ParsedJD) -> list[str]:
 
 
 def _text_hits_skill(text: str, skill: str) -> bool:
-    """判断一段文本是否命中某技能：规范化相等/包含，或保守同族。"""
+    """判断一段文本是否命中某技能：规范化相等/包含，或保守同族。
+
+    参数：
+    - text（str）：text 参数。
+    - skill（str）：skill 参数。
+    返回：
+    - bool。
+    【被谁调用】：
+    services/rules/scoring.py:_relevant_fulltime_stats, services/rules/scoring.py:calculate_proj
+    ect_score
+    【调用了谁】：normalize_skill, classify_alias
+    """
     t = normalize_skill(text)
     s = normalize_skill(skill)
     if not t or not s:
@@ -88,6 +137,16 @@ def _relevant_fulltime_stats(
 
     相关性口径：经历标题、职责或成果文本命中 JD 标题关键词或任一要求技能。
     有日期缺失的经历不计入相关月数（无法可靠定长），但仍计入次数分母。
+
+    参数：
+    - candidate（RankingCandidateView）：candidate 参数。
+    - job（ParsedJD）：job 参数。
+    返回：
+    - tuple[int, int, int]。
+    【被谁调用】：services/rules/scoring.py:calculate_experience_score
+    【调用了谁】：
+    _jd_skill_names, merged_fulltime_months, min, normalize_skill, parse_month, split, _is_fullt
+    ime, any, max, _text_hits_skill
     """
     jd_skills = _jd_skill_names(job)
     jd_title_tokens = [normalize_skill(t) for t in (job.title or "").split() if normalize_skill(t)]
@@ -125,7 +184,16 @@ def calculate_skill_score(
     matches: list[SkillMatchItem],
     job: ParsedJD,
 ) -> float:
-    """技能分：组内（all_of 取均值 / any_of 取最大）-> 按组权重加权 -> *100。"""
+    """技能分：组内（all_of 取均值 / any_of 取最大）-> 按组权重加权 -> *100。
+
+    参数：
+    - matches（list[SkillMatchItem]）：matches 参数。
+    - job（ParsedJD）：job 参数。
+    返回：
+    - float。
+    【被谁调用】：services/rules/scoring.py:calculate_score
+    【调用了谁】：_round2, normalize_skill, max, sum, len
+    """
     if not job.skill_groups:
         return 0.0
     by_name = {normalize_skill(m.skill): m for m in matches}
@@ -152,7 +220,17 @@ def calculate_skill_score(
 
 
 def calculate_experience_score(candidate: RankingCandidateView, job: ParsedJD) -> float:
-    """经验分：100 * (0.7 * 年限适配度 + 0.3 * 相关经历占比)。"""
+    """经验分：100 * (0.7 * 年限适配度 + 0.3 * 相关经历占比)。
+
+    参数：
+    - candidate（RankingCandidateView）：candidate 参数。
+    - job（ParsedJD）：job 参数。
+    返回：
+    - float。
+    【被谁调用】：services/rules/scoring.py:calculate_score
+    【调用了谁】：
+    merged_fulltime_months, _relevant_fulltime_stats, max, min, _round2, _required_reference_months
+    """
     total_months, _ = merged_fulltime_months(candidate)
     if total_months == 0:
         return 0.0
@@ -164,7 +242,16 @@ def calculate_experience_score(candidate: RankingCandidateView, job: ParsedJD) -
 
 
 def calculate_project_score(candidate: RankingCandidateView, job: ParsedJD) -> float:
-    """项目分：100 * 0.7 * 项目技能相关度均值 + 100 * 0.3 * 有证据项目占比。"""
+    """项目分：100 * 0.7 * 项目技能相关度均值 + 100 * 0.3 * 有证据项目占比。
+
+    参数：
+    - candidate（RankingCandidateView）：candidate 参数。
+    - job（ParsedJD）：job 参数。
+    返回：
+    - float。
+    【被谁调用】：services/rules/scoring.py:calculate_score
+    【调用了谁】：_jd_skill_names, _round2, sum, append, len, any, _text_hits_skill
+    """
     if not candidate.projects:
         return 0.0
     jd_skills = _jd_skill_names(job)
@@ -198,7 +285,19 @@ def calculate_score(
     job: ParsedJD,
     weights: WeightConfig | None = None,
 ) -> ScoreBreakdown:
-    """计算候选人总分拆解，权重默认 0.50/0.30/0.20。"""
+    """计算候选人总分拆解，权重默认 0.50/0.30/0.20。
+
+    参数：
+    - candidate（RankingCandidateView）：candidate 参数。
+    - job（ParsedJD）：job 参数。
+    - weights（WeightConfig | None）：weights 参数。
+    返回：
+    - ScoreBreakdown。
+    【被谁调用】：services/rules/ranking.py:rank_candidates
+    【调用了谁】：
+    match_skills, calculate_skill_score, calculate_experience_score, calculate_project_score, Sc
+    oreBreakdown, WeightConfig, _round2
+    """
     w = weights or WeightConfig()
     matches = match_skills(candidate, job)
     skill_score = calculate_skill_score(matches, job)

@@ -1,4 +1,9 @@
-"""JD 解析器：真实模式调用模型，mock 模式解析常见中文 JD 结构。"""
+"""JD 解析器：真实模式调用模型，mock 模式解析常见中文 JD 结构。
+
+职责：JD 解析：调用模型或规则生成 ParsedJD、硬性条件和技能组。
+上游调用方：services.jd 对外入口、jobs 创建/版本服务和 JD 测试。
+下游依赖：llm_gateway、jd_validator、jd_prompt、contracts。
+"""
 
 from __future__ import annotations
 
@@ -35,7 +40,13 @@ GROUP_PATTERN = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*)\s*[（(]([^）)]+)[）)]\
 
 @dataclass(frozen=True)
 class JDExtractionResult:
-    """JD 解析结果和诊断信息。"""
+    """JD 解析结果和诊断信息。
+
+    职责：JDExtractionResult 负责本模块相关数据或流程。
+    上游调用方：
+    services/jd/jd_parser.py:_manual_failure, services/jd/jd_parser.py:extract_jd_detailed
+    下游依赖：无基类 及本模块依赖。
+    """
 
     parsed: ParsedJD
     warnings: list[str] = field(default_factory=list)
@@ -44,6 +55,17 @@ class JDExtractionResult:
 
 
 def _placeholder_evidence(quote: str) -> EvidenceRef:
+    """执行 _placeholder_evidence 相关逻辑。
+
+    参数：
+    - quote（str）：quote 参数。
+    返回：
+    - EvidenceRef。
+    【被谁调用】：
+    services/jd/jd_parser.py:_deterministic_parse, services/jd/jd_parser.py:add_group, services/
+    jd/jd_parser.py:add_rule
+    【调用了谁】：EvidenceRef
+    """
     return EvidenceRef(
         evidence_id="PENDING",
         field_path="pending",
@@ -53,6 +75,16 @@ def _placeholder_evidence(quote: str) -> EvidenceRef:
 
 
 def _flatten_raw(value: str | ParsedDocument) -> str:
+    """执行 _flatten_raw 相关逻辑。
+
+    参数：
+    - value（str | ParsedDocument）：value 参数。
+    返回：
+    - str。
+    【被谁调用】：
+    services/jd/jd_parser.py:_deterministic_parse, services/jd/jd_parser.py:extract_jd_detailed
+    【调用了谁】：isinstance, join, replace, extend
+    """
     if isinstance(value, str):
         return value.replace("\r\n", "\n").replace("\r", "\n")
     parts = [block.text for block in value.blocks]
@@ -63,6 +95,15 @@ def _flatten_raw(value: str | ParsedDocument) -> str:
 
 
 def _extract_title(lines: list[str]) -> str | None:
+    """执行 _extract_title 相关逻辑。
+
+    参数：
+    - lines（list[str]）：lines 参数。
+    返回：
+    - str | None。
+    【被谁调用】：services/jd/jd_parser.py:_deterministic_parse
+    【调用了谁】：strip, startswith, lstrip, split
+    """
     for raw_line in lines:
         stripped = raw_line.strip()
         if stripped.startswith("#"):
@@ -80,6 +121,15 @@ def _extract_title(lines: list[str]) -> str | None:
 
 
 def _degree_level(text: str) -> int | None:
+    """执行 _degree_level 相关逻辑。
+
+    参数：
+    - text（str）：text 参数。
+    返回：
+    - int | None。
+    【被谁调用】：services/jd/jd_parser.py:_deterministic_parse
+    【调用了谁】：search, normalize_degree, int, get, group
+    """
     explicit = re.search(r"等级\s*(\d)", text)
     if explicit:
         return int(explicit.group(1))
@@ -88,6 +138,17 @@ def _degree_level(text: str) -> int | None:
 
 
 def _is_none_value(value: str) -> bool:
+    """执行 _is_none_value 相关逻辑。
+
+    参数：
+    - value（str）：value 参数。
+    返回：
+    - bool。
+    【被谁调用】：
+    services/extraction/resume_extractor.py:_deterministic_extract, services/jd/jd_parser.py:_de
+    terministic_parse
+    【调用了谁】：lower, strip
+    """
     return value.strip().lower() in {"无", "暂无", "没有", "none", "n/a", "-"}
 
 
@@ -97,7 +158,19 @@ def _deterministic_parse(
     job_id: str,
     version_no: int,
 ) -> ParsedJD:
-    """解析常见中文 JD；只在原文出现明确要求时创建规则，不确定项留空。"""
+    """解析常见中文 JD；只在原文出现明确要求时创建规则，不确定项留空。
+
+    参数：
+    - jd_raw（str）：jd_raw 参数。
+    - job_id（str）：job_id 参数。
+    - version_no（int）：version_no 参数。
+    返回：
+    - ParsedJD。
+    【被谁调用】：services/jd/jd_parser.py:extract_jd_detailed
+    【调用了谁】：
+    splitlines, _extract_title, ParsedJD, validate_parsed_jd, strip, append, replace, startswith
+    , any, _flatten_raw, RuleCondition, SkillRuleGroup
+    """
 
     lines = _flatten_raw(jd_raw).splitlines()
     title = _extract_title(lines)
@@ -111,6 +184,18 @@ def _deterministic_parse(
     pref_counter = 0
 
     def add_rule(rule_type: str, operator: str, value: object, quote: str) -> None:
+        """执行 add_rule 相关逻辑。
+
+        参数：
+        - rule_type（str）：rule_type 参数。
+        - operator（str）：operator 参数。
+        - value（object）：value 参数。
+        - quote（str）：quote 参数。
+        返回：
+        - None。
+        【被谁调用】：services/jd/jd_parser.py:_deterministic_parse
+        【调用了谁】：append, RuleCondition, _placeholder_evidence
+        """
         nonlocal rule_counter
         rule_counter += 1
         hard_conditions.append(
@@ -127,6 +212,19 @@ def _deterministic_parse(
     def add_group(
         group_id: str, operator: str, skills: list[str], weight: float, quote: str
     ) -> None:
+        """执行 add_group 相关逻辑。
+
+        参数：
+        - group_id（str）：group_id 参数。
+        - operator（str）：operator 参数。
+        - skills（list[str]）：skills 参数。
+        - weight（float）：weight 参数。
+        - quote（str）：quote 参数。
+        返回：
+        - None。
+        【被谁调用】：services/jd/jd_parser.py:_deterministic_parse
+        【调用了谁】：append, SkillRuleGroup, _placeholder_evidence
+        """
         if not skills:
             return
         skill_groups.append(
@@ -283,6 +381,21 @@ def _manual_failure(
     warning: str,
     repair_attempts: int,
 ) -> JDExtractionResult:
+    """执行 _manual_failure 相关逻辑。
+
+    参数：
+    - job_id（str）：job_id 参数。
+    - version_no（int）：version_no 参数。
+    - error_code（str）：error_code 参数。
+    - warning（str）：warning 参数。
+    - repair_attempts（int）：repair_attempts 参数。
+    返回：
+    - JDExtractionResult。
+    【被谁调用】：
+    services/extraction/resume_extractor.py:extract_resume_detailed, services/jd/jd_parser.py:ex
+    tract_jd_detailed
+    【调用了谁】：ParsedJD, JDExtractionResult
+    """
     parsed = ParsedJD(
         job_id=job_id,
         version_no=version_no,
@@ -309,7 +422,20 @@ def extract_jd_detailed(
     llm_client: LLMClient | None = None,
     max_repairs: int = 2,
 ) -> JDExtractionResult:
-    """解析 JD 并返回诊断信息；失败时降级为 needs_manual_review。"""
+    """解析 JD 并返回诊断信息；失败时降级为 needs_manual_review。
+
+    参数：
+    - jd_raw（str | ParsedDocument）：jd_raw 参数。
+    - job_id（str）：job_id 参数。
+    - version_no（int）：version_no 参数。
+    - llm_client（LLMClient | None）：llm_client 参数。
+    - max_repairs（int）：max_repairs 参数。
+    【被谁调用】：services/jd/jd_parser.py:parse_jd
+    【调用了谁】：
+    _flatten_raw, detect_prompt_injection, JDExtractionResult, _deterministic_parse, validate_jd
+    _staging, generate_validated_json, get_default_llm_client, _manual_failure, model_copy, lowe
+    r, build_jd_user_prompt, str
+    """
 
     raw = _flatten_raw(jd_raw)
     injection_labels = detect_prompt_injection(raw)
@@ -345,6 +471,15 @@ def extract_jd_detailed(
         return JDExtractionResult(parsed=parsed)
 
     def validator(data: dict) -> ParsedJD:
+        """执行 validator 相关逻辑。
+
+        参数：
+        - data（dict）：data 参数。
+        返回：
+        - ParsedJD。
+        【被谁调用】：services/llm_gateway.py:generate_validated_json
+        【调用了谁】：validate_jd_staging
+        """
         return validate_jd_staging(data, raw, job_id=job_id, version_no=version_no)
 
     try:
@@ -384,7 +519,19 @@ def parse_jd(
     llm_client: LLMClient | None = None,
     max_repairs: int = 2,
 ) -> ParsedJD:
-    """对外便捷入口：返回共享契约 ParsedJD。"""
+    """对外便捷入口：返回共享契约 ParsedJD。
+
+    参数：
+    - jd_raw（str | ParsedDocument）：jd_raw 参数。
+    - job_id（str）：job_id 参数。
+    - version_no（int）：version_no 参数。
+    - llm_client（LLMClient | None）：llm_client 参数。
+    - max_repairs（int）：max_repairs 参数。
+    【被谁调用】：
+    services/jobs.py:create_job, services/jobs.py:create_job_version, services/jobs.py:create_ru
+    le_version, services/screening_runner.py:_safe_job
+    【调用了谁】：extract_jd_detailed
+    """
 
     return extract_jd_detailed(
         jd_raw,
