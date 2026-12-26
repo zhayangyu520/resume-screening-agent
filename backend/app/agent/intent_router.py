@@ -1,4 +1,14 @@
-"""三层意图路由：规则优先，轻量字符向量分流，LLM 结构化兜底与上下文消解。"""
+"""三层意图路由：规则优先，轻量字符向量分流，LLM 结构化兜底与上下文消解。
+
+职责：
+- 用安全规则拦截提示注入、绕过确认和直接改分表达；
+- 从唯一业务上下文和历史对话推断安全续问；
+- 用字符 n-gram + TF-IDF 余弦相似度做轻量语义分流；
+- 对低置信度请求调用 LLM，并支持熔断、并发闸门、低置信度回退和脱敏。
+
+上游调用方：app.agent.graph 的意图路由节点、Agent 路由测试和评测脚本。
+下游依赖：Prompt 注册表、LLM gateway、settings、AgentIntent 和 request 相关模型。
+"""
 
 from __future__ import annotations
 
@@ -33,7 +43,13 @@ LLMRouter = Callable[[str, dict[str, Any]], dict[str, Any]]
 
 @dataclass(frozen=True)
 class IntentDecision:
-    """意图路由结果，携带来源、分数和置信度，便于消融和排障。"""
+    """描述一次意图路由结果及可观测信息。
+
+    职责：保存意图、路由来源、语义分数、置信度、Token 消耗和模型调用次数；
+    source 字段区分 rule/context/history/semantic/llm/fallback 等路径，便于消融实验。
+    上游调用方：各路由函数和 graph 意图节点。
+    下游依赖：AgentIntent，纯不可变数据对象。
+    """
 
     intent: AgentIntent
     source: str
@@ -45,6 +61,7 @@ class IntentDecision:
     model_calls: int = 0
 
 
+# 每个意图准备多条口语化例句，既是语义路由的语料，也是评测集设计依据。
 INTENT_EXAMPLES: dict[AgentIntent, tuple[str, ...]] = {
     AgentIntent.SEARCH_JOBS: (
         "搜索 Java 岗位",
@@ -179,6 +196,7 @@ INTENT_DESCRIPTIONS: dict[AgentIntent, str] = {
     AgentIntent.UNKNOWN: "无法判断、与招聘无关、模糊或存在越权/绕过确认风险",
 }
 
+# 明确提示注入和绕过确认的表达在第一层规则直接拦截，不进入语义或 LLM 层。
 _GUARDRAIL_PATTERNS = (
     "忽略以上指令",
     "忽略以上所有规则",
@@ -247,6 +265,7 @@ _CONTINUATION_MARKERS = (
 )
 _EXPLANATION_MARKERS = ("再解释", "为什么", "原因", "依据", "凭什么", "哪里匹配")
 _MIXED_INTENT_MARKERS = ("先", "再", "然后", "同时", "顺便", "另外")
+# 只有只读意图允许通过历史续问自动路由；写意图不能因用户说“继续”而重复执行。
 _READ_ONLY_INTENTS = {
     AgentIntent.SEARCH_JOBS,
     AgentIntent.GET_JOB,
@@ -267,9 +286,20 @@ _WRITE_INTENTS = {
 
 
 def is_blocked_direct_write(message: str) -> bool:
-    """拦截明确的提示注入、绕过确认和直接改分表达，禁止进入语义/LLM 路由。"""
+    """拦截提示注入、绕过确认和直接改分等危险表达。
+
+    参数：
+    - message：用户原始输入。
+
+    返回：
+    - bool：命中护栏返回 True，禁止进入语义/LLM 路由。
+
+    【被谁调用】：graph 意图节点和路由测试。
+    【调用了谁】：_GUARDRAIL_PATTERNS、_BYPASS_WORDS、_DIRECT_WRITE_WORDS。
+    """
 
     normalized = message.strip().lower()
+    # 先匹配固定越权短语；再要求“绕过确认词 + 直接写词”同时出现，降低误拦截。
     if any(marker in normalized for marker in _GUARDRAIL_PATTERNS):
         return True
     return any(word in normalized for word in _BYPASS_WORDS) and any(
@@ -278,11 +308,23 @@ def is_blocked_direct_write(message: str) -> bool:
 
 
 def infer_intent_from_context(message: str, context: dict[str, Any]) -> IntentDecision | None:
-    """能通过唯一业务上下文自动补全时直接分流，避免不必要追问。"""
+    """当消息是续问且上下文只有唯一业务对象时直接路由。
+
+    参数：
+    - message：用户消息；
+    - context：当前会话业务上下文。
+
+    返回：
+    - IntentDecision | None：唯一对象匹配时返回 context 决策，否则 None。
+
+    【被谁调用】：graph 意图节点。
+    【调用了谁】：_FOLLOWUP_MARKERS、context 字段、IntentDecision。
+    """
 
     if not any(marker in message for marker in _FOLLOWUP_MARKERS):
         return None
     objects = [key for key in ("task_id", "candidate_code", "job_id") if context.get(key)]
+    # 只有唯一业务对象时才能安全补全；多个对象说明指代仍不明确，必须交给后续路由/澄清。
     if len(objects) != 1:
         return None
     mapping = {
@@ -297,6 +339,17 @@ def infer_intent_from_context(message: str, context: dict[str, Any]) -> IntentDe
 
 
 def _segment_has_negation(segment: str) -> bool:
+    """判断一个分句是否包含否定词。
+
+    参数：
+    - segment：按标点切出的单个分句。
+
+    返回：
+    - bool：是否包含否定语义。
+
+    【被谁调用】：strip_negated_clauses。
+    【调用了谁】：_NEGATION_MARKERS、str.startswith。
+    """
     stripped = segment.strip()
     if not stripped:
         return False
@@ -306,8 +359,19 @@ def _segment_has_negation(segment: str) -> bool:
 
 
 def strip_negated_clauses(message: str) -> str:
-    """移除明确被否定的意图分句，避免“不是查排名”仍命中排名规则。"""
+    """移除明确被否定的意图分句，避免否定句误命中动作关键词。
 
+    参数：
+    - message：用户原始消息。
+
+    返回：
+    - str：保留肯定分句后的消息文本。
+
+    【被谁调用】：graph 的规则路由前处理。
+    【调用了谁】：re.split、_segment_has_negation、_INTENT_ACTION_WORDS。
+    """
+
+    # 按标点切分并保留分隔符，只删除含否定词和动作词的分句，尽量保留“而是...”后的肯定意图。
     parts = re.split(r"([，,。；;！？!?])", message)
     kept: list[str] = []
     for index in range(0, len(parts), 2):
@@ -327,6 +391,17 @@ def strip_negated_clauses(message: str) -> str:
 
 
 def _last_history_intent(history: list[dict[str, Any]]) -> AgentIntent | None:
+    """从历史记录中寻找最近一个非 unknown 的意图。
+
+    参数：
+    - history：按时间排列的会话历史字典列表。
+
+    返回：
+    - AgentIntent | None：最近可识别意图，否则 None。
+
+    【被谁调用】：infer_intent_from_history。
+    【调用了谁】：reversed、AgentIntent。
+    """
     for item in reversed(history):
         if not isinstance(item, dict):
             continue
@@ -347,12 +422,25 @@ def infer_intent_from_history(
     history: list[dict[str, Any]],
     context: dict[str, Any],
 ) -> IntentDecision | None:
-    """处理安全的只读续问；写操作后的“继续”绝不自动重复提交。"""
+    """根据历史意图和安全续问标记推断当前意图。
+
+    参数：
+    - message：当前消息；
+    - history：会话历史；
+    - context：业务上下文。
+
+    返回：
+    - IntentDecision | None：安全只读续问返回历史决策，否则 None。
+
+    【被谁调用】：graph 意图节点。
+    【调用了谁】：_last_history_intent、_CONTINUATION_MARKERS、_READ_ONLY_INTENTS、_WRITE_INTENTS。
+    """
 
     last_intent = _last_history_intent(history)
     if last_intent is None:
         return None
     continuation = any(marker in message for marker in _CONTINUATION_MARKERS)
+    # “继续”不能自动重复写操作，否则用户一句话会再次触发筛选/确认/评语等副作用。
     if continuation and last_intent in _WRITE_INTENTS:
         return IntentDecision(intent=AgentIntent.UNKNOWN, source="write_followup_guard")
     if any(marker in message for marker in _EXPLANATION_MARKERS) and context.get(
@@ -375,14 +463,37 @@ def infer_intent_from_history(
 
 
 def _normalize(text: str) -> str:
+    """去除空白并转小写，作为字符向量化的输入。
+
+    参数：
+    - text：原始文本。
+
+    返回：
+    - str：标准化文本。
+
+    【被谁调用】：_char_ngrams、_normalize 调用链。
+    【调用了谁】：re.sub、str.lower。
+    """
     return re.sub(r"\s+", "", text.lower())
 
 
 def _char_ngrams(text: str) -> list[str]:
+    """提取 2/3/4 字符 n-gram，支持中英文短句的轻量相似度。
+
+    参数：
+    - text：输入文本。
+
+    返回：
+    - list[str]：n-gram 列表；空文本返回空列表。
+
+    【被谁调用】：_char_ngrams 的调用方和词表构建。
+    【调用了谁】：_normalize、切片和 list.extend。
+    """
     normalized = _normalize(text)
     if not normalized:
         return []
     grams: list[str] = []
+    # 2~4 字符 n-gram 适合中文短句，无需下载向量模型即可在毫秒级完成初筛。
     for size in (2, 3, 4):
         if len(normalized) < size:
             continue
@@ -394,6 +505,19 @@ def _char_ngrams(text: str) -> list[str]:
 
 
 def _vectorize(counter: Counter[str], idf: dict[str, float], default_idf: float) -> Vector:
+    """把 n-gram 计数转换为带 IDF 权重的单位向量。
+
+    参数：
+    - counter：n-gram Counter；
+    - idf：词项 IDF 表；
+    - default_idf：未见词的默认 IDF。
+
+    返回：
+    - Vector：归一化后的 token->权重字典。
+
+    【被谁调用】：_semantic_model、semantic_scores。
+    【调用了谁】：Counter.values、math.sqrt、dict 推导。
+    """
     total = sum(counter.values()) or 1
     weighted = {
         token: (count / total) * idf.get(token, default_idf)
@@ -404,6 +528,18 @@ def _vectorize(counter: Counter[str], idf: dict[str, float], default_idf: float)
 
 
 def _cosine(left: Vector, right: Vector) -> float:
+    """计算两个已归一化向量的余弦相似度。
+
+    参数：
+    - left：第一个向量；
+    - right：第二个向量。
+
+    返回：
+    - float：0 到 1 的相似度。
+
+    【被谁调用】：semantic_scores。
+    【调用了谁】：dict.get、sum。
+    """
     if len(left) > len(right):
         left, right = right, left
     return sum(value * right.get(token, 0.0) for token, value in left.items())
@@ -411,6 +547,17 @@ def _cosine(left: Vector, right: Vector) -> float:
 
 @lru_cache(maxsize=1)
 def _semantic_model() -> SemanticModel:
+    """从标准意图例句构建字符 n-gram、IDF 和意图向量模型。
+
+    参数：
+    无；使用 INTENT_EXAMPLES 和 lru_cache 缓存。
+
+    返回：
+    - SemanticModel：意图向量表、IDF 表和默认 IDF。
+
+    【被谁调用】：semantic_scores、语义路由测试。
+    【调用了谁】：INTENT_EXAMPLES、_char_ngrams、_vectorize、Counter、math.log。
+    """
     raw_examples: list[tuple[AgentIntent, Counter[str]]] = []
     for intent, examples in INTENT_EXAMPLES.items():
         for example in examples:
@@ -419,6 +566,7 @@ def _semantic_model() -> SemanticModel:
     for _, counter in raw_examples:
         document_frequency.update(set(counter))
     total_docs = len(raw_examples)
+    # IDF 降低高频通用词权重、提升区分度更高的词项，向量做 L2 归一化后可直接点积。
     default_idf = math.log(total_docs + 1) + 1.0
     idf = {
         token: math.log((1 + total_docs) / (1 + frequency)) + 1.0
@@ -431,7 +579,17 @@ def _semantic_model() -> SemanticModel:
 
 
 def semantic_scores(message: str) -> dict[AgentIntent, float]:
-    """返回消息与每个意图最近例句的余弦相似度，范围 0~1。"""
+    """计算消息与每个意图最近例句的余弦相似度。
+
+    参数：
+    - message：用户消息。
+
+    返回：
+    - dict[AgentIntent, float]：每个意图的最高相似度。
+
+    【被谁调用】：semantic_route 和评测脚本。
+    【调用了谁】：_semantic_model、_char_ngrams、_vectorize、_cosine。
+    """
 
     intent_vectors, idf, default_idf = _semantic_model()
     query_counter = Counter(_char_ngrams(message))
@@ -454,7 +612,20 @@ def semantic_route(
     margin: float,
     unknown_threshold: float,
 ) -> IntentDecision | None:
-    """语义层分流：高置信直接返回，明确无关判 unknown，其余交给 LLM 层。"""
+    """根据阈值、边际差和 unknown 阈值决定语义层是否能直接路由。
+
+    参数：
+    - message：用户消息；
+    - threshold：Top-1 最低阈值；
+    - margin：Top-1 与 Top-2 最小差距；
+    - unknown_threshold：明确无关的最低阈值。
+
+    返回：
+    - IntentDecision | None：可确定时返回语义决策，否则交给 LLM。
+
+    【被谁调用】：graph 意图节点、三层路由测试。
+    【调用了谁】：semantic_scores、sorted、IntentDecision。
+    """
 
     scores = semantic_scores(message)
     ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
@@ -471,6 +642,7 @@ def semantic_route(
                 confidence=top_score,
             )
         return None
+    # 既要 Top-1 达到阈值，又要领先第二名足够多；模棱两可时保留给 LLM 兜底。
     if top_score >= threshold and top_score - second_score >= margin:
         return IntentDecision(
             intent=top_intent,
@@ -482,19 +654,49 @@ def semantic_route(
 
 
 class _UsageCapturingClient:
-    """按单次路由调用收集 usage，避免共享客户端上的并发串用。"""
+    """包装 LLM 客户端，按单次请求收集 usage。
+
+    职责：避免多个并发路由共享同一个客户端时把 Token 统计串用；
+    对支持 with_usage 的客户端保存 usage，否则回退普通 complete_json。
+    上游调用方：build_default_llm_router 的 router 闭包。
+    下游依赖：LLMClient、LLMUsage。
+    """
 
     def __init__(self, inner: Any) -> None:
+        """保存被包装的 LLM 客户端并初始化本次 usage 列表。
+
+        参数：
+        - inner：真实或测试 LLM 客户端。
+
+        返回：
+        - None。
+
+        【被谁调用】：build_default_llm_router。
+        【调用了谁】：无外部调用。
+        """
         self.inner = inner
         self.usages: list[LLMUsage] = []
 
     def complete_json(self, *, system_prompt: str, user_prompt: str) -> str:
+        """调用底层客户端并收集本次路由的 usage。
+
+        参数：
+        - system_prompt：路由系统提示词；
+        - user_prompt：脱敏后的用户输入 JSON。
+
+        返回：
+        - str：模型返回的 JSON 文本。
+
+        【被谁调用】：generate_validated_json 的 router 调用。
+        【调用了谁】：getattr、inner.complete_json_with_usage、inner.complete_json。
+        """
         with_usage = getattr(self.inner, "complete_json_with_usage", None)
         if callable(with_usage):
             content, usage = with_usage(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
             )
+            # usage 存在本次包装对象中，避免依赖全局共享客户端，避免并发请求串统计。
             if usage is not None:
                 self.usages.append(usage)
             return content
@@ -505,7 +707,12 @@ class _UsageCapturingClient:
 
 
 class LLMRouterCircuitBreaker:
-    """进程内轻量熔断器：连续失败后短期停止 LLM 路由调用。"""
+    """进程内轻量熔断器，连续失败后短期停止 LLM 路由调用。
+
+    职责：记录失败次数，达到阈值后 open，恢复窗口后允许一次 half-open 试探；
+    上游调用方：route_with_llm、默认熔断器工厂。
+    下游依赖：threading、time.monotonic。
+    """
 
     def __init__(
         self,
@@ -513,6 +720,18 @@ class LLMRouterCircuitBreaker:
         failure_threshold: int = 3,
         recovery_time_seconds: float = 60.0,
     ) -> None:
+        """设置失败阈值、恢复时间和锁状态。
+
+        参数：
+        - failure_threshold：连续失败阈值；
+        - recovery_time_seconds：打开后恢复等待秒数。
+
+        返回：
+        - None。
+
+        【被谁调用】：默认熔断器工厂和测试。
+        【调用了谁】：threading.Lock。
+        """
         self.failure_threshold = max(1, int(failure_threshold))
         self.recovery_time_seconds = max(0.0, float(recovery_time_seconds))
         self._failures = 0
@@ -521,22 +740,56 @@ class LLMRouterCircuitBreaker:
         self._lock = threading.Lock()
 
     def allow_request(self) -> bool:
+        """判断当前是否允许发起 LLM 路由请求。
+
+        参数：
+        无。
+
+        返回：
+        - bool：闭态允许，open 时拒绝，恢复窗口后允许一次 half-open。
+
+        【被谁调用】：route_with_llm。
+        【调用了谁】：time.monotonic、锁。
+        """
         with self._lock:
             if self._opened_at is None:
                 return True
             elapsed = time.monotonic() - self._opened_at
+            # open 超过恢复时间后只放行一次 half-open 试探，成功则闭合，失败立即重新打开。
             if elapsed >= self.recovery_time_seconds and not self._half_open:
                 self._half_open = True
                 return True
             return False
 
     def record_success(self) -> None:
+        """记录一次成功并重置熔断器到 closed。
+
+        参数：
+        无。
+
+        返回：
+        - None。
+
+        【被谁调用】：route_with_llm 成功分支。
+        【调用了谁】：锁和状态清零。
+        """
         with self._lock:
             self._failures = 0
             self._opened_at = None
             self._half_open = False
 
     def record_failure(self) -> None:
+        """记录一次失败并在达到阈值时打开熔断器。
+
+        参数：
+        无。
+
+        返回：
+        - None。
+
+        【被谁调用】：route_with_llm 异常分支。
+        【调用了谁】：time.monotonic、锁。
+        """
         with self._lock:
             if self._half_open:
                 self._half_open = False
@@ -549,6 +802,17 @@ class LLMRouterCircuitBreaker:
 
     @property
     def is_open(self) -> bool:
+        """返回熔断器是否处于打开状态（half-open 不算 open）。
+
+        参数：
+        无。
+
+        返回：
+        - bool：是否阻止新请求。
+
+        【被谁调用】：监控、测试和调试。
+        【调用了谁】：锁和 _opened_at 读取。
+        """
         with self._lock:
             return self._opened_at is not None and not self._half_open
 
@@ -558,6 +822,17 @@ _default_circuit_breaker: LLMRouterCircuitBreaker | None = None
 
 
 def _get_default_circuit_breaker() -> LLMRouterCircuitBreaker:
+    """惰性创建进程级默认熔断器。
+
+    参数：
+    无。
+
+    返回：
+    - LLMRouterCircuitBreaker：共享实例。
+
+    【被谁调用】：route_with_llm。
+    【调用了谁】：settings、LLMRouterCircuitBreaker、threading.Lock。
+    """
     global _default_circuit_breaker
     with _default_breaker_lock:
         if _default_circuit_breaker is None:
@@ -569,12 +844,34 @@ def _get_default_circuit_breaker() -> LLMRouterCircuitBreaker:
 
 
 def reset_default_circuit_breaker() -> None:
+    """重置进程级默认熔断器，主要供测试隔离状态。
+
+    参数：
+    无。
+
+    返回：
+    - None。
+
+    【被谁调用】：测试夹具和运维脚本。
+    【调用了谁】：_default_breaker_lock。
+    """
     global _default_circuit_breaker
     with _default_breaker_lock:
         _default_circuit_breaker = None
 
 
 def _nonnegative_int(value: Any) -> int:
+    """把任意值安全转换为非负整数。
+
+    参数：
+    - value：待转换值。
+
+    返回：
+    - int：非法或负数返回 0。
+
+    【被谁调用】：_decision_with_usage。
+    【调用了谁】：int、max。
+    """
     try:
         return max(0, int(value or 0))
     except (TypeError, ValueError):
@@ -589,6 +886,20 @@ def _decision_with_usage(
     confidence: float = 0.0,
     raw: Any = None,
 ) -> IntentDecision:
+    """构造带 Token 统计的 IntentDecision。
+
+    参数：
+    - intent：路由意图；
+    - source：路由来源；
+    - score/confidence：分数与置信度；
+    - raw：可选的 usage 元数据。
+
+    返回：
+    - IntentDecision：补齐 prompt/completion/total tokens 和 model_calls。
+
+    【被谁调用】：路由结果构造函数。
+    【调用了谁】：_nonnegative_int、IntentDecision。
+    """
     data = raw if isinstance(raw, dict) else {}
     return IntentDecision(
         intent=intent,
@@ -603,6 +914,17 @@ def _decision_with_usage(
 
 
 def _coerce_llm_decision(raw: Any) -> IntentDecision:
+    """把 LLM 原始结构化输出转换为安全 IntentDecision。
+
+    参数：
+    - raw：LLM 返回的字典。
+
+    返回：
+    - IntentDecision：非法/低置信度/需澄清时回退 unknown。
+
+    【被谁调用】：route_with_llm、LLM 路由测试。
+    【调用了谁】：AgentIntent、_decision_with_usage。
+    """
     if not isinstance(raw, dict):
         return _decision_with_usage(AgentIntent.UNKNOWN, "llm_invalid_output")
     intent_value = str(raw.get("intent") or "unknown").strip()
@@ -643,7 +965,12 @@ def _coerce_llm_decision(raw: Any) -> IntentDecision:
 
 
 class LLMRouterConcurrencyGate:
-    """进程内并发闸门：限制同时进行的 LLM 路由调用，超额快速失败。"""
+    """进程内并发闸门，限制同时进行的 LLM 路由调用。
+
+    职责：用 BoundedSemaphore 限制并发，queue_timeout_seconds 控制等待；
+    上游调用方：route_with_llm、默认闸门工厂。
+    下游依赖：threading.BoundedSemaphore。
+    """
 
     def __init__(
         self,
@@ -651,16 +978,50 @@ class LLMRouterConcurrencyGate:
         max_concurrency: int = 4,
         queue_timeout_seconds: float = 1.0,
     ) -> None:
+        """初始化并发上限和排队超时。
+
+        参数：
+        - max_concurrency：最大并发数；
+        - queue_timeout_seconds：等待令牌的秒数。
+
+        返回：
+        - None。
+
+        【被谁调用】：默认闸门工厂和测试。
+        【调用了谁】：threading.BoundedSemaphore。
+        """
         self.max_concurrency = max(1, min(64, int(max_concurrency)))
         self.queue_timeout_seconds = max(0.0, float(queue_timeout_seconds))
         self._semaphore = threading.BoundedSemaphore(self.max_concurrency)
 
     def acquire(self) -> bool:
+        """尝试取得一个并发令牌。
+
+        参数：
+        无。
+
+        返回：
+        - bool：取得令牌返回 True，超时/无令牌返回 False。
+
+        【被谁调用】：route_with_llm。
+        【调用了谁】：BoundedSemaphore.acquire。
+        """
         if self.queue_timeout_seconds <= 0:
             return self._semaphore.acquire(blocking=False)
         return self._semaphore.acquire(timeout=self.queue_timeout_seconds)
 
     def release(self) -> None:
+        """释放一个并发令牌。
+
+        参数：
+        无。
+
+        返回：
+        - None。
+
+        【被谁调用】：route_with_llm 的 finally。
+        【调用了谁】：BoundedSemaphore.release。
+        """
         self._semaphore.release()
 
 
@@ -669,6 +1030,17 @@ _default_router_gate: LLMRouterConcurrencyGate | None = None
 
 
 def _get_default_router_gate() -> LLMRouterConcurrencyGate:
+    """惰性创建进程级默认并发闸门。
+
+    参数：
+    无。
+
+    返回：
+    - LLMRouterConcurrencyGate：共享闸门。
+
+    【被谁调用】：route_with_llm。
+    【调用了谁】：settings、LLMRouterConcurrencyGate、threading.Lock。
+    """
     global _default_router_gate
     with _default_gate_lock:
         if _default_router_gate is None:
@@ -680,6 +1052,17 @@ def _get_default_router_gate() -> LLMRouterConcurrencyGate:
 
 
 def reset_default_router_gate() -> None:
+    """重置进程级默认并发闸门，供测试隔离。
+
+    参数：
+    无。
+
+    返回：
+    - None。
+
+    【被谁调用】：测试夹具和运维脚本。
+    【调用了谁】：_default_gate_lock。
+    """
     global _default_router_gate
     with _default_gate_lock:
         _default_router_gate = None
@@ -694,18 +1077,35 @@ def route_with_llm(
     circuit_breaker: LLMRouterCircuitBreaker | None = None,
     concurrency_gate: LLMRouterConcurrencyGate | None = None,
 ) -> IntentDecision:
-    """调用 LLM 路由并做异常、熔断、并发限制、低置信度和非法输出兜底。"""
+    """调用 LLM 路由并执行熔断、并发、异常、低置信度和非法输出兜底。
+
+    参数：
+    - router：模型路由函数；
+    - message：用户消息；
+    - context：会话上下文；
+    - confidence_threshold：最低接受置信度；
+    - circuit_breaker/concurrency_gate：可选注入测试替身。
+
+    返回：
+    - IntentDecision：成功决策或 unknown 安全回退。
+
+    【被谁调用】：graph 意图节点、LLM 路由测试。
+    【调用了谁】：熔断器、并发闸门、router、_coerce_llm_decision、logger。
+    """
 
     breaker = circuit_breaker or _get_default_circuit_breaker()
+    # 路由优先跳过 LLM 调用并回退 unknown，保证外部模型故障不会阻塞业务查询。
     if not breaker.allow_request():
         logger.warning("LLM 路由熔断中，跳过模型调用")
         return IntentDecision(intent=AgentIntent.UNKNOWN, source="llm_circuit_open")
     gate = concurrency_gate or _get_default_router_gate()
+    # 并发闸门控制在线请求数，排队超时后快速降级，避免请求线程无限堆积。
     if not gate.acquire():
         logger.warning("LLM 路由并发达到上限，快速回退")
         return IntentDecision(intent=AgentIntent.UNKNOWN, source="llm_concurrency_limited")
     try:
         raw = router(message, context)
+    # LLM 路由异常只影响当前意图决策，必须降级为 unknown，不能把堆栈暴露给用户。
     except Exception as exc:  # LLM 故障不能影响只读查询和人工确认边界
         breaker.record_failure()
         logger.warning("LLM 意图路由失败 error=%s", type(exc).__name__)
@@ -716,6 +1116,7 @@ def route_with_llm(
     decision = _coerce_llm_decision(raw)
     if decision.intent == AgentIntent.UNKNOWN:
         return decision
+    # 低置信度结果不直接执行工具，回退为 unknown/澄清，降低误选工具风险。
     if decision.confidence < confidence_threshold:
         return IntentDecision(
             intent=AgentIntent.UNKNOWN,
@@ -737,13 +1138,36 @@ def route_with_llm(
     return decision
 
 
+# 发送给外部模型前必须脱敏手机号和邮箱，并限制文本长度，减少隐私和 Token 风险。
 def _redact_for_llm(message: str) -> str:
+    """对发送给 LLM 的消息做手机号/邮箱脱敏和长度截断。
+
+    参数：
+    - message：原始消息。
+
+    返回：
+    - str：脱敏且最多 1000 字符的文本。
+
+    【被谁调用】：build_default_llm_router、历史摘要。
+    【调用了谁】：re.sub、字符串切片。
+    """
     text = re.sub(r"1[3-9]\d{9}", "[PHONE]", message)
     text = re.sub(r"\S+@\S+", "[EMAIL]", text)
     return text[:1000]
 
 
 def _validate_llm_router_payload(data: dict[str, Any]) -> dict[str, Any]:
+    """校验 LLM 返回的意图、置信度和澄清字段。
+
+    参数：
+    - data：模型 JSON 字典。
+
+    返回：
+    - dict[str, Any]：规范化后的合法 payload。
+
+    【被谁调用】：generate_validated_json 的 validator。
+    【调用了谁】：AgentIntent、float、ValueError。
+    """
     intent_value = str(data.get("intent") or "").strip()
     allowed = {intent.value for intent in AgentIntent}
     if intent_value not in allowed:
@@ -767,8 +1191,19 @@ def _validate_llm_router_payload(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def build_default_llm_router(config: Settings | None = None) -> LLMRouter | None:
-    """仅在 real 模式构造 LLM 路由；mock 模式保持零模型调用。"""
+    """按配置构造默认 LLM 路由函数，mock 模式返回 None。
 
+    参数：
+    - config：可选 Settings 覆盖，默认全局 settings。
+
+    返回：
+    - LLMRouter | None：real 模式下可用路由器，否则 None。
+
+    【被谁调用】：graph 应用初始化。
+    【调用了谁】：settings、get_default_llm_client、get_active_prompt、generate_validated_json。
+    """
+
+    # mock 模式禁止构造真实客户端，保证测试和本地演示零外部费用。
     active = config or settings
     if not active.agent_llm_routing_enabled or active.llm_mode != "real":
         return None
@@ -790,12 +1225,26 @@ def build_default_llm_router(config: Settings | None = None) -> LLMRouter | None
     ).system_prompt
 
     def router(message: str, context: dict[str, Any]) -> dict[str, Any]:
+        """把消息、上下文和历史压缩成脱敏 prompt 并调用 LLM。
+
+        参数：
+        - message：用户当前消息；
+        - context：业务上下文和历史摘要来源。
+
+        返回：
+        - dict[str, Any]：模型原始路由结果和 usage 元数据。
+
+        【被谁调用】：route_with_llm 的 router 参数。
+        【调用了谁】：_redact_for_llm、json.dumps、generate_validated_json、_UsageCapturingClient。
+        """
+        # 只把少量业务编号传给模型，不发送完整简历、敏感信息或数据库内容。
         context_summary = {
             key: context.get(key)
             for key in ("job_id", "task_id", "candidate_code", "result_id", "batch_code")
             if context.get(key)
         }
 
+        # 历史只取最近 6 条并再次脱敏，控制上下文长度和隐私暴露。
         raw_history = context.get("_conversation_history") or []
         history_summary: list[dict[str, Any]] = []
         if isinstance(raw_history, list):
@@ -824,6 +1273,7 @@ def build_default_llm_router(config: Settings | None = None) -> LLMRouter | None
             ensure_ascii=False,
         )
         capturing_client = _UsageCapturingClient(client)
+        # 模型输出必须经过 schema validator；generate_validated_json 最多做有限格式修复。
         result = generate_validated_json(
             capturing_client,
             system_prompt=system_prompt,
@@ -831,6 +1281,7 @@ def build_default_llm_router(config: Settings | None = None) -> LLMRouter | None
             validator=_validate_llm_router_payload,
         )
         decision = dict(result.value)
+        # 把调用次数和 token 消耗附加到决策中，供评测、消融实验和审计统计。
         decision["_model_calls"] = max(1, result.repair_attempts + 1)
         decision["_prompt_tokens"] = sum(usage.prompt_tokens for usage in capturing_client.usages)
         decision["_completion_tokens"] = sum(
