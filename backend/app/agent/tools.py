@@ -1,7 +1,18 @@
-"""Agent 可调用的高层业务工具注册表，区分只读工具和需要人工确认的写操作。"""
+"""Agent 可调用高层业务工具的注册表和参数白名单。
+
+职责：
+- 只向 Agent 暴露任务级业务语义，不暴露数据库 CRUD 或任意 SQL；
+- 用 read_only/requires_confirmation 标记只读查询和人工确认写操作；
+- 给每个工具定义 JSON Schema 参数范围，供参数校验和前端展示使用；
+- 按固定顺序注册工具，并用 TOOLS_BY_NAME 提供安全白名单查询。
+
+上游调用方：executors 工具执行器、planner、plan_validator、工具评测和测试。
+下游依赖：app.schemas.contracts.ToolDefinition。
+"""
 
 from app.schemas.contracts import ToolDefinition
 
+# 工具清单是 Agent 能力边界：新增工具必须同步 executor、plan validator 和评测集。
 TOOL_DEFINITIONS = [
     ToolDefinition(
         name="search_jobs",
@@ -97,6 +108,7 @@ TOOL_DEFINITIONS = [
             },
         },
     ),
+    # 从这里开始是需要人工确认的写工具；它们不能与只读工具同等自动执行。
     ToolDefinition(
         name="start_screening",
         description="创建筛选任务",
@@ -183,4 +195,5 @@ TOOL_DEFINITIONS = [
     ),
 ]
 
+# 名称到定义的映射用于执行前查白名单；未知工具名会被统一拒绝。
 TOOLS_BY_NAME = {tool.name: tool for tool in TOOL_DEFINITIONS}
