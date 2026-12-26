@@ -1,4 +1,9 @@
-"""Agent 最终回答组织 Prompt 的版本化定义。"""
+"""Agent 最终回答组织 Prompt 的版本化定义。
+
+职责：定义 Agent 最终回答 Prompt 常量和版本。
+上游调用方：Prompt catalog 与 react_loop 回答合成。
+下游依赖：registry.PromptSpec。
+"""
 
 from app.agent.prompts.registry import PromptSpec
 

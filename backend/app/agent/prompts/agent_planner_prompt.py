@@ -1,4 +1,9 @@
-"""多意图计划生成 Prompt 的版本化定义。"""
+"""多意图计划生成 Prompt 的版本化定义。
+
+职责：定义多意图 Planner Prompt 常量和版本。
+上游调用方：Prompt catalog 与 planner/Agent 服务。
+下游依赖：registry.PromptSpec。
+"""
 
 from app.agent.prompts.registry import PromptSpec
 

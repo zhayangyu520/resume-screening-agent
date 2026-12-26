@@ -1,4 +1,9 @@
-"""API v1 总路由：聚合健康检查、岗位、文件、任务、候选人和 Agent 路由。"""
+"""API v1 总路由：聚合健康检查、岗位、文件、任务、候选人和 Agent 路由。
+
+职责：API v1 路由聚合入口：挂载认证、用户、任务、复核、审计和 Agent 路由。
+上游调用方：main.FastAPI 应用。
+下游依赖：各 v1 路由模块。
+"""
 
 from fastapi import APIRouter
 
