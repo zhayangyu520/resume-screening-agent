@@ -1,4 +1,14 @@
-"""只读多意图计划生成器：把已识别的多个只读意图转换为受控计划。"""
+"""只读多意图计划生成器：把多个已识别意图编排为受控顺序计划。
+
+职责：
+- 把 AgentIntent 映射到高层业务工具；
+- 判断多意图是否可组成计划，并限制步骤数和写操作数量；
+- 按业务依赖排序步骤，为“第一名/第二名”等结果建立动态绑定；
+- 写步骤只能位于末尾并标记 requires_confirmation=true。
+
+上游调用方：graph 多意图 Plan 分支、Agent 计划测试和评测。
+下游依赖：AgentIntent、AgentPlan/AgentPlanStep、工具映射和参数提取器。
+"""
 
 from __future__ import annotations
 
@@ -9,6 +19,7 @@ from uuid import uuid4
 from app.schemas.agent_plan import AgentPlan, AgentPlanStep
 from app.schemas.contracts import AgentIntent
 
+# 意图到工具的固定映射是 Planner 的工具白名单，未知意图不会生成可执行步骤。
 READ_ONLY_INTENT_TOOLS: dict[AgentIntent, str] = {
     AgentIntent.SEARCH_JOBS: "search_jobs",
     AgentIntent.GET_JOB: "get_job",
@@ -27,6 +38,7 @@ CONFIRMABLE_WRITE_INTENT_TOOLS: dict[AgentIntent, str] = {
     AgentIntent.GENERATE_COMMENT_DRAFT: "generate_comment_draft",
 }
 
+# 写意图集合用于标记 requires_confirmation，并限制计划最多出现一个写步骤。
 WRITE_INTENTS: frozenset[AgentIntent] = frozenset(
     {
         AgentIntent.START_SCREENING,
@@ -37,6 +49,7 @@ WRITE_INTENTS: frozenset[AgentIntent] = frozenset(
     }
 )
 
+# 计划按业务依赖预排序：先查任务/排名，再查候选人，最后才允许发起写操作。
 _INTENT_ORDER: dict[AgentIntent, int] = {
     AgentIntent.GET_TASK_STATUS: 10,
     AgentIntent.QUERY_RANKINGS: 20,
@@ -54,7 +67,17 @@ _INTENT_ORDER: dict[AgentIntent, int] = {
 
 
 def parse_intents(values: Iterable[str]) -> list[AgentIntent]:
-    """把字符串意图转换为 AgentIntent，并保持去重顺序。"""
+    """把字符串列表转换为 AgentIntent 并保持顺序去重。
+
+    参数：
+    - values：原始意图字符串可迭代对象。
+
+    返回：
+    - list[AgentIntent]：忽略未知值后的合法去重意图。
+
+    【被谁调用】：API 输入解析、测试和计划构建。
+    【调用了谁】：AgentIntent、list 去重判断。
+    """
 
     result: list[AgentIntent] = []
     for value in values:
@@ -68,7 +91,17 @@ def parse_intents(values: Iterable[str]) -> list[AgentIntent]:
 
 
 def can_build_read_only_plan(intents: Iterable[AgentIntent]) -> bool:
-    """只有全部为只读意图且至少有 2 个不同意图时才生成只读计划。"""
+    """判断意图集合是否可组成只读多步骤计划。
+
+    参数：
+    - intents：候选意图集合。
+
+    返回：
+    - bool：至少 2 个且全部属于只读工具映射时为 True。
+
+    【被谁调用】：can_build_plan。
+    【调用了谁】：READ_ONLY_INTENT_TOOLS。
+    """
 
     values = list(intents)
     return len(values) >= 2 and all(intent in READ_ONLY_INTENT_TOOLS for intent in values)
@@ -77,7 +110,18 @@ def can_build_read_only_plan(intents: Iterable[AgentIntent]) -> bool:
 def can_build_plan(
     intents: Iterable[AgentIntent], *, allow_confirmable_writes: bool = False
 ) -> bool:
-    """判断意图是否可组成受控计划；写操作最多一个且必须可人工确认。"""
+    """判断意图集合能否组成受控计划。
+
+    参数：
+    - intents：候选意图集合；
+    - allow_confirmable_writes：是否允许一个可确认的末尾写步骤。
+
+    返回：
+    - bool：步骤数、工具类型和写操作数量均满足约束时为 True。
+
+    【被谁调用】：build_plan。
+    【调用了谁】：can_build_read_only_plan、READ_ONLY_INTENT_TOOLS、CONFIRMABLE_WRITE_INTENT_TOOLS、WRITE_INTENTS。
+    """
 
     values = list(intents)
     if len(values) < 2:
@@ -101,13 +145,29 @@ def build_plan(
     max_steps: int = 3,
     allow_confirmable_writes: bool = False,
 ) -> AgentPlan | None:
-    """生成受控顺序计划；写步骤只能位于末尾并标记为等待确认。"""
+    """构建受控顺序计划并绑定排名结果的动态引用。
+
+    参数：
+    - message：原始用户消息，用于识别“第一/第二”等目标；
+    - context：会话业务上下文；
+    - detected_intents：已识别意图；
+    - argument_extractor：按工具名提取基础参数的函数；
+    - max_steps：最大计划步骤数；
+    - allow_confirmable_writes：是否允许末尾单个写步骤。
+
+    返回：
+    - AgentPlan | None：满足约束时返回计划，否则 None。
+
+    【被谁调用】：graph 多意图节点、build_read_only_plan。
+    【调用了谁】：can_build_plan、_INTENT_ORDER、argument_extractor、AgentPlanStep、AgentPlan。
+    """
 
     intents = list(dict.fromkeys(detected_intents))
     if not can_build_plan(intents, allow_confirmable_writes=allow_confirmable_writes):
         return None
     if len(intents) > max_steps:
         return None
+    # 固定排序避免用户语序不同导致执行顺序变化；排序后的写意图自然落在末尾。
     ordered = sorted(intents, key=lambda intent: _INTENT_ORDER.get(intent, 99))
     steps: list[AgentPlanStep] = []
     rank_step_id: str | None = None
@@ -118,6 +178,7 @@ def build_plan(
         depends_on: list[str] = []
         bindings: dict[str, str] = {}
 
+        # 后续步骤引用排名输出的动态路径，绑定表达式在运行时由执行器解析。
         if tool_name == "compare_candidates" and rank_step_id:
             first_ref = f"$steps.{rank_step_id}.items[0].candidate_code"
             second_ref = f"$steps.{rank_step_id}.items[1].candidate_code"
@@ -162,6 +223,7 @@ def build_plan(
                 }
                 depends_on = [rank_step_id]
 
+        # 步骤 ID 使用 s1/s2/... 作为计划内稳定引用，依赖和绑定都指向它。
         step_id = f"s{index}"
         is_write = intent in WRITE_INTENTS
         steps.append(
@@ -175,6 +237,7 @@ def build_plan(
                 requires_confirmation=is_write,
             )
         )
+        # 记录排名步骤 ID，供后续详情/解释/对比/写草稿步骤建立依赖。
         if tool_name == "get_rankings":
             rank_step_id = step_id
 
@@ -193,7 +256,21 @@ def build_read_only_plan(
     *,
     max_steps: int = 3,
 ) -> AgentPlan | None:
-    """兼容入口：只构建只读计划。"""
+    """兼容旧调用方的只读计划构建入口。
+
+    参数：
+    - message：原始消息；
+    - context：业务上下文；
+    - detected_intents：意图列表；
+    - argument_extractor：参数提取器；
+    - max_steps：最大步骤数。
+
+    返回：
+    - AgentPlan | None：只读计划或 None。
+
+    【被谁调用】：旧版 graph/测试入口。
+    【调用了谁】：build_plan(allow_confirmable_writes=False)。
+    """
 
     return build_plan(
         message,
