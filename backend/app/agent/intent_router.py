@@ -1222,10 +1222,6 @@ def build_default_llm_router(config: Settings | None = None) -> LLMRouter | None
     if client is None:
         return None
 
-    system_prompt = get_active_prompt(
-        "agent_router", active.agent_router_prompt_version
-    ).system_prompt
-
     def router(message: str, context: dict[str, Any]) -> dict[str, Any]:
         """把消息、上下文和历史压缩成脱敏 prompt 并调用 LLM。
 
@@ -1278,7 +1274,7 @@ def build_default_llm_router(config: Settings | None = None) -> LLMRouter | None
         # 模型输出必须经过 schema validator；generate_validated_json 最多做有限格式修复。
         result = generate_validated_json(
             capturing_client,
-            system_prompt=system_prompt,
+            system_prompt=get_active_prompt("agent_router", active.agent_router_prompt_version),
             user_prompt=user_prompt,
             validator=_validate_llm_router_payload,
         )

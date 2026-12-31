@@ -25,6 +25,7 @@ from openai import (
 )
 from pydantic import ValidationError
 
+from app.agent.prompts.registry import PromptSpec, prompt_metadata
 from app.core.config import Settings, settings
 from app.core.request_context import get_trace_id
 
@@ -414,7 +415,7 @@ def parse_json_object(raw: str) -> dict[str, Any]:
 def generate_validated_json(
     client: LLMClient,
     *,
-    system_prompt: str,
+    system_prompt: str | PromptSpec,
     user_prompt: str,
     validator: Callable[[dict[str, Any]], T],
     max_repairs: int = 2,
@@ -430,9 +431,19 @@ def generate_validated_json(
 
     errors: list[str] = []
     last_raw: str | None = None
+    # 只记录实际选中的版本，不记录模板正文、用户输入或候选人信息。
+    metadata = None
+    if isinstance(system_prompt, PromptSpec):
+        metadata = prompt_metadata(system_prompt)
+        system_prompt = system_prompt.system_prompt
     prompt = user_prompt
     for attempt in range(max_repairs + 1):
         try:
+            if metadata is not None:
+                logger.info(
+                    "prompt_call %s",
+                    json.dumps({**metadata, "trace_id": get_trace_id(), "attempt": attempt + 1}),
+                )
             raw = client.complete_json(system_prompt=system_prompt, user_prompt=prompt)
             last_raw = raw
             data = parse_json_object(raw)
