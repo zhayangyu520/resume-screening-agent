@@ -39,6 +39,13 @@ TOOL_DEFINITIONS = [
         },
     ),
     ToolDefinition(
+        name="list_recent_tasks",
+        description="按创建顺序倒序列出最近五个筛选任务的编号、状态和进度",
+        read_only=True,
+        requires_confirmation=False,
+        input_schema={"type": "object", "properties": {}},
+    ),
+    ToolDefinition(
         name="get_task_status",
         description="读取筛选任务状态和版本快照",
         read_only=True,

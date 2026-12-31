@@ -379,6 +379,7 @@ def _extract_comment_text(message: str) -> str | None:
 INTENT_TOOL_MAP: dict[AgentIntent, str | None] = {
     AgentIntent.SEARCH_JOBS: "search_jobs",
     AgentIntent.GET_JOB: "get_job",
+    AgentIntent.LIST_RECENT_TASKS: "list_recent_tasks",
     AgentIntent.GET_TASK_STATUS: "get_task_status",
     AgentIntent.QUERY_RANKINGS: "get_rankings",
     AgentIntent.GET_CANDIDATE_DETAIL: "get_candidate_detail",
@@ -473,7 +474,8 @@ def _intent_scores(
 
     # 排名：识别“排名/前N/分数最高/从高到低”，岗位搜索里的前N不做排名。
     ranking_markers = (
-        "排名", "排序结果", "候选人列表", "前几", "分数最高", "最高分", "从高到低", "按总分"
+        "排名", "筛选结果", "排序结果", "候选人列表", "前几", "分数最高",
+        "最高分", "从高到低", "按总分",
     )
     if any(keyword in message for keyword in ranking_markers):
         add(AgentIntent.QUERY_RANKINGS, 10)
@@ -556,12 +558,28 @@ def _intent_scores(
     if has_job_word and not context.get("job_id") and scores[AgentIntent.GET_JOB] < 8:
         add(AgentIntent.SEARCH_JOBS, 5)
 
-    # 写操作 start_screening：筛一下/筛简历也应识别；但不要抢走筛选进度。
-    if re.search(r"筛一下|筛简历|筛选", message):
-        points = 4 if any(keyword in message for keyword in ("筛选进度", "筛选结果")) else 10
-        add(AgentIntent.START_SCREENING, points)
-    if re.search(r"(开始|发起|创建).{0,8}筛选", message):
+    # “筛选任务”也可以是查询对象。仅在有明确动作时给创建任务加分。
+    if re.search(
+        r"筛一下|筛简历|筛选(?:这批|该批|一批|简历|一下)"
+        r"|(?:开始|发起|创建|启动|执行|重新)(?:一个|一次|新的|一轮|批量|进行)?筛选",
+        message,
+    ):
         add(AgentIntent.START_SCREENING, 10)
+    if re.search(
+        r"(?:有哪些|有什么|列出|列一下|查看|查询|看看)(?:最近|近期)?的?(?:筛选)?任务"
+        r"|任务列表|任务有哪些|最近的?筛选任务",
+        message,
+    ) and not (
+        has_task_code
+        or scores[AgentIntent.START_SCREENING]
+        or scores[AgentIntent.GET_TASK_STATUS]
+        or scores[AgentIntent.QUERY_RANKINGS]
+        or re.search(
+            r"第一个|最后一个|最近一个|最新一个|这个任务|该任务|当前任务|今天|昨天|昨日",
+            message,
+        )
+    ):
+        add(AgentIntent.LIST_RECENT_TASKS, 12)
 
     # 指代消解：只在明确“继续/刚才/然后呢”等追问语时使用上下文。
     if max(scores.values()) < 6:

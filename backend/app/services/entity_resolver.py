@@ -117,8 +117,11 @@ def _is_recent_task_reference(message: str) -> bool:
     返回：bool。
     【被谁调用】：_resolve_temporal_task。【调用了谁】：关键词包含判断。
     """
-    return "任务" in message and any(
-        keyword in message for keyword in ("最近一个任务", "最近的任务", "最近的任务", "最新任务")
+    return any(
+        keyword in message
+        for keyword in (
+            "最近一个任务", "最近一个筛选任务", "最近的任务", "最新任务", "最新一个筛选任务",
+        )
     )
 
 
