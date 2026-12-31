@@ -1,0 +1,52 @@
+{
+  "mode": "offline_stub",
+  "planner": "gateway_probe",
+  "calls": [
+    {
+      "prompt_id": "agent_router",
+      "prompt_version": "agent-router-v1",
+      "prompt_hash": "f8000b355fc9ac7f359c612990b4717d4f4890b222262bccf58770de5ad61ed8",
+      "output_schema_version": "agent-intent-v1",
+      "trace_id": "PV02-agent-router-v1",
+      "attempt": 1
+    },
+    {
+      "prompt_id": "agent_router",
+      "prompt_version": "agent-router-v2",
+      "prompt_hash": "e27455d55bf85197773ff592883c9f5bbe85b7c596e22aaba3dd871367c0bf85",
+      "output_schema_version": "agent-intent-v1",
+      "trace_id": "PV02-agent-router-v2",
+      "attempt": 1
+    },
+    {
+      "prompt_id": "agent_planner",
+      "prompt_version": "agent-planner-v1",
+      "prompt_hash": "1aa41169139ffd678820ab6953ec2ecb43ed7286852b88417b162f273e1d15a1",
+      "output_schema_version": "agent-plan-v1",
+      "trace_id": "PV01-planner",
+      "attempt": 1
+    },
+    {
+      "prompt_id": "agent_react",
+      "prompt_version": "agent-react-v1",
+      "prompt_hash": "592d01fa06006adbff06e924fe410d0e41bc61bc2c8652c9a3f06dbd534497f9",
+      "output_schema_version": "react-decision-v1",
+      "trace_id": "PV01-react",
+      "attempt": 1
+    },
+    {
+      "prompt_id": "agent_answer",
+      "prompt_version": "agent-answer-v1",
+      "prompt_hash": "4c107900e8b79294f8a031cf32c97e2eb54824738ebff0ed4ecc2037da8dcfd7",
+      "output_schema_version": "agent-answer-v1",
+      "trace_id": "PV01-answer",
+      "attempt": 1
+    }
+  ],
+  "unchanged_rows": {
+    "screening_tasks": 1,
+    "screening_results": 2,
+    "resume_versions": 2,
+    "audit_events": 13
+  }
+}

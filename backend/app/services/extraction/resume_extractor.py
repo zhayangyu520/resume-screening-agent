@@ -956,7 +956,7 @@ def extract_resume_detailed(
             client,
             system_prompt=get_active_prompt(
                 "resume_extraction", settings.resume_prompt_version
-            ).system_prompt,
+            ),
             user_prompt=user_prompt,
             validator=validator,
             max_repairs=max_repairs,

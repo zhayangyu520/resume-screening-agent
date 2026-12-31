@@ -487,7 +487,7 @@ def extract_jd_detailed(
             client,
             system_prompt=get_active_prompt(
                 "jd_parse", settings.jd_prompt_version
-            ).system_prompt,
+            ),
             user_prompt=build_jd_user_prompt(raw, job_id, version_no),
             validator=validator,
             max_repairs=max_repairs,

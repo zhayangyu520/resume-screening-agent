@@ -324,7 +324,7 @@ def _make_llm_decider():
                 client,
                 system_prompt=get_active_prompt(
                     "agent_react", settings.agent_react_prompt_version
-                ).system_prompt,
+                ),
                 user_prompt=json.dumps(payload, ensure_ascii=False),
                 validator=ReactDecision.model_validate,
                 max_repairs=2,
@@ -507,7 +507,7 @@ def _compose_answer(
             client,
             system_prompt=get_active_prompt(
                 "agent_answer", settings.agent_answer_prompt_version
-            ).system_prompt,
+            ),
             user_prompt=json.dumps(payload, ensure_ascii=False),
             validator=ReactAnswer.model_validate,
             max_repairs=2,
