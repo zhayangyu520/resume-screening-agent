@@ -168,6 +168,7 @@ class AgentIntent(StrEnum):
     GET_JOB = "get_job"
     START_SCREENING = "start_screening"
     RESOLVE_UNKNOWN = "resolve_unknown"
+    LIST_RECENT_TASKS = "list_recent_tasks"
     GET_TASK_STATUS = "get_task_status"
     QUERY_RANKINGS = "query_rankings"
     GET_CANDIDATE_DETAIL = "get_candidate_detail"

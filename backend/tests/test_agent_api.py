@@ -1053,6 +1053,54 @@ def test_agent_reviewer_start_screening_returns_role_guidance(
     assert "确认令牌" not in body["answer"]
     assert len(list(db_session.scalars(select(ScreeningTask)))) == before
 
+@pytest.mark.parametrize(
+    ("message", "tool", "expected"),
+    [
+        ("最近有哪些筛选任务？", "list_recent_tasks", "TASK-AGENT-001"),
+        ("最近一个筛选任务", "get_task_status", "100%"),
+        ("最近创建的筛选任务有哪些？", "list_recent_tasks", "TASK-AGENT-001"),
+        ("查看筛选任务列表", "list_recent_tasks", "TASK-AGENT-001"),
+        ("查看筛选结果", "get_rankings", CANDIDATE_CODE),
+        ("查询筛选任务进度", "get_task_status", "100%"),
+        ("发起一次筛选任务", "start_screening", None),
+    ],
+)
+def test_screening_query_and_creation_routes(
+    client, db_session, recruiter_headers, message, tool, expected
+):
+    """BUG-016：上下文可写时，只有主动发起筛选才应返回确认卡。"""
+    seeded = _seed_agent_data(db_session)
+    thread = _create_thread(client, recruiter_headers)
+    before = list(db_session.scalars(select(ScreeningTask.id)))
+    response = client.post(
+        f"/api/v1/agent/threads/{thread}/messages",
+        headers=recruiter_headers,
+        json={"message": message, "context": _screening_context(seeded)},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["tool_name"] == tool
+    assert list(db_session.scalars(select(ScreeningTask.id))) == before
+    if expected is None:
+        assert body["pending_confirmation"]["action"] == "start_screening"
+    else:
+        assert body["pending_confirmation"] is None
+        assert expected in body["answer"]
+
+
+def test_recent_screening_tasks_empty(client, recruiter_headers):
+    """无任务、无上下文时也应走只读工具。"""
+    thread = _create_thread(client, recruiter_headers)
+    body = client.post(
+        f"/api/v1/agent/threads/{thread}/messages",
+        headers=recruiter_headers,
+        json={"message": "最近有哪些筛选任务？", "context": {}},
+    ).json()
+    assert body["tool_name"] == "list_recent_tasks"
+    assert body["pending_confirmation"] is None
+    assert "暂无筛选任务" in body["answer"]
+
+
 def test_agent_resolves_recent_task_and_top_ranked_result(
     client: TestClient,
     db_session,

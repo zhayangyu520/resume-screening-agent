@@ -79,6 +79,7 @@ INTENT_EXAMPLES: dict[AgentIntent, tuple[str, ...]] = {
         "这个职位主要做什么",
         "这个坑位具体要求是什么",
     ),
+    AgentIntent.LIST_RECENT_TASKS: ("最近有哪些筛选任务", "列出最近的任务", "查看任务列表"),
     AgentIntent.GET_TASK_STATUS: (
         "查看任务进度",
         "筛选任务跑到哪了",
@@ -182,6 +183,7 @@ INTENT_EXAMPLES: dict[AgentIntent, tuple[str, ...]] = {
 INTENT_DESCRIPTIONS: dict[AgentIntent, str] = {
     AgentIntent.SEARCH_JOBS: "按关键词查找或列出岗位",
     AgentIntent.GET_JOB: "查看某个岗位的详情或 JD 要求",
+    AgentIntent.LIST_RECENT_TASKS: "列出最近的筛选任务，不创建任务",
     AgentIntent.GET_TASK_STATUS: "查询筛选任务的状态或进度",
     AgentIntent.QUERY_RANKINGS: "查看某个任务的候选人排名或得分最高者",
     AgentIntent.GET_CANDIDATE_DETAIL: "查看某个候选人的安全资料或详情",

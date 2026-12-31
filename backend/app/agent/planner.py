@@ -23,6 +23,7 @@ from app.schemas.contracts import AgentIntent
 READ_ONLY_INTENT_TOOLS: dict[AgentIntent, str] = {
     AgentIntent.SEARCH_JOBS: "search_jobs",
     AgentIntent.GET_JOB: "get_job",
+    AgentIntent.LIST_RECENT_TASKS: "list_recent_tasks",
     AgentIntent.GET_TASK_STATUS: "get_task_status",
     AgentIntent.QUERY_RANKINGS: "get_rankings",
     AgentIntent.GET_CANDIDATE_DETAIL: "get_candidate_detail",
@@ -51,6 +52,7 @@ WRITE_INTENTS: frozenset[AgentIntent] = frozenset(
 
 # 计划按业务依赖预排序：先查任务/排名，再查候选人，最后才允许发起写操作。
 _INTENT_ORDER: dict[AgentIntent, int] = {
+    AgentIntent.LIST_RECENT_TASKS: 5,
     AgentIntent.GET_TASK_STATUS: 10,
     AgentIntent.QUERY_RANKINGS: 20,
     AgentIntent.GET_CANDIDATE_DETAIL: 30,

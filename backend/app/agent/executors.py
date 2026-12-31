@@ -39,6 +39,7 @@ from app.services.screening_tasks import (
     TaskServiceError,
     get_task_by_code,
     list_task_results,
+    list_tasks,
     task_to_response,
 )
 
@@ -223,6 +224,22 @@ def get_job(db: Session, args: dict[str, Any]) -> ToolResult:
         detail.model_dump(mode="json"),
         f"岗位 {job.job_code}《{job.title}》当前最新版本为 v{detail.latest_version}。",
     )
+
+
+def list_recent_tasks(db: Session) -> ToolResult:
+    """供 execute_read_tool 调用，复用 list_tasks，避免向对话暴露创建人和岗位正文。"""
+    page = list_tasks(db, page_size=5)
+    items = [
+        task.model_dump(mode="json", include={"task_id", "status", "progress"})
+        for task in page.items
+    ]
+    lines = [
+        f"{item['task_id']} · {item['status']} · {item['progress']:.0%}" for item in items
+    ]
+    message = "暂无筛选任务。"
+    if items:
+        message = f"全部岗位最近 {len(items)} 个筛选任务：\n" + "\n".join(lines)
+    return _success({"items": items}, message)
 
 
 def get_task_status(db: Session, args: dict[str, Any]) -> ToolResult:
@@ -459,6 +476,7 @@ def execute_read_tool(
     handlers = {
         "search_jobs": lambda: search_jobs(db, arguments),
         "get_job": lambda: get_job(db, arguments),
+        "list_recent_tasks": lambda: list_recent_tasks(db),
         "get_task_status": lambda: get_task_status(db, arguments),
         "get_rankings": lambda: get_rankings(db, arguments),
         "get_candidate_detail": lambda: get_candidate_detail_tool(db, arguments),
